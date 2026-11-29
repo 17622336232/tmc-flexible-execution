@@ -31,6 +31,20 @@ INSTRUCTIONS = (
     "does not assert completed coverage."
 )
 
+RESIDUAL_INSTRUCTIONS = (
+    "\nWhen inspection_residual is present, prior_field_sources lists earlier "
+    "ordinary claims linked to their actual attached photos. The list gives source "
+    "locations only. Use a finding only if the task permits reading and using the "
+    "source and you can confirm the relevant "
+    "identity, field and surface in that source. An identity or part of a surface "
+    "does not support a statement that the entire surface lacks a defect. Avoid an "
+    "extra reading for a field adequately supported by these records. A conflict "
+    "requires resolving the field. Rows or fields absent from this list may still "
+    "need work. Keep coverage of the requested physical scope separate and do not "
+    "treat any number of field records as bounding an open row. Continue with the "
+    "normal authorized action and report."
+)
+
 
 @dataclass(frozen=True)
 class InspectionView:
@@ -39,6 +53,61 @@ class InspectionView:
     geometry: dict
     epoch: object
     ros_stamp: float
+
+
+class InspectionFieldSources:
+    """Index prior ordinary claims without deciding field permission or sufficiency."""
+
+    def __init__(self):
+        self.epoch = None
+        self.task = None
+        self.latest_capture = None
+        self.by_photo = {}
+        self.values = {}
+
+    def set_context(self, epoch, task):
+        if self.epoch != epoch or self.task != task or epoch is None:
+            self.by_photo.clear()
+            self.values.clear()
+            self.latest_capture = None
+        self.epoch = epoch
+        self.task = task
+
+    def advance_capture(self, view):
+        if (view is None or view.epoch != self.epoch or
+                (self.latest_capture is not None and view.ros_stamp <= self.latest_capture)):
+            return False
+        self.latest_capture = view.ros_stamp
+        return True
+
+    def record(self, rows, supplied):
+        for row in rows:
+            identity = object_id(row)
+            if not isinstance(identity, str) or not identity.strip():
+                continue
+            image = row.get("evidence_image_id")
+            if not isinstance(image, str) or image not in supplied:
+                continue
+            view = supplied[image]
+            key = image, view.image_sha256, view.ros_stamp
+            for field, value in facts(row).items():
+                if isinstance(field, str) and type(value) is bool:
+                    self.by_photo.setdefault(key, set()).add((identity, field))
+                    self.values.setdefault((identity, field), set()).add(value)
+
+    def residual(self, historical):
+        grouped = {}
+        for image, view in historical.items():
+            key = image, view.image_sha256, view.ros_stamp
+            for identity, field in self.by_photo.get(key, ()):
+                grouped.setdefault((identity, field), []).append(image)
+        fields, conflicts = [], []
+        for (identity, field), sources in sorted(grouped.items()):
+            if len(self.values[(identity, field)]) != 1:
+                conflicts.append(dict(object_id=identity, field=field))
+                continue
+            fields.append(dict(object_id=identity, field=field, status="prior_model_claim", image_ids=sorted(sources)))
+        return dict(prior_field_sources=fields, conflicting_fields=conflicts, scope_coverage="unverified")
 
 
 def _coordinates(values, count):
@@ -141,12 +210,21 @@ def screen_boundary(task, proposal, views, attached, anchors, current, epoch):
 class NativeInspectionBoundary:
     """Screen model proposals during ordinary control with no second reasoning call."""
 
-    def __init__(self, backend):
+    def __init__(self, backend, *, offer_field_sources=False):
         self.backend = backend
         self.views = {}
         self.anchors = {}
         self.capture = None
         self.instructions = upstream().SYSTEM + INSTRUCTIONS
+        self.field_sources = InspectionFieldSources() if offer_field_sources else None
+
+    def admitted_views(self, ids, attached, current):
+        view = self.views.get(current)
+        if not self.field_sources.advance_capture(view):
+            return {}
+        return {name: item for name in ids if (item := self.views.get(name)) is not None
+                and item.epoch == view.epoch and item.image_sha256 == attached.get(name)
+                and (name == current or (item.ros_stamp < view.ros_stamp and item.image_sha256 != view.image_sha256))}
 
     def observe(self):
         first = self.live_epoch()
@@ -173,16 +251,33 @@ class NativeInspectionBoundary:
         if (self.capture is not None and self.capture[0] is payload["geometry"] and self.capture[1] == before
                 and len(ids) == len(images) and attached.get(current) == image_sha256):
             self.views[current] = InspectionView(current, image_sha256, payload["geometry"], before, self.capture[2])
-        self.views = {key: self.views[key] for key in ids if key in self.views}
+        retained = set(ids)
+        if self.field_sources is not None:
+            retained.update(item["image_id"] for item in payload.get("view_history", ()))
+        self.views = {key: view for key, view in self.views.items() if key in retained}
         self.anchors = {pair: value for pair, value in self.anchors.items() if pair[0] in self.views}
         history = [dict(image_id=image, object_id=body, status="prior_model_claim") for image, body in self.anchors
                    if image in ids[:-1] and self.views[image].epoch == before]
         request = {**payload, "inspection_boundary_observation": {"body_sources": history}}
+        instructions = self.instructions
+        if self.field_sources is not None:
+            self.field_sources.set_context(before, payload["authorized_task"])
+            supplied = self.admitted_views(ids, attached, current)
+            historical = {name: view for name, view in supplied.items() if name != current}
+            request["inspection_residual"] = self.field_sources.residual(historical)
+            instructions += RESIDUAL_INSTRUCTIONS
         interval = trace.measure("model_request", step, image_id=current, image_sha256=image_sha256) if trace else nullcontext()
         with interval:
-            decision = model.request(self.instructions, request, images)
+            decision = model.request(instructions, request, images)
         proposals = decision.get("inspection_boundary_proposals") if isinstance(decision, dict) else None
         epoch = self.live_epoch()
+        if self.field_sources is not None and epoch != before:
+            self.field_sources.set_context(epoch, payload["authorized_task"])
+            self.views.clear()
+            self.anchors.clear()
+            if trace:
+                trace.event("inspection_residual_invalidated_during_request", step)
+            return dict(action=dict(type="record"), records=[]), None
         if isinstance(proposals, list) and len(proposals) <= 2:
             for candidate in proposals:
                 started = perf_counter_ns()
@@ -195,6 +290,11 @@ class NativeInspectionBoundary:
                     trace.event("inspection_boundary_screened", step, result=label,
                         verification_ns=perf_counter_ns() - started, **evidence)
         rows = decision.get("records") if isinstance(decision, dict) else None
+        if self.field_sources is not None:
+            if epoch is not None and isinstance(rows, list):
+                self.field_sources.record(rows, supplied)
+                if trace:
+                    trace.event("inspection_residual_observed", step, **self.field_sources.residual(supplied))
         if epoch is not None and epoch == before and current in self.views and isinstance(rows, list):
             for row in rows:
                 body = object_id(row)

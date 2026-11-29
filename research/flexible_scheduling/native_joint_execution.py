@@ -986,7 +986,7 @@ def run_joint(backend,task,directory,event,timeout,*,model,trace,mode,prices,ret
         scene_conditions=lambda: backend.scene.get("catalog", {}).get("scene_conditions", {}))
     if not controller.enabled and not propose_work and not controller.staged_reporting():
         if prices.get("observe_open_boundaries") is True:
-            observer = NativeInspectionBoundary(backend)
+            observer = NativeInspectionBoundary(backend, offer_field_sources=prices.get("offer_inspection_fields") is True)
             return run_agent(backend,task,directory,event,timeout,model=model,trace=trace,
                              decision_pipeline=observer.decide,observe_next=observer.observe)
         from experiments.flexible_execution.adapters.original_controller import run
