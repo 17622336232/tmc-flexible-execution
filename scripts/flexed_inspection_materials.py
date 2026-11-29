@@ -1,4 +1,5 @@
 """Measure shared-material offers and residual checks on ordinary recorded inspections."""
+import argparse
 from collections import defaultdict
 from pathlib import Path
 from time import perf_counter_ns
@@ -11,9 +12,6 @@ from research.flexible_scheduling.native_object_scope import named_scope
 from scripts.flexed_last_read_probe import probe_signature
 from scripts.flexed_named_scope_probe import EPISODE, RECEIPT
 from scripts.flexed_named_scope_replay import SOURCES, hydrate
-
-
-OUTPUT = Path("outputs/flexed-v6/mechanism/inspection-materials-dev01")
 
 
 def available_claims(call, camera):
@@ -91,13 +89,17 @@ def compare(name, call, image_root, source_fingerprint):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", type=int, default=1)
+    args = parser.parse_args()
+    output = Path(f"outputs/flexed-v6/mechanism/inspection-materials-dev{args.revision:02d}")
     registration = read(RECEIPT)
     if registration["sends"] != 1 or registration["files"] != probe_signature(EPISODE):
         raise ValueError("The real finite inspection input is no longer sealed")
     closed, = read_trace_rows(EPISODE / "model_calls.jsonl")[0]
     _, _, frames, _ = hydrate("cracks-prim")
-    OUTPUT.mkdir()
-    files = OUTPUT / "finite-source"
+    output.mkdir()
+    files = output / "finite-source"
     files.mkdir()
     (files / (closed["input"]["current_image_id"] + ".jpg")).write_bytes(frames[0]["data"])
     rows = [compare("complete-named", closed, files, digest(RECEIPT))]
@@ -119,7 +121,7 @@ def main():
                   scope="Shadow discovery check at real model decisions. Open or unsupported scope stays unresolved. "
                         "A terminal report does not prove an open row is covered. Runtime cost is discovery only, "
                         "with file and SHA validation shared, and no matched new whole episode.")
-    save(OUTPUT / "summary.json", result)
+    save(output / "summary.json", result)
     print([(row["case"], row["initial_action"], len(row["on"]["shared_sources"]),
             row["on"]["open_or_unsupported_scope"]) for row in rows])
 
