@@ -18,6 +18,7 @@ from .event_workflow import ALWAYS, UNKNOWN, Dispatch, residuals
 from .native_continuation import NATIVE_REPLY_CONTRACT, REPLY_EXTENSION, proposal_plan
 from .native_frontier_adapter import NativeFrontierObserver, frontier_queries, scheduling_state
 from .native_object_scope import NativeObjectScope, named_scope
+from .inspection_boundary import NativeInspectionBoundary
 from .native_service_estimate import RequestObservation, restricted_request_estimate
 from .natural_frontier import read_ordinary_records, released, reportable, source_map, viewpoint_goals
 from .ordinary_frontier import pose_matches
@@ -984,6 +985,10 @@ def run_joint(backend,task,directory,event,timeout,*,model,trace,mode,prices,ret
                                     native_reply_contract=native_reply_contract,
         scene_conditions=lambda: backend.scene.get("catalog", {}).get("scene_conditions", {}))
     if not controller.enabled and not propose_work and not controller.staged_reporting():
+        if prices.get("observe_open_boundaries") is True:
+            observer = NativeInspectionBoundary(backend)
+            return run_agent(backend,task,directory,event,timeout,model=model,trace=trace,
+                             decision_pipeline=observer.decide,observe_next=observer.observe)
         from experiments.flexible_execution.adapters.original_controller import run
         return run(backend,task,directory,event,timeout,model=model,trace=trace)
     return run_agent(backend,task,directory,event,timeout,model=model,trace=trace,

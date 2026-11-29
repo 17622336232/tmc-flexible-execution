@@ -59,6 +59,18 @@ def pair_is_worth_reading(prices, remaining_seconds):
     return 0 < pair and pair + recovery < min(separate, remaining_seconds)
 
 
+def inspection_scene_version(backend):
+    conditions = backend.scene.get("catalog", {}).get("scene_conditions", {})
+    if conditions.get("dynamic"):
+        return None
+    provider = getattr(backend, "evidence_scene_epoch", None)
+    declared = conditions.get("state_version")
+    if provider is None:
+        return declared
+    live = provider()
+    return (declared, live) if live is not None else None
+
+
 class NativeObjectScope:
     def __init__(self, scope, backend, mode, prices):
         self.roster, self.field, self.field_type = scope
@@ -73,15 +85,7 @@ class NativeObjectScope:
         self.intervened = False
 
     def version(self):
-        conditions = self.backend.scene.get("catalog", {}).get("scene_conditions", {})
-        if conditions.get("dynamic"):
-            return None
-        provider = getattr(self.backend, "evidence_scene_epoch", None)
-        declared = conditions.get("state_version")
-        if provider is None:
-            return declared
-        live = provider()
-        return (declared, live) if live is not None else None
+        return inspection_scene_version(self.backend)
 
     def current(self):
         return self.scene_version is not None and self.scene_version == self.version()
