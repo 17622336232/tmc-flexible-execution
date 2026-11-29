@@ -77,13 +77,14 @@ def native_motion_permitted(action, queries, values, guards, capture_grants, fin
 
 class NativePlanner(PricedCrossSourcePlanner):
     def __init__(self, *args, independent_only=False, calibrated_return=False, cross_limit_ticks=None,
-                 single_retry_mask=0, project_closed_sources=False, **kwargs):
+                 single_retry_mask=0, project_closed_sources=False, measured_terminal=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.independent_only = independent_only
         self.calibrated_return = calibrated_return
         self.cross_limit_ticks = cross_limit_ticks
         self.single_retry_mask = single_retry_mask
         self.project_closed_sources = project_closed_sources
+        self.measured_terminal = measured_terminal
 
     def key(self, state):
         key = super().key(state)
@@ -125,8 +126,9 @@ class NativePlanner(PricedCrossSourcePlanner):
             if action.motion and not action.motion[1]:
                 destination = action.motion[0]
                 if complete_readings and destination == self.m.finish and not (action.reads or state.jobs):
-                    # A pure native move always leads to an actual observation of arrival.
-                    action = Dispatch((destination, True), ())
+                    if not self.measured_terminal:
+                        # The ordinary report path first observes the final viewpoint.
+                        action = Dispatch((destination, True), ())
                 elif not state.raw & (1 << destination):
                     continue
             admitted.append(action)
@@ -450,6 +452,7 @@ class NativeJointExecution:
                         ablation="serial" if self.mode=="common-serial" else None,
                         independent_only=self.mode=="strong-async",
                         calibrated_return=self.price.get("calibrated_return", False),
+                        measured_terminal=self.price.get("local_terminal_report", False),
                         cross_limit_ticks=ticks(remaining),
                         single_retry_mask=sum(1 << i for i in self.single_retries - self.observer.prior.keys()))
         if graph.complete(state):
@@ -684,6 +687,20 @@ class NativeJointExecution:
         report = dict(outcome="accepted", records=rows, summary="根据已确认记录与实际照片汇总。")
         return report if self.fitting_report(report, None, None) is None else None
 
+    def motion_feedback(self, feedback, goal, previous, step):
+        measured = {**(feedback.get("position") or {}), "yaw": feedback.get("yaw")}
+        if feedback.get("ok") and pose_matches(measured, goal, metres=.10, radians_tol=.10):
+            return "arrived"
+        if feedback.get("ok") and pose_matches(measured, previous, metres=.10, radians_tol=.10):
+            return "stayed"
+        self.note("joint_capture_withheld_after_unverified_motion", step, measured_pose=measured)
+        return "unverified"
+
+    def unverified_motion_report(self):
+        rows = [self.records[i] for i in sorted(reportable(self.observer.plan, self.observer.prior) & self.records.keys())]
+        return dict(action=dict(type="submit"), records=[], report=dict(
+            outcome="incomplete", records=rows, summary="The actual viewpoint after motion could not be verified."))
+
     def decide(self, model, context, images, *, execute, trace, step, image_sha256):
         if self.propose_work:
             return self.bootstrap(model,context,images,step)
@@ -703,21 +720,32 @@ class NativeJointExecution:
                 outcome="incomplete", records=[], summary="The selected photo is no longer available.")), None
         self.here=here
         remaining=context["execution_clock"]["remaining_seconds"]
+        planning_started=monotonic()
         action,complete,priced=self.planned(views,here,remaining)
         move=self.authorized_motion(action,here)
         target=self.observer.plan.views[action.motion[0]] if move else None
         current=context["current_image_id"]
         selected=self.scope(action,views,current)
         self.note("joint_plan",step,mode=self.mode,move=move,prices=priced,fields=list(selected),
-                  prior=dict(self.observer.prior),current_image_id=current,source_sha256=image_sha256)
+                  prior=dict(self.observer.prior),current_image_id=current,source_sha256=image_sha256,
+                  capture_planned=bool(action and action.motion and action.motion[1]),
+                  planning_seconds=monotonic()-planning_started)
         if complete and (report := self.local_report()) is not None:
             self.note("joint_local_report", step, source="closed_ledger")
             return dict(action=dict(type="submit"), records=[], report=report), None
+        origin = {**context["geometry"]["position"], "yaw":context["geometry"]["yaw"]}
         if move and not selected:
-            # The common agent executes and measures this authorized move, then makes a
-            # fresh observation. No model reply or semantic value is manufactured.
             self.pending_motion=(here,target,monotonic())
-            return dict(action=move,records=[]),None
+            motion = execute(move)
+            status = self.motion_feedback(motion, move["goal"], origin, step)
+            if status == "unverified":
+                return self.unverified_motion_report(), None
+            if status == "arrived" and target == self.observer.plan.finish:
+                self.here = target
+                if (report := self.local_report()) is not None:
+                    self.note("joint_local_report", step, source="measured_terminal_move")
+                    return dict(action=dict(type="submit"), records=[], report=report), None
+            return dict(action=move,records=[]),motion
         if not selected and not complete:
             self.enabled=False
             self.note("joint_native_fallback",step,reason="no authorized dispatch")
@@ -841,6 +869,7 @@ class NativeJointExecution:
         begin=monotonic()
         before=model.calls
         feedback=None
+        motion_status=None
         executed_move=move
         if move:
             with ThreadPoolExecutor(max_workers=1) as worker:
@@ -852,10 +881,13 @@ class NativeJointExecution:
                     self.note("joint_motion_during_request",step,action=move)
                     feedback=execute(move)
                     took=monotonic()-started
-                    if feedback.get("ok"):
+                    motion_status=self.motion_feedback(feedback, move["goal"], origin, step)
+                    if motion_status in ("arrived", "stayed") and self.camera is not None and not action.motion[1]:
+                        self.note("joint_capture_not_scheduled", step, destination=target)
+                    if motion_status == "arrived":
                         sites=self.observer.plan.views
                         self.move_times.setdefault((sites.index(here),sites.index(target)),[]).append(took)
-                        if self.camera is not None and not future.done():
+                        if self.camera is not None and action.motion[1] and not future.done():
                             cap=min(remaining,self.price.get("per_send_s",remaining))
                             profile=self.service_profile(shape,cap,monotonic()-started)
                             predicted=profile["median_until_usable_s"] if profile else None
@@ -870,6 +902,7 @@ class NativeJointExecution:
                                     self.note("joint_held_departure_started", step, image_id=image,
                                               image_sha256=digest, destination=here)
                                     feedback = execute(departure)
+                                    motion_status = self.motion_feedback(feedback, departure["goal"], move["goal"], step)
                                     executed_move = departure
                                     self.note("joint_held_departure_finished", step, image_id=image,
                                               measured_feedback=feedback, return_not_yet_observed=not future.done())
@@ -898,6 +931,8 @@ class NativeJointExecution:
             return dict(action=dict(type="submit"), records=[], report=dict(
                 outcome="incomplete", records=[], summary="The scene changed during the scoped request.")), None
         decision=self.bind(reply,selected,step)
+        if motion_status == "unverified":
+            return self.unverified_motion_report(), None
         self.reconsider_uncertain_sources(reply, selected, views, by_id, step)
         if self.price.get("scoped_delivery_history") and len(selected) == 2 and isinstance(reply, dict):
             returned = {i for i in selected if i in self.observer.prior}
@@ -935,12 +970,10 @@ class NativeJointExecution:
             phase="continuation" if packet["this_request_scope"]["observed_facts"] else "initial"
             delivered=set(selected)<=self.observer.prior.keys()
             self.request_history.setdefault(shape,[]).append((phase,RequestObservation(finished,elapsed,delivered)))
-        if staged_terminal and feedback is not None and feedback.get("ok"):
-            actual_pose = {**(feedback.get("position") or {}), "yaw": feedback.get("yaw")}
-            if (set(actual_pose) == {"x", "y", "z", "yaw"} and actual_pose["yaw"] is not None
-                    and pose_matches(actual_pose, move["goal"], metres=.10, radians_tol=.10)):
-                self.here = target
-                self.note("joint_terminal_rewrite_arrived", step, destination=target, measured_pose=actual_pose)
+        if staged_terminal and motion_status == "arrived" and executed_move == move:
+            self.here = target
+            actual_pose = {**feedback["position"], "yaw": feedback["yaw"]}
+            self.note("joint_terminal_rewrite_arrived", step, destination=target, measured_pose=actual_pose)
         if draft_requested and isinstance(decision,dict):
             draft=decision.get("provisional_report")
             if (isinstance(draft,dict) and draft.get("outcome")=="accepted"

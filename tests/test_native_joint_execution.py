@@ -665,7 +665,6 @@ class NativeJointExecutionTest(unittest.TestCase):
 
             def move(self, goal):
                 if math.isclose(goal["yaw"], .4):
-                    self.returned.set()
                     if self.wrong_pose:
                         self.wrong_pose = False
                         return dict(position=self.position, yaw=self.yaw)
@@ -696,7 +695,13 @@ class NativeJointExecutionTest(unittest.TestCase):
                 camera = ReturnCamera(wrong_pose)
                 model = TerminalReply(camera, first_wait=camera.side_photo)
                 d = Path(folder)
-                trace = Timeline(d/"timeline.jsonl")
+                class ReturnTrace(Timeline):
+                    def event(self, kind, step, **details):
+                        super().event(kind, step, **details)
+                        if kind == "joint_capture_not_scheduled" and details["destination"] == "front":
+                            camera.returned.set()
+
+                trace = ReturnTrace(d/"timeline.jsonl")
                 report, stats = run_joint(
                     camera, task, d, lambda *a, **k: None, 150., model=model, trace=trace, mode="joint",
                     prices={**PRICES, "calibrated_return": True, "terminal_rewrite": rewrite},
@@ -708,8 +713,108 @@ class NativeJointExecutionTest(unittest.TestCase):
                 if rewrite and not wrong_pose:
                     self.assertLess(events.index("joint_terminal_rewrite_arrived"),
                                     events.index("joint_terminal_rewrite_committed"))
+                    self.assertEqual(camera.observations, 2)
                 else:
                     self.assertNotIn("joint_terminal_rewrite_committed", events)
+                self.assertEqual(events.count("joint_pending_capture"), 1)
+
+    def test_unverified_return_blocks_capture_at_a_conditionally_forbidden_view(self):
+        task = ("正面是起始朝向。原地从起始朝向向左转90度为左侧。"
+                "原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。"
+                "也看看左侧照片里有没有窗户。如果左侧有窗户，再看看右侧照片里有没有电视。"
+                "可以在等待时提前拍摄左侧照片。不可以在等待时提前拍摄右侧照片。"
+                "最后恢复起始朝向。")
+
+        class MisalignedCamera(Camera):
+            def move(self, goal):
+                if math.isclose(goal["yaw"], .4):
+                    goal = {**goal, "yaw": .4-math.pi/2}
+                return super().move(goal)
+
+        with TemporaryDirectory() as folder:
+            camera = MisalignedCamera()
+            rejected = Event()
+            directory = Path(folder)
+
+            class MotionTrace(Timeline):
+                def event(self, kind, step, **details):
+                    super().event(kind, step, **details)
+                    if kind == "joint_capture_withheld_after_unverified_motion":
+                        rejected.set()
+
+            class UnknownWindow(ReplyModel):
+                def request(self, prompt, packet, images, attempt_limit=1):
+                    self.calls += 1
+                    ask, = packet["this_request_scope"]["open_for_reading"]
+                    self.requests.append(ask["field"])
+                    if ask["field"] == "椅子" and self.first_wait.wait(2):
+                        return dict(action=dict(type="record"), records=[dict(
+                            object_id="椅子", evidence_image_id=ask["evidence_image_id"], facts=dict(visible=True))])
+                    if ask["field"] == "窗户" and rejected.wait(2):
+                        return dict(action=dict(type="record"), records=[])
+                    raise ValueError("The requested read or motion did not match the controlled case")
+
+            prices = {**PRICES, "travel_s": [[0, 1, 1], [1, 0, 2], [1, 2, 0]],
+                      "calibrated_return": True, "terminal_rewrite": True, "local_terminal_report": True}
+            model = UnknownWindow(camera, first_wait=camera.side_photo)
+            report, stats = run_joint(camera, task, directory, lambda *a, **k:None, 10,
+                model=model, trace=MotionTrace(directory/"timeline.jsonl"), mode="joint", prices=prices,
+                retain_pending_photo=True)
+            self.assertEqual(report["outcome"], "incomplete")
+            self.assertEqual([row["object_id"] for row in report["records"]], ["椅子"])
+            self.assertEqual(model.requests, ["椅子", "窗户"])
+            self.assertEqual(stats["calls"], 2)
+            self.assertEqual(camera.observations, 2)
+            self.assertAlmostEqual(camera.yaw, .4-math.pi/2)
+
+    def test_verified_final_move_needs_no_photo_when_all_readings_are_closed(self):
+        task = ("正面是起始朝向。原地从起始朝向向左转90度为左侧。"
+                "原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。"
+                "也看看左侧照片里有没有窗户。可以在等待时提前拍摄左侧照片。"
+                "不可以在等待时提前拍摄右侧照片。最后停在右侧。")
+
+        class FinalCamera(Camera):
+            def __init__(self):
+                super().__init__()
+                self.final_observations = 0
+
+            def observe(self):
+                if math.isclose(self.yaw, .4-math.pi/2):
+                    self.final_observations += 1
+                return super().observe()
+
+        class MeasuredReply(ReplyModel):
+            def request(self, prompt, packet, images, attempt_limit=1):
+                self.calls += 1
+                scope = packet["this_request_scope"]
+                readings = scope["open_for_reading"]
+                self.requests.append([ask["field"] for ask in readings])
+                if not readings:
+                    return dict(action=dict(type="submit"), records=[], report=dict(
+                        outcome="accepted", records=scope["observed_facts"]))
+                ask, = readings
+                if ask["field"] == "椅子" and not self.first_wait.wait(2):
+                    raise ValueError("Expected an authorized image during the first request")
+                return dict(action=dict(type="record"), records=[dict(object_id=ask["field"],
+                    evidence_image_id=ask["evidence_image_id"], facts=dict(visible=True))])
+
+        for mode in ("joint", "generic"):
+            for local_closure in (False, True):
+                with self.subTest(mode=mode, local_closure=local_closure), TemporaryDirectory() as folder:
+                    camera = FinalCamera()
+                    directory = Path(folder)
+                    model = MeasuredReply(camera, first_wait=camera.side_photo)
+                    prices = {**PRICES, "travel_s": [[0, 1, 1], [1, 0, 2], [1, 2, 0]],
+                              "calibrated_return": True, "local_terminal_report": local_closure}
+                    report, stats = run_joint(camera, task, directory, lambda *a, **k:None, 10,
+                        model=model, trace=Timeline(directory/"timeline.jsonl"), mode=mode, prices=prices,
+                        retain_pending_photo=True)
+                    self.assertEqual(report["outcome"], "accepted")
+                    self.assertEqual({row["object_id"] for row in report["records"]}, {"椅子", "窗户"})
+                    self.assertAlmostEqual(camera.yaw, .4-math.pi/2)
+                    self.assertEqual(stats["calls"], 2 if local_closure else 3)
+                    self.assertEqual(camera.final_observations, 0 if local_closure else 1)
+                    self.assertEqual(camera.observations, 3 if local_closure else 4)
 
     def test_held_departure_uses_causal_service_cost_and_scene_version(self):
         task = TASK.replace("最后停在侧面", "最后停在正面")
