@@ -64,6 +64,9 @@ def proposal_plan(task, reply, sources=None):
         cursor += len(literal)
     if _BETWEEN.fullmatch(task[cursor:]) is None:
         return None
+    exact = discover(task)
+    if exact is not None:
+        return exact
     parts=[]
     ambiguous=False
     for group in sections.values():

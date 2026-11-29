@@ -56,9 +56,12 @@ def audit(root):
                      if c["input"].get("this_request_scope",{}).get("open_for_reading")==[]
                      and "dispatched_monotonic_seconds" in c]
         final=calls[-1]
-        merged_report=(final["input"].get("this_request_scope",{}).get("complete_after_boolean_results") is True
-                       and (final.get("output") or {}).get("action",{}).get("type")=="submit"
-                       and scored["strict"])
+        request_scope=final["input"].get("this_request_scope",{})
+        output=final.get("output") or {}
+        merged_report=scored["strict"] and bool(
+            (request_scope.get("complete_after_boolean_results") and output.get("action",{}).get("type")=="submit")
+            or (request_scope.get("draft_report_if_ready") and output.get("provisional_report")
+                and output["provisional_report"]==read(ep/"result.json").get("report")))
         rows.append(dict(case=case_id,method=method,verifiable=True,expected_fields=len(expected),
             independently_correct_fields=sum(results.values()),all_correct_before_report=bool(expected)
                 and results==dict.fromkeys(expected,True),findings_ready_s=latest-began,
@@ -71,5 +74,6 @@ def audit(root):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("study",choices=("native-resolved-scope-dev05","native-shared-source-dev06"))
+    parser.add_argument("study",choices=("native-resolved-scope-dev05","native-shared-source-dev06",
+                       "native-order-branches-dev07","native-three-views-dev08","native-scoped-transfer-dev09"))
     audit(Path("outputs/continuing")/parser.parse_args().study)

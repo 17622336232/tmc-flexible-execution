@@ -77,7 +77,9 @@ class Planner:
         if s.motion!=NO_MOTION:
             at,cap,motion=s.motion
             if cap:required&=~(1<<at)
-        min_per_question=min(t/n for n,t in enumerate(self.m.service) if n)
+        min_per_question=getattr(self.model, "minimum_service_ticks_per_field", None)
+        if min_per_question is None:
+            min_per_question=min(t/n for n,t in enumerate(self.m.service) if n)
         semantic=(sum(rem for _,_,rem in s.jobs)+unread*min_per_question)/self.m.model_slots
         return max(semantic,max([0]+[r for _,_,r in s.jobs]),motion+self.travel_lb(at,required))
 

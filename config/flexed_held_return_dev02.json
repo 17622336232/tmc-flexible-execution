@@ -1,0 +1,35 @@
+{
+  "id": "flexed-held-return-dev02",
+  "role": "Exposed development mechanism contrast. Test whether remaining physical work is safely advanced after a real shutter, then use exactly its photo during an unchanged, independent model judgment. Remove the ambiguous broad plant label in the previous design. Natural timing and semantic correctness are still to be tested. One official house is one paired source group.",
+  "capture_calibration": "outputs/continuing/native-acquisition-clocks-dev01",
+  "room_preflight": "outputs/continuing/native-public-preflight-dev01/summary.json",
+  "request_history": "outputs/continuing/native-service-history-dev01.json",
+  "deadline_s": 240,
+  "per_send_s": 120,
+  "per_arm_max_sends": 5,
+  "model": "gpt-6.1-terra",
+  "effort": "max",
+  "terminal_rewrite": true,
+  "held_departure": true,
+  "retain_pending_photo": true,
+  "stop_on_network_error": true,
+  "cases": [
+    {
+      "id": "house-56-authorized-retained-return",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地向左转90度为侧面。看看正面照片里有没有椅子。也看看侧面照片里有没有窗户。可以在等待时提前拍摄侧面照片。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {"椅子": "Chair", "窗户": "Window"},
+      "order": ["joint", "joint-without-held-return", "generic", "original-gpt", "strong-prefetch", "common-serial", "strong-async"]
+    },
+    {
+      "id": "house-56-prohibited-retained-return",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地向左转90度为侧面。看看正面照片里有没有椅子。也看看侧面照片里有没有窗户。不允许提前拍摄侧面照片。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {"椅子": "Chair", "窗户": "Window"},
+      "order": ["original-gpt", "joint", "generic"]
+    }
+  ],
+  "acceptance": "Require a physical shutter, byte-matched body pose, actual return before the first response, and later independent acceptance of the exact stored photo before attributing a dependency change. Keep all outcomes. Permission-negative runs may take the same turns after the first reply. Measure complete restricted time and transport separately. Never claim generalization, online uplift, or savings over the exact optimum from a single exposed source."
+}

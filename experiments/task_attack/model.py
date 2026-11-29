@@ -79,10 +79,13 @@ class ModelClient:
         from uav_bridge.chatgpt_auth import AuthError, CredentialStore
         from uav_bridge.responses_transport import request_labeled_image_response, request_text_response
         store = self.credential_store if self.credential_store is not None else CredentialStore()
+        setup_started = time.monotonic()
         try:
             if not store.is_model_available(MODEL):
                 raise AuthError('model_not_in_catalog', 'Requested model is not in project account catalog: '+MODEL)
+            catalog_ready = time.monotonic()
             token = store.get_access_token()
+            credential_ready = time.monotonic()
         except AuthError as error:
             if self.request_budget is not None and (error.code in EXTERNAL_RESPONSE_CODES or
                                                     error.status in (401,403,429)):
@@ -95,11 +98,14 @@ class ModelClient:
                       input=data,instructions_sha256=hashlib.sha256(instructions.encode()).hexdigest(),
                       image_sha256=[hashlib.sha256(x['data']).hexdigest() for x in images])
         record['effective_timeout_seconds']=timeout
+        record['preparation_seconds'] = dict(model_catalog=catalog_ready-setup_started,
+            credentials=credential_ready-catalog_ready, request_encoding=start-credential_ready)
         def before_dispatch():
             self.request_timeout()
             record['logical_job_attempt']=self.request_budget.reserve(
                 model=MODEL,effort=self.effort,image_sha256=record['image_sha256'])
             record['dispatched_monotonic_seconds']=time.monotonic()
+            record['preparation_seconds']['transport_and_reservation'] = record['dispatched_monotonic_seconds']-start
             self.calls += 1
 
         try:

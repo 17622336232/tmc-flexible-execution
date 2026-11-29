@@ -1,0 +1,62 @@
+{
+  "id": "native-order-branches-dev07",
+  "role": "Three small whole-task development mechanisms on already exposed official houses. Detect whether a branch-dependent draft removes a report-only send on the relay task, whether the exact prior RGB-class pair supports collect-before-cross-image-reading, and whether expensive speculative capture is avoided when the independent front constraints resolve without it. Preserve every outcome. No new formal test and no head-to-head latency claim.",
+  "capture_calibration": "outputs/continuing/native-acquisition-clocks-dev01",
+  "room_preflight": "outputs/continuing/native-public-preflight-dev01/summary.json",
+  "request_history": "outputs/continuing/native-service-history-dev01.json",
+  "deadline_s": 240,
+  "per_send_s": 120,
+  "per_arm_max_sends": 5,
+  "model": "gpt-6.1-terra",
+  "effort": "max",
+  "retain_pending_photo": true,
+  "cases": [
+    {
+      "id": "house-56-branch-report",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地向左转90度为侧面。看看正面照片里有没有椅子。也看看侧面照片里有没有窗户。如果正面有椅子，再检查侧面照片里有没有绿植。如果侧面有窗户，再检查正面照片里有没有沙发。如果侧面有绿植或者正面有沙发，再检查侧面照片里有没有茶几。可以在等待时提前拍摄侧面照片。最后停在侧面。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window",
+        "绿植": "HousePlant",
+        "沙发": "Sofa",
+        "茶几": "CoffeeTable"
+      },
+      "order": [
+        "joint"
+      ]
+    },
+    {
+      "id": "house-56-collect-first",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地向左转90度为侧面。可以在等待时提前拍摄侧面照片。看看正面照片里有没有椅子。也看看侧面照片里有没有窗户。最后停在侧面。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window"
+      },
+      "order": [
+        "joint"
+      ],
+      "matched_pair_prior": true
+    },
+    {
+      "id": "house-29-expensive-optional",
+      "platform": "procthor",
+      "calibration_case": "two-screens-house-29",
+      "instruction": "正面是起始朝向。原地向右转90度为侧面。可以在等待时提前拍摄侧面照片。看看正面照片里有没有椅子。也看看正面照片里有没有窗户。也看看正面照片里有没有沙发。如果正面有椅子并且正面有窗户并且正面有沙发，再检查侧面照片里有没有绿植。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window",
+        "沙发": "Sofa",
+        "绿植": "HousePlant"
+      },
+      "order": [
+        "joint"
+      ],
+      "room_calibration_only": true
+    }
+  ],
+  "acceptance": "Use the same independent source, recorded chronological permission, actual complete task, and terminal-pose requirements in all cases. Identify the actual first policy, every request and every action. For the relay task compare only the causal structure and model-call count to the prior same task, not unpaired speed. The collect-first policy has only one preexisting matching cross-image cost from a separate fixed-photo assay and is a mechanism test at that prior, not a validated cost model. The expensive branch uses measured local motion and already measured room service priors."
+}

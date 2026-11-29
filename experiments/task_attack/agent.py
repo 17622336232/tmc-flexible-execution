@@ -114,7 +114,7 @@ def _seed_records(prior_records, prior_evidence, evidence_hashes, now):
 def run_agent(backend, task, directory, event, timeout=1800, *, model=None, trace=None,
               prior_views=(), prior_memory='', episode_started=None, step_offset=0, submit_guard=None,
               decision_pipeline=None, fact_types=None, record_adapter=None, evidence_journal=False,
-              prior_records=(), prior_evidence=(), view_scheduler=None, observe_next=None):
+              prior_records=(), prior_evidence=(), view_scheduler=None, observe_next=None, released_views=None):
     directory.mkdir(parents=True,exist_ok=True)
     if model is None:
         model=ModelClient(directory/'model_calls.jsonl')
@@ -138,10 +138,11 @@ def run_agent(backend, task, directory, event, timeout=1800, *, model=None, trac
     view_history=[{key:value for key,value in item.items() if key!='data'} for item in
                   sorted(view_archive,key=lambda item:item['capture_ros'])]
     end_reason='episode_deadline'
+    release = view_scheduler.release if view_scheduler is not None else released_views
     while time.monotonic()-started<timeout:
         step+=1
         image_id='onboard_%04d'%step
-        released = view_scheduler.release() if view_scheduler is not None else []
+        released = release() if release is not None else []
         for view in released:
             evidence_ids.add(view['image_id'])
             evidence_hashes[view['image_id']] = hashlib.sha256(view['data']).hexdigest()

@@ -4,7 +4,7 @@ All costs are integer ticks; effects on a branch are exposed only when the corre
 actually finishes. A site is a public view/position. A raw capture is static and reusable only in
 this mission. The separate report ledger must retain the values and sources on each actual path.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import combinations, product
 from math import isfinite
@@ -64,6 +64,7 @@ class State:
     site:int
     motion:tuple=NO_MOTION         # destination, take a photo on arrival, time remaining
     jobs:tuple=()                  # (source, requested query bit mask, time remaining)
+    exhausted_pairs:tuple=()     # concrete two-field reads that returned neither field
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ class EventModel:
         # A result obtained early still has to be remembered until its own reporting branch resolves.
         # Activated old values that cannot distinguish any future guard remain in the caller's ledger.
         values=tuple(UNKNOWN if v==UNKNOWN else v if g and g!=ALWAYS else 2 for g,v in zip(guards,s.values))
-        return (guards,values,s.raw,s.site,s.motion,s.jobs)
+        return (guards,values,s.raw,s.site,s.motion,s.jobs,s.exhausted_pairs)
 
     def _dispatches(self,s):
         if self.complete(s):
@@ -179,13 +180,16 @@ class EventModel:
                 motion=(dest,cap,remain-elapsed)
         done=tuple((site,b) for site,b,t in jobs if t==elapsed)
         jobs=tuple(sorted((site,b,t-elapsed) for site,b,t in jobs if t>elapsed))
-        return elapsed,State(s.values,raw,at,motion,jobs),done
+        return elapsed,replace(s,raw=raw,site=at,motion=motion,jobs=jobs),done
 
     def successors(self,s,action):
         elapsed,base,arrivals=self.step(s,action)
         revealed=tuple(i for _,mask in arrivals for i in indices(mask))
+        return elapsed,self.reveal(base,revealed)
+
+    def reveal(self,base,revealed):
         if not revealed:
-            return elapsed,((1.,base),)
+            return ((1.,base),)
         states=[]
         for outcomes in product((0,1),repeat=len(revealed)):
             vals=list(base.values);mass=1.
@@ -194,5 +198,5 @@ class EventModel:
                 p=self.m.queries[idx].prior
                 mass*=p if value else 1-p
             if mass:
-                states.append((mass,State(tuple(vals),base.raw,base.site,base.motion,base.jobs)))
-        return elapsed,tuple(states)
+                states.append((mass,replace(base,values=tuple(vals))))
+        return tuple(states)

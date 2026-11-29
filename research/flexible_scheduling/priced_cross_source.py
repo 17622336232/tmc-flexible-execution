@@ -1,5 +1,5 @@
 """Use physical source identities and actual prices when forming a feasible incumbent."""
-from .cross_source_workflow import CrossSourcePlanner
+from .cross_source_workflow import CrossSourcePlanner, read_assignment
 from .event_policy import order
 from .event_workflow import ALWAYS, UNKNOWN, indices
 
@@ -15,7 +15,8 @@ class PricedCrossSourcePlanner(CrossSourcePlanner):
         def priority(dispatch):
             queried = {i for _,mask in dispatch.reads for i in indices(mask)}
             covered = due & queried
-            sources = {self.m.queries[i].sites[0] for i in queried}
+            sources = {site for source, mask in dispatch.reads
+                       for _, site in read_assignment(self.m.queries, len(self.m.names), source, mask)}
             downstream = sum(parent in {p for clause in guards[i] for p,_ in clause}
                              for parent in queried for i in pending)
             seconds = sum(self.model.read_ticks(source,mask) for source,mask in dispatch.reads)
@@ -29,7 +30,7 @@ class PricedCrossSourcePlanner(CrossSourcePlanner):
                     importance = (5*len(site_fields&due)+7*bool(self.m.mandatory_raw&(1<<site))
                                   +(1.5 if style=="prepare" else .3)*len(site_fields-due))
                 elif site==self.m.finish:
-                    missing_view = any(not state.raw&(1<<s) for i in pending for s in self.m.queries[i].sites)
+                    missing_view = any(not any(state.raw & (1 << site) for site in self.m.queries[i].sites) for i in pending)
                     importance = .08 if missing_view else 1.
                 else:
                     importance = .15

@@ -1,0 +1,30 @@
+{
+  "id": "flexed-terminal-continuation-dev01",
+  "role": "V6 exposed development. Check if measured arrival plus a complete source-scoped provisional report can close the complete task without a second serial reporting turn. Give all optimized comparators the same staged return and independent scorer. The isolated ablation retains the separate report turn. Single-source matched design; do not infer a latency or generalization advantage from this group. Preserve all outcomes and stop further sends on service restrictions.",
+  "capture_calibration": "outputs/continuing/native-acquisition-clocks-dev01",
+  "room_preflight": "outputs/continuing/native-public-preflight-dev01/summary.json",
+  "request_history": "outputs/continuing/native-service-history-dev01.json",
+  "deadline_s": 240,
+  "per_send_s": 120,
+  "per_arm_max_sends": 5,
+  "model": "gpt-6.1-terra",
+  "effort": "max",
+  "terminal_rewrite": true,
+  "retain_pending_photo": true,
+  "stop_on_network_error": true,
+  "cases": [
+    {
+      "id": "house-56-conditional-inspection-return",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地向左转90度为侧面。看看正面照片里有没有椅子。也看看侧面照片里有没有窗户。如果侧面有窗户，再检查侧面照片里有没有绿植。可以在等待时提前拍摄侧面照片。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。看不清就说无法判定。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window",
+        "绿植": "HousePlant"
+      },
+      "order": ["joint-retain-report-turn", "joint", "generic", "strong-async", "original-gpt", "strong-prefetch", "common-serial"]
+    }
+  ],
+  "acceptance": "Observe actual timing, arrival pose, exact sent hashes, conditional reads and independently correct complete reports. Count staged drafts only if accepted after measured arrival. Distinguish an avoided reporting request from changes in model service time and recovery. The syntax is inside the currently supported natural-instruction scope."
+}

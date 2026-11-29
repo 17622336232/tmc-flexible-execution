@@ -1,5 +1,6 @@
 """Feed the public simulator's camera and measured turns to the ordinary task loop."""
 from math import atan2, cos, dist, pi, radians, sin
+from hashlib import sha256
 from time import monotonic
 
 from experiments.flexible_execution.public_audit import save_segmentation
@@ -21,6 +22,7 @@ class NativeRoomBackend:
         self.scene={"catalog":{"scene_conditions":{"dynamic":False,"state_version":"public-static-room"}}}
         self.execution_deadline_monotonic=None
         self.camera_events={}
+        self.anchor=native_pose(controller.last_event)
 
     def check_time(self):
         deadline=self.execution_deadline_monotonic
@@ -49,6 +51,14 @@ class NativeRoomBackend:
         delta=atan2(sin(raw),cos(raw))
         if abs(delta)<.02:
             return before
+        if abs(abs(delta)-pi)<.02:
+            # The preflight measured left/right conversion as two ordinary quarter turns.
+            offset=before["yaw"]-self.anchor["yaw"]
+            centre_leg=abs(atan2(sin(offset),cos(offset)))
+            if abs(centre_leg-pi/2)>.02:
+                raise ValueError("No calibrated route for this half turn")
+            self.move({**before["position"],"yaw":self.anchor["yaw"]})
+            return self.move(goal)
         if abs(abs(delta)-pi/2)>.02:
             raise ValueError("The public benchmark exposes quarter turns")
         action,expected=("RotateLeft",-90) if delta>0 else ("RotateRight",90)
@@ -72,7 +82,8 @@ class NativeRoomBackend:
         for f in sorted(robot.glob("onboard_*.json")):
             meta=read(f)
             frame=self.camera_events.get(meta["ros_stamp"])
-            if frame is None or meta["sha256"]!=digest(f.with_suffix(".jpg")):
+            if (frame is None or meta["sha256"]!=digest(f.with_suffix(".jpg"))
+                    or sha256(camera_jpeg(frame)).hexdigest()!=meta["sha256"]):
                 raise ValueError("The scored public observation is not the recorded RGB frame")
             photos[f.stem]=meta["sha256"]
             for category in sorted(set(predicates.values())):

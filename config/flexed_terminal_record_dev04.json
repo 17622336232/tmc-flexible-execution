@@ -1,0 +1,35 @@
+{
+  "id": "flexed-terminal-record-dev04",
+  "role": "Same exposed-room diagnostic development after two terminal-read timeouts. Both arms have the common verified local report, task schedule, observations and history. The only intervention is suppressing the request to generate a report during the terminal reading when the local executor can certify and present the result.",
+  "capture_calibration": "outputs/continuing/native-acquisition-clocks-dev01",
+  "room_preflight": "outputs/continuing/native-public-preflight-dev01/summary.json",
+  "request_history": "outputs/continuing/native-service-history-dev01.json",
+  "deadline_s": 240,
+  "per_send_s": 120,
+  "per_arm_max_sends": 4,
+  "model": "gpt-6.1-terra",
+  "effort": "max",
+  "terminal_rewrite": true,
+  "local_terminal_report": true,
+  "retain_pending_photo": true,
+  "stop_on_network_error": true,
+  "cases": [
+    {
+      "id": "house-56-confirmed-absence",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地向左转90度为侧面。看看正面照片里有没有椅子。也看看侧面照片里有没有室内盆栽。如果侧面没有室内盆栽，再检查侧面照片里有没有窗户。如果侧面有室内盆栽，再检查侧面照片里有没有门。可以在等待时提前拍摄侧面照片。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "室内盆栽": "HousePlant",
+        "窗户": "Window",
+        "门": "Door"
+      },
+      "order": [
+        "joint",
+        "joint-with-draft"
+      ]
+    }
+  ],
+  "acceptance": "Model commands and photographs have the same provenance rules and budgets. Grade the task from original replies, actual prior-Boolean arrival, source adoption and measured return. Keep both raw results regardless of failure. Compare which phase fails and actual request/terminal states. This one pair cannot establish general timing or independent superiority of FlexED."
+}

@@ -68,7 +68,7 @@ def reconcile(cfg,reg):
         action = output.get("action") or {}
         goals = camera_goals(asdict(plan),geometry["position"],geometry["yaw"])
         match = action.get("type")=="move" and pose_matches(action.get("goal"),goals["side"])
-        front = {i for i in released(plan,{}) if plan.fields[i].view=="front"}
+        front = {i for i in released(plan,{}) if "front" in plan.fields[i].views}
         shadow = NativeFrontierObserver(data["authorized_task"]).consume(data,call["image_sha256"],output)
         rows.append(dict(case=c["id"], fields_discovered=len(plan.fields), action=action.get("type"),
                          exact_source_fields=[dict(field=plan.fields[i].name,visible=v) for i,v in sorted(values.items())],

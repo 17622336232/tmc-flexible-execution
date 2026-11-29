@@ -1,0 +1,49 @@
+{
+  "id": "flexed-alternative-source-dev05",
+  "role": "On an exposed ProcTHOR house, test whether an explicit selected-photo leaf reuses a left photograph, skips a right acquisition and results in a source-correct whole-task report. Generic and joint have the same legal alternatives. The fixed-right case is a different instruction and tests refusal of substitution; compare movement mechanism separately from the same-instruction results.",
+  "capture_calibration": "outputs/continuing/native-acquisition-clocks-dev01",
+  "room_preflight": "outputs/continuing/native-public-preflight-dev01/summary.json",
+  "three_view_preflight": "outputs/continuing/native-public-preflight-dev01/three_headings.json",
+  "request_history": "outputs/flexed-v6/mechanism/natural-service-history-dev02.json",
+  "deadline_s": 240,
+  "per_send_s": 120,
+  "per_arm_max_sends": 4,
+  "model": "gpt-6.1-terra",
+  "effort": "max",
+  "retain_pending_photo": true,
+  "cases": [
+    {
+      "id": "house-56-user-permits-alternative",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。也看看左侧照片里有没有窗户。如果左侧有窗户，再从左侧或右侧任选一张照片，看看里面有没有电视。可以在等待时提前拍摄左侧照片。不允许在等待时提前拍摄右侧照片。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window",
+        "电视": "Television"
+      },
+      "order": [
+        "generic",
+        "joint"
+      ]
+    },
+    {
+      "id": "house-56-right-view-only",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。也看看左侧照片里有没有窗户。如果左侧有窗户，再检查右侧照片里有没有电视。可以在等待时提前拍摄左侧照片。不允许在等待时提前拍摄右侧照片。最后恢复起始朝向。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window",
+        "电视": "Television"
+      },
+      "order": [
+        "joint"
+      ]
+    }
+  ],
+  "acceptance": "Both same-instruction arms receive the same quotes, actions, online model, finite node budget and deadline. The independently scored object must match exactly the selected sent photograph and its viewpoint; the inactive branch or a different photo cannot be substituted. Count actual right-facing photo acquisition, request dispatches, final pose and strict whole-task completion. Keep all failures and treat the right-only task as a permission contrast, without attributing its times to a method advantage.",
+  "stop_on_network_error": true,
+  "local_terminal_report": true,
+  "terminal_rewrite": true
+}

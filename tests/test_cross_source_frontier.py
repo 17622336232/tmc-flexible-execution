@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock,patch
 
-from research.flexible_scheduling.cross_source_workflow import CausalMeasurements, CrossSourcePlanner, CrossSourceWorkflow, PermissionCache
+from research.flexible_scheduling.cross_source_workflow import CausalMeasurements, CrossSourcePlanner, CrossSourceWorkflow, PermissionCache, read_assignment
 from research.flexible_scheduling.event_workflow import Dispatch, Mission, Query, State, UNKNOWN
 from research.flexible_scheduling.natural_frontier import discover, read_ordinary_records, released, source_map
 from research.flexible_scheduling.native_frontier_adapter import run_shadow
@@ -25,6 +25,37 @@ class CrossSourceFrontier(unittest.TestCase):
         generic = CrossSourcePlanner(graph,quotient=False).solve(initial)
         specialized = CrossSourcePlanner(graph).solve(initial)
         self.assertEqual(generic["value_ticks"],specialized["value_ticks"])
+
+    def test_cross_pairs_keep_the_concrete_assignment_for_two_editable_choices(self):
+        queries = (Query("a", (0, 1)), Query("b", (0, 1)))
+        mission = Mission(("front", "side"), queries, ((0, 8), (8, 0)), (1, 1),
+                          (True, True), 0, 3, (0, 100, 200), finish=0)
+        graph = CrossSourceWorkflow(mission, 200, read_prices={(4, 3): 5, (5, 3): 19})
+        initial = graph.initial()
+        offers = {read_assignment(queries, 2, source, mask):graph.read_ticks(source, mask)
+                  for action in graph.dispatches(initial) if not action.motion for source, mask in action.reads}
+        self.assertEqual(offers[((0, 0), (1, 1))], 5)
+        self.assertEqual(offers[((0, 1), (1, 0))], 19)
+        self.assertEqual(len([offer for offer in offers if len(offer) == 1]), 4)
+        self.assertEqual(len(offers), 8)
+        for quotient in (False, True):
+            result = CrossSourcePlanner(graph, quotient=quotient).solve(initial)
+            self.assertEqual(result["action"], Dispatch((), ((4, 3),)))
+            self.assertTrue(result["proved"])
+
+    def test_concrete_discounts_preserve_the_exact_search_bound(self):
+        queries = (Query("a", (0,)), Query("b", (1,)))
+        mission = Mission(("front", "side"), queries, ((0, 8), (8, 0)), (1, 1),
+                          (True, True), 0, 3, (0, 100, 200), finish=0)
+        graph = CrossSourceWorkflow(mission, 200, read_prices={(2, 3): 2})
+        for quotient in (False, True):
+            planner = CrossSourcePlanner(graph, quotient=quotient)
+            result = planner.solve(graph.initial())
+            self.assertEqual(result["value_ticks"], 2)
+            self.assertEqual(result["root_lower_ticks"], 2)
+            self.assertTrue(result["proved"])
+        with self.assertRaisesRegex(ValueError, "source assignment"):
+            CrossSourceWorkflow(mission, 200, read_prices={(0, 3): 2})
 
     def test_requests_do_not_train_estimates_before_settlement(self):
         c = CausalMeasurements()

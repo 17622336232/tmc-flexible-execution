@@ -7,10 +7,11 @@ from .natural_frontier import ASK, discover, read_ordinary_records
 def residual(plan, facts):
     signature=[]
     for field in plan.fields:
-        remaining={tuple(i for i in clause if i not in facts)
-                   for clause in field.any_of if not any(facts.get(i) is False for i in clause)}
+        remaining={tuple(pair for pair in clause if pair[0] not in facts)
+                   for clause in field.any_of
+                   if not any(i in facts and facts[i] is not wanted for i, wanted in clause)}
         signature.append((field.name,field.view,((),) if () in remaining else tuple(sorted(remaining))))
-    return (plan.direction,plan.angle_degrees,plan.finish,plan.early_capture,tuple(signature))
+    return (plan.viewpoints,plan.finish,tuple(signature))
 
 
 def resolve_grouped_conditions(clauses, reply, sources):

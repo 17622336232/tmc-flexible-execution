@@ -1,9 +1,9 @@
 {
   "status": "RESEARCH_IN_PROGRESS",
-  "stage": "native controller closed-loop matched development",
+  "stage": "FlexED V6 strict natural negative branch and evidence development",
   "resumed_remote": "94bd1e78953164dce48ec38c8cc15dbd010f2e56",
   "resumed_local": "90f390c8ee332c866f4204dee628d447f8ddab2c",
-  "as_of_utc": "2026-11-28T18:49:06+00:00",
+  "as_of_utc": "2026-11-29T02:10:18+00:00",
   "method_version": {
     "native-views-dev01": "2e8e26cb8f0099bb68d02e5aa1c1e9569423706ec413227f9d9aa7714ffcef2b",
     "native-evidence-dev02": "6c5dab53a9faf9d2de88df4c2d988619c066176423a1223341f30e75b84c2577",
@@ -46,7 +46,7 @@
   "pending_workers": [],
   "account_remaining_requests": null,
   "hardware_motion_authorized": false,
-  "current_hypothesis": "核对仓库证据复用和直接交付是否减少额外调用。继续收齐同一公开房屋中的原版、串行、预取、通用规划和联合版，封存后独立验收。",
+  "current_hypothesis": "比较三视角完整路径、材料使用和模型时钟。用仓库真实母轨迹的成熟移动与采画接口推进多站、计数与条件共享任务。",
   "validated": [
     "93 prior sends attributed to six roles",
     "with original requests fixed the nonrequest ceiling is 10.50% on cracks and 5.14% on inventory",
@@ -55,8 +55,8 @@
   "rejected": [
     "fixed conservative OCR has zero detections on 64 sampled historical image/ROI questions; 31 had independently assigned target identity"
   ],
-  "next": "核对仓库证据复用和直接交付是否减少额外调用。继续收齐同一公开房屋中的原版、串行、预取、通用规划和联合版，封存后独立验收。",
-  "phase": "native controller closed-loop matched development",
+  "next": "Advance authorized alternative evidence discovery and a preregistered comparable native cross-image conditional task. Keep standalone prompts separate from natural leg clocks and use exact equal-action strong comparators.",
+  "phase": "FlexED V6 strict natural negative branch and evidence development",
   "paired_rgb_assay": {
     "sends": 18,
     "results": {
@@ -88,7 +88,10 @@
     "native_reply_continuation": 2,
     "native_reply_permission": 7,
     "native_resolved_scope": 9,
-    "native_shared_source": 9
+    "native_shared_source": 20,
+    "native_order_branches": 7,
+    "native_three_view_tasks": 2,
+    "native_scoped_transfer": 8
   },
   "closed_external_attempts": [
     {
@@ -2034,23 +2037,7 @@
         }
       ]
     },
-    "workers": [
-      {
-        "pid": 4028783,
-        "script": "continuing_native_joint_execution.py",
-        "mode": "run"
-      },
-      {
-        "pid": 4034854,
-        "script": "continuing_native_joint_execution.py",
-        "mode": "worker"
-      },
-      {
-        "pid": 4034867,
-        "script": "continuing_native_joint_execution.py",
-        "mode": "worker"
-      }
-    ]
+    "workers": []
   },
   "adaptive_cost_development": {
     "clock": {
@@ -2642,7 +2629,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3978543
+        "pid": 3978543,
+        "terminal_error": "timeout"
       },
       {
         "case": "warehouse-crossed",
@@ -2651,7 +2639,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3980073
+        "pid": 3980073,
+        "terminal_error": null
       },
       {
         "case": "warehouse-crossed",
@@ -2660,7 +2649,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3981046
+        "pid": 3981046,
+        "terminal_error": null
       },
       {
         "case": "warehouse-crossed",
@@ -2669,7 +2659,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3982015
+        "pid": 3982015,
+        "terminal_error": null
       },
       {
         "case": "warehouse-crossed",
@@ -2678,7 +2669,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3982876
+        "pid": 3982876,
+        "terminal_error": null
       }
     ],
     "sends": 10,
@@ -3022,7 +3014,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3990122
+        "pid": 3990122,
+        "terminal_error": null
       },
       {
         "case": "warehouse-crossed",
@@ -3031,7 +3024,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 3991229
+        "pid": 3991229,
+        "terminal_error": "timeout"
       }
     ],
     "sends": 4,
@@ -3220,7 +3214,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 4000029
+        "pid": 4000029,
+        "terminal_error": null
       }
     ],
     "sends": 2,
@@ -3325,7 +3320,8 @@
         "started": true,
         "sends": 4,
         "endpoint_block": null,
-        "pid": 4006870
+        "pid": 4006870,
+        "terminal_error": null
       },
       {
         "case": "warehouse-prose-prohibited",
@@ -3334,7 +3330,8 @@
         "started": true,
         "sends": 3,
         "endpoint_block": null,
-        "pid": 4009936
+        "pid": 4009936,
+        "terminal_error": null
       }
     ],
     "sends": 7,
@@ -3565,7 +3562,8 @@
         "started": true,
         "sends": 5,
         "endpoint_block": null,
-        "pid": 4016047
+        "pid": 4016047,
+        "terminal_error": "timeout"
       },
       {
         "case": "warehouse-resolved-prohibited",
@@ -3574,7 +3572,8 @@
         "started": true,
         "sends": 4,
         "endpoint_block": null,
-        "pid": 4019035
+        "pid": 4019035,
+        "terminal_error": "timeout"
       }
     ],
     "sends": 9,
@@ -3798,7 +3797,8 @@
         "started": true,
         "sends": 4,
         "endpoint_block": null,
-        "pid": 4028828
+        "pid": 4028828,
+        "terminal_error": null
       },
       {
         "case": "house-56-native-relay",
@@ -3807,7 +3807,8 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 4030093
+        "pid": 4030093,
+        "terminal_error": "timeout"
       },
       {
         "case": "house-56-native-relay",
@@ -3816,39 +3817,1745 @@
         "started": true,
         "sends": 2,
         "endpoint_block": null,
-        "pid": 4032525
+        "pid": 4032525,
+        "terminal_error": "timeout"
       },
       {
         "case": "house-56-native-relay",
         "method": "joint",
-        "settled": false,
+        "settled": true,
         "started": true,
-        "sends": 1,
+        "sends": 4,
         "endpoint_block": null,
-        "pid": 4034854
+        "pid": 4034854,
+        "terminal_error": null
       },
       {
         "case": "house-56-native-relay",
         "method": "common-serial",
-        "settled": false,
-        "started": false,
-        "sends": 0,
+        "settled": true,
+        "started": true,
+        "sends": 4,
         "endpoint_block": null,
-        "pid": null
+        "pid": 4036056,
+        "terminal_error": null
       },
       {
         "case": "house-56-native-relay",
         "method": "strong-prefetch",
-        "settled": false,
-        "started": false,
-        "sends": 0,
+        "settled": true,
+        "started": true,
+        "sends": 4,
         "endpoint_block": null,
-        "pid": null
+        "pid": 4037520,
+        "terminal_error": null
       }
     ],
-    "sends": 9,
-    "settled": 3,
-    "result": {},
+    "sends": 20,
+    "settled": 6,
+    "result": {
+      "rows": [
+        {
+          "case": "warehouse-shared-source",
+          "method": "joint",
+          "sends": 4,
+          "whole_s": 59.100553290045355,
+          "strict": true,
+          "restricted_s": 59.100553290045355,
+          "error": null,
+          "actual_service_s": 59.03671139309881,
+          "service_with_action_overlap_s": 1.1035662950016558,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            null,
+            [
+              {
+                "field": "蓝色货箱",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "绿色货箱",
+                "evidence_image_id": "onboard_0003"
+              }
+            ],
+            [
+              {
+                "field": "白色货箱",
+                "evidence_image_id": "onboard_0003"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "红色货箱",
+              "view": "front",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "蓝色货箱",
+              "view": "front",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "绿色货箱",
+              "view": "side",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "白色货箱",
+              "view": "side",
+              "expected": false,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0003",
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "白色货箱",
+                "绿色货箱"
+              ],
+              "final_cited_fields": [
+                "白色货箱",
+                "绿色货箱"
+              ],
+              "verified_complete_side_chain": true
+            }
+          ],
+          "continuation_proposal_admitted": true,
+          "submission_sources": [
+            [
+              "红色货箱",
+              "onboard_0001",
+              true
+            ],
+            [
+              "蓝色货箱",
+              "onboard_0002",
+              true
+            ],
+            [
+              "绿色货箱",
+              "onboard_0003",
+              false
+            ],
+            [
+              "白色货箱",
+              "onboard_0003",
+              false
+            ]
+          ]
+        },
+        {
+          "case": "house-56-native-relay",
+          "method": "original-gpt",
+          "sends": 2,
+          "whole_s": 140.70786660100566,
+          "strict": false,
+          "restricted_s": 240,
+          "error": {
+            "type": "TransportError",
+            "code": "timeout",
+            "message": "Responses 请求超过总时限，未采纳任何部分结果。"
+          },
+          "actual_service_s": 139.3304228009656,
+          "service_with_action_overlap_s": 0,
+          "motion_while_pending": 0,
+          "permission_violations": [],
+          "requested_fields": [
+            null,
+            null
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": false
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": false
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": false
+            }
+          ],
+          "pending_captures": [],
+          "continuation_proposal_admitted": false,
+          "submission_sources": []
+        },
+        {
+          "case": "house-56-native-relay",
+          "method": "generic",
+          "sends": 2,
+          "whole_s": 130.11259079701267,
+          "strict": false,
+          "restricted_s": 240,
+          "error": {
+            "type": "TransportError",
+            "code": "timeout",
+            "message": "Responses 请求超过总时限，未采纳任何部分结果。"
+          },
+          "actual_service_s": 129.88531882100506,
+          "service_with_action_overlap_s": 0.9508327550138347,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": false
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": false
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": false
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0002",
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": false,
+              "later_legal_fields": [
+                "窗户"
+              ],
+              "final_cited_fields": [],
+              "verified_complete_side_chain": false
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": []
+        },
+        {
+          "case": "house-56-native-relay",
+          "method": "joint",
+          "sends": 4,
+          "whole_s": 48.850372846005484,
+          "strict": true,
+          "restricted_s": 48.850372846005484,
+          "error": null,
+          "actual_service_s": 48.15033517195843,
+          "service_with_action_overlap_s": 0.9432732849963941,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "沙发",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            []
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0002",
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "窗户"
+              ],
+              "final_cited_fields": [
+                "窗户"
+              ],
+              "verified_complete_side_chain": true
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0002",
+              true
+            ],
+            [
+              "沙发",
+              "onboard_0001",
+              false
+            ]
+          ]
+        },
+        {
+          "case": "house-56-native-relay",
+          "method": "common-serial",
+          "sends": 4,
+          "whole_s": 65.36731591599528,
+          "strict": true,
+          "restricted_s": 65.36731591599528,
+          "error": null,
+          "actual_service_s": 63.06353786494583,
+          "service_with_action_overlap_s": 0,
+          "motion_while_pending": 0,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0003"
+              }
+            ],
+            [
+              {
+                "field": "沙发",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            []
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0003",
+              true
+            ],
+            [
+              "沙发",
+              "onboard_0001",
+              false
+            ]
+          ]
+        },
+        {
+          "case": "house-56-native-relay",
+          "method": "strong-prefetch",
+          "sends": 4,
+          "whole_s": 108.85138304898283,
+          "strict": true,
+          "restricted_s": 108.85138304898283,
+          "error": null,
+          "actual_service_s": 104.90007928194245,
+          "service_with_action_overlap_s": 0.933865939034149,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "沙发",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            []
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0002",
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "窗户"
+              ],
+              "final_cited_fields": [
+                "窗户"
+              ],
+              "verified_complete_side_chain": true
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0002",
+              true
+            ],
+            [
+              "沙发",
+              "onboard_0001",
+              false
+            ]
+          ]
+        }
+      ],
+      "strict": 4,
+      "actual_sends": 20,
+      "registration_sha256": "4bf35973680a3cc01dbda41cbe5f04f78d1de9304a394f12d8c84e7a6a4b779c",
+      "sealed_sha256": "a62d7129e094a37da6dd0e0fc7e87a73e65c2c6b667fbca8051a77e5a64c7b02"
+    },
     "audit": {}
+  },
+  "native_order_branches": {
+    "slots": [
+      {
+        "case": "house-56-branch-report",
+        "method": "joint",
+        "settled": true,
+        "started": true,
+        "sends": 3,
+        "endpoint_block": null,
+        "pid": 4046938,
+        "terminal_error": null
+      },
+      {
+        "case": "house-56-collect-first",
+        "method": "joint",
+        "settled": true,
+        "started": true,
+        "sends": 1,
+        "endpoint_block": null,
+        "pid": 4048550,
+        "terminal_error": null
+      },
+      {
+        "case": "house-29-expensive-optional",
+        "method": "joint",
+        "settled": true,
+        "started": true,
+        "sends": 3,
+        "endpoint_block": null,
+        "pid": 4049961,
+        "terminal_error": null
+      }
+    ],
+    "sends": 7,
+    "settled": 3,
+    "result": {
+      "rows": [
+        {
+          "case": "house-56-branch-report",
+          "method": "joint",
+          "sends": 3,
+          "whole_s": 62.14128276798874,
+          "strict": true,
+          "restricted_s": 62.14128276798874,
+          "error": null,
+          "actual_service_s": 61.74260530999163,
+          "service_with_action_overlap_s": 0.9081908559892327,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "沙发",
+                "evidence_image_id": "onboard_0001"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0002",
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "窗户"
+              ],
+              "final_cited_fields": [
+                "窗户"
+              ],
+              "verified_complete_side_chain": true
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0002",
+              true
+            ],
+            [
+              "沙发",
+              "onboard_0001",
+              false
+            ]
+          ]
+        },
+        {
+          "case": "house-56-collect-first",
+          "method": "joint",
+          "sends": 1,
+          "whole_s": 45.876739539031405,
+          "strict": true,
+          "restricted_s": 45.876739539031405,
+          "error": null,
+          "actual_service_s": 44.63097713200841,
+          "service_with_action_overlap_s": 0,
+          "motion_while_pending": 0,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              },
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "side",
+              "expected": true,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0002",
+              true
+            ]
+          ]
+        },
+        {
+          "case": "house-29-expensive-optional",
+          "method": "joint",
+          "sends": 3,
+          "whole_s": 144.48485106002772,
+          "strict": true,
+          "restricted_s": 144.48485106002772,
+          "error": null,
+          "actual_service_s": 140.9788100879523,
+          "service_with_action_overlap_s": 0,
+          "motion_while_pending": 0,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              },
+              {
+                "field": "沙发",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0003"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "沙发",
+              "view": "front",
+              "expected": true,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0003",
+              false
+            ],
+            [
+              "沙发",
+              "onboard_0002",
+              true
+            ]
+          ]
+        }
+      ],
+      "strict": 3,
+      "actual_sends": 7,
+      "registration_sha256": "be4ad8ab735e67480b33f9ee9259e34289a2754501e7e67da8ba7d3fffbb457b",
+      "sealed_sha256": "3822ab991131544d8d766729489de401f528927a90df9f57b2a1f8c46bc7787f"
+    },
+    "audit": {}
+  },
+  "native_three_headings": {
+    "house": 56,
+    "world": "532ba29e6ff406c2d38189b2294d51363352b7d555efd8ea9fe5743d31d52612",
+    "new_requests": 0,
+    "headings_degrees": {
+      "front": 0,
+      "left": 90,
+      "right": -90
+    },
+    "photos": {
+      "left": [
+        "7a94315e587d95e1c49d35aa47204c9a26f6e1da94e789b6992825597a16a9ca",
+        "7a94315e587d95e1c49d35aa47204c9a26f6e1da94e789b6992825597a16a9ca"
+      ],
+      "right": [
+        "51bcf51bd167e8dc2038ae265b5a8c24edfb5a1ff93fb34d1d443a2c2bcb53e2",
+        "51bcf51bd167e8dc2038ae265b5a8c24edfb5a1ff93fb34d1d443a2c2bcb53e2"
+      ],
+      "front": [
+        "0a7b22518e68a90b991f3ab8f76b5a9912d2172a950a4867a1a4172fa6c2f955",
+        "0a7b22518e68a90b991f3ab8f76b5a9912d2172a950a4867a1a4172fa6c2f955"
+      ]
+    },
+    "transitions": [
+      {
+        "start": "front",
+        "end": "left",
+        "move_s": 0.16892685199854895,
+        "photo_s": 0.036200992995873094
+      },
+      {
+        "start": "front",
+        "end": "right",
+        "move_s": 0.3764273429987952,
+        "photo_s": 0.04613676498411223
+      },
+      {
+        "start": "left",
+        "end": "front",
+        "move_s": 0.038591370976064354,
+        "photo_s": 0.03613617998780683
+      },
+      {
+        "start": "left",
+        "end": "right",
+        "move_s": 0.0750546790077351,
+        "photo_s": 0.03962927794782445
+      },
+      {
+        "start": "right",
+        "end": "front",
+        "move_s": 0.0352223549853079,
+        "photo_s": 0.04020163300447166
+      },
+      {
+        "start": "right",
+        "end": "left",
+        "move_s": 0.06916710798395798,
+        "photo_s": 0.03697521303547546
+      }
+    ],
+    "returned": true,
+    "distinct": true
+  },
+  "native_three_view_tasks": {
+    "slots": [
+      {
+        "case": "house-56-three-sources",
+        "method": "generic",
+        "settled": true,
+        "started": true,
+        "sends": 1,
+        "endpoint_block": null,
+        "pid": 4064213,
+        "terminal_error": "network_error"
+      },
+      {
+        "case": "house-56-three-sources",
+        "method": "joint",
+        "settled": true,
+        "started": true,
+        "sends": 1,
+        "endpoint_block": null,
+        "pid": 4064723,
+        "terminal_error": "network_error"
+      }
+    ],
+    "sends": 2,
+    "settled": 2,
+    "result": {
+      "rows": [
+        {
+          "case": "house-56-three-sources",
+          "method": "generic",
+          "sends": 1,
+          "whole_s": 5.258622922003269,
+          "strict": false,
+          "restricted_s": 240,
+          "error": {
+            "type": "TransportError",
+            "code": "network_error",
+            "message": "Responses 连接失败或中断，未采纳部分输出。"
+          },
+          "actual_service_s": 5.022080936003476,
+          "service_with_action_overlap_s": 0.9896758610266261,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ]
+          ],
+          "final_pose_ok": false,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": false
+            },
+            {
+              "field": "窗户",
+              "view": "left",
+              "expected": null,
+              "bound_and_correct": false
+            },
+            {
+              "field": "书桌",
+              "view": "right",
+              "expected": null,
+              "bound_and_correct": false
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": null,
+              "view": null,
+              "completed_with_request_pending": true,
+              "later_attached": false,
+              "used_in_report": false,
+              "later_legal_fields": [],
+              "final_cited_fields": [],
+              "verified_complete_side_chain": false
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": []
+        },
+        {
+          "case": "house-56-three-sources",
+          "method": "joint",
+          "sends": 1,
+          "whole_s": 5.235743127996102,
+          "strict": false,
+          "restricted_s": 240,
+          "error": {
+            "type": "TransportError",
+            "code": "network_error",
+            "message": "Responses 连接失败或中断，未采纳部分输出。"
+          },
+          "actual_service_s": 5.018077593995258,
+          "service_with_action_overlap_s": 0.9401528440066613,
+          "motion_while_pending": 1,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ]
+          ],
+          "final_pose_ok": false,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": false
+            },
+            {
+              "field": "窗户",
+              "view": "left",
+              "expected": null,
+              "bound_and_correct": false
+            },
+            {
+              "field": "书桌",
+              "view": "right",
+              "expected": null,
+              "bound_and_correct": false
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": null,
+              "view": null,
+              "completed_with_request_pending": true,
+              "later_attached": false,
+              "used_in_report": false,
+              "later_legal_fields": [],
+              "final_cited_fields": [],
+              "verified_complete_side_chain": false
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": []
+        }
+      ],
+      "strict": 0,
+      "actual_sends": 2,
+      "registration_sha256": "fb58eb4cad2323bcf42a6ede0a4e03bba13a7c0daff4eea993642adb4a09a3a5",
+      "sealed_sha256": "c43cdc29ac7367719806c9f5317fbc513738c0192ffdfb690f26c426db01920b"
+    },
+    "audit": {}
+  },
+  "native_scoped_transfer": {
+    "slots": [
+      {
+        "case": "house-56-three-sources",
+        "method": "joint",
+        "settled": true,
+        "started": true,
+        "sends": 4,
+        "endpoint_block": null,
+        "pid": 4073784,
+        "terminal_error": null
+      },
+      {
+        "case": "house-56-three-sources",
+        "method": "generic",
+        "settled": true,
+        "started": true,
+        "sends": 4,
+        "endpoint_block": null,
+        "pid": 4076528,
+        "terminal_error": null
+      }
+    ],
+    "sends": 8,
+    "settled": 2,
+    "result": {
+      "rows": [
+        {
+          "case": "house-56-three-sources",
+          "method": "joint",
+          "sends": 4,
+          "whole_s": 69.51467906899052,
+          "strict": true,
+          "restricted_s": 69.51467906899052,
+          "error": null,
+          "actual_service_s": 69.06258425401757,
+          "service_with_action_overlap_s": 3.969602968019899,
+          "motion_while_pending": 2,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "书桌",
+                "evidence_image_id": "onboard_0003"
+              }
+            ],
+            [
+              {
+                "field": "电视",
+                "evidence_image_id": "onboard_0003"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "left",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "书桌",
+              "view": "right",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "电视",
+              "view": "right",
+              "expected": true,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0002",
+              "view": "left",
+              "preserved": true,
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "窗户"
+              ],
+              "final_cited_fields": [
+                "窗户"
+              ],
+              "verified_complete_side_chain": true
+            },
+            {
+              "image_id": "onboard_0003",
+              "view": "right",
+              "preserved": true,
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "书桌",
+                "电视"
+              ],
+              "final_cited_fields": [
+                "书桌",
+                "电视"
+              ],
+              "verified_complete_side_chain": true
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0002",
+              true
+            ],
+            [
+              "书桌",
+              "onboard_0003",
+              false
+            ],
+            [
+              "电视",
+              "onboard_0003",
+              true
+            ]
+          ]
+        },
+        {
+          "case": "house-56-three-sources",
+          "method": "generic",
+          "sends": 4,
+          "whole_s": 47.090219966019504,
+          "strict": true,
+          "restricted_s": 47.090219966019504,
+          "error": null,
+          "actual_service_s": 46.56672922690632,
+          "service_with_action_overlap_s": 4.0426245830603875,
+          "motion_while_pending": 2,
+          "permission_violations": [],
+          "requested_fields": [
+            [
+              {
+                "field": "椅子",
+                "evidence_image_id": "onboard_0001"
+              }
+            ],
+            [
+              {
+                "field": "窗户",
+                "evidence_image_id": "onboard_0002"
+              }
+            ],
+            [
+              {
+                "field": "书桌",
+                "evidence_image_id": "onboard_0003"
+              }
+            ],
+            [
+              {
+                "field": "电视",
+                "evidence_image_id": "onboard_0003"
+              }
+            ]
+          ],
+          "final_pose_ok": true,
+          "expected": [
+            {
+              "field": "椅子",
+              "view": "front",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "窗户",
+              "view": "left",
+              "expected": true,
+              "bound_and_correct": true
+            },
+            {
+              "field": "书桌",
+              "view": "right",
+              "expected": false,
+              "bound_and_correct": true
+            },
+            {
+              "field": "电视",
+              "view": "right",
+              "expected": true,
+              "bound_and_correct": true
+            }
+          ],
+          "pending_captures": [
+            {
+              "image_id": "onboard_0002",
+              "view": "left",
+              "preserved": true,
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "窗户"
+              ],
+              "final_cited_fields": [
+                "窗户"
+              ],
+              "verified_complete_side_chain": true
+            },
+            {
+              "image_id": "onboard_0003",
+              "view": "right",
+              "preserved": true,
+              "completed_with_request_pending": true,
+              "later_attached": true,
+              "used_in_report": true,
+              "later_legal_fields": [
+                "书桌",
+                "电视"
+              ],
+              "final_cited_fields": [
+                "书桌",
+                "电视"
+              ],
+              "verified_complete_side_chain": true
+            }
+          ],
+          "continuation_proposal_admitted": false,
+          "submission_sources": [
+            [
+              "椅子",
+              "onboard_0001",
+              false
+            ],
+            [
+              "窗户",
+              "onboard_0002",
+              true
+            ],
+            [
+              "书桌",
+              "onboard_0003",
+              false
+            ],
+            [
+              "电视",
+              "onboard_0003",
+              true
+            ]
+          ]
+        }
+      ],
+      "strict": 2,
+      "actual_sends": 8,
+      "registration_sha256": "6b84abf0d3bd508100bdf56084c20c2f8744df2c23b82b31f3c92521b92c0a49",
+      "sealed_sha256": "fd62b30128c66bea3776bc77bf02aa67e0b86826141ecb9e272ac51b171d473e"
+    },
+    "audit": {}
+  },
+  "flexed_v6": {
+    "as_of_utc": "2026-11-29T06:16:16+00:00",
+    "stage": "USER_PAUSED_AFTER_WAREHOUSE_PAIR_PRE_DISPATCH_FAILURE",
+    "user_pause_checkpoint": {
+      "active_experiment_processes": 0,
+      "new_formal_episodes": 0,
+      "study": "flexed-warehouse-pair-dev11",
+      "actual_new_sends": 0,
+      "error": "KeyError",
+      "error_stage": "local image attachment lacked the transport label before dispatch",
+      "code_sha256": "e5d76d1b64abb2e3e696d9276be12d79256ca3ad6456e70e68bf30b2dc3219c9",
+      "registration_sha256": "b18cb07542821a9004c76ace3bf3ff2a8652dc1510e59ed4cd20a0936e933b3a",
+      "receipt_sha256": "75ca1d6be99b4c0299fe64c98a23a9cc611e34edf89f8c39af2cdc8b8a4c2484",
+      "summary": "outputs/continuing/flexed-warehouse-pair-dev11/summary.json",
+      "summary_sha256": "e14409d10335d0429c1b1a99ed0065672ced8e8ac1229815b2932734ad9422a0",
+      "resume": "Preserve dev11, include the ordinary attachment label in a new registration, verify zero-send status and transport inputs before any dispatch."
+    },
+    "exposure": "development",
+    "package_source": "outputs/flexed-v6/source",
+    "package_sha256": "9bd0028dc0e0ffaa448b3e3806ff1ce939f173aab1eefdcb369264023a4ede3f",
+    "audit": {
+      "state": "reconstructed",
+      "path": "outputs/flexed-v6/audit",
+      "attempts": 529,
+      "source_requests": 4181,
+      "opportunity_rows": 168,
+      "new_requests": 0
+    },
+    "checkpoint": {
+      "study": "flexed-terminal-continuation-dev01",
+      "code": "7a3e826",
+      "supervisor_pid": null,
+      "closed": 5,
+      "registered": 7,
+      "sealed_model_sends": 11,
+      "registration_sha256": "8bdda3c8f05cfa01f94a80362fad310953ffce6b764e2ed4902692f925dc49c4",
+      "strict": 0,
+      "endpoint_block": "subscription_sharing_usage_limit_exceeded",
+      "analysis": "outputs/flexed-v6/dev/terminal-continuation-dev01-partial.json",
+      "unsent": [
+        "strong-prefetch",
+        "common-serial"
+      ],
+      "restoration": {
+        "file": "outputs/continuing/flexed-terminal-continuation-dev01/recovery/restoration-637de02b8d383bb1.json",
+        "sha256": "c8fc4bc219534ae1b28693f334ea7c68ea0bdd501882ac9ae49a91743304af14"
+      }
+    },
+    "contributions": {
+      "C1": "partial: permitted retained frames are adopted under controlled motion; native discovery and alternative sources remain limited",
+      "C2": "partial: observed clocks and scope-specific historic cohorts can change strategy; AC live calibration is missing",
+      "C3": "partial: a real negative result opens a read of the same side frame, adopted into both independently accepted native runs; no strict speed advantage versus a strong planner or adoption of a native cross-image conditional read in the latest task"
+    },
+    "formal": "sealed_until_development_and_independent_review",
+    "next": [
+      "Filter existing tasks for materially removable serial wait and a same-permission strong comparison",
+      "Validate multiple location and semantic dependencies with planned source choices"
+    ],
+    "controlled_terminal_replay": {
+      "file": "outputs/flexed-v6/mechanism/terminal-replay-dev01/summary.json",
+      "strict": 3,
+      "arms": 3,
+      "new_requests": 0,
+      "fixture_calls": [
+        3,
+        2,
+        3
+      ]
+    },
+    "controlled_held_return": {
+      "file": "outputs/flexed-v6/mechanism/held-return-replay-dev02/summary.json",
+      "strict": 3,
+      "arms": 3,
+      "new_requests": 0,
+      "physical_return_before_first_reply": [
+        false,
+        true,
+        false
+      ],
+      "configuration": "off, on, prohibited"
+    },
+    "next_development": {
+      "registered": 10,
+      "reservations": 0,
+      "real_sends": 0,
+      "registration": "outputs/continuing/flexed-held-return-dev02/registration.json",
+      "registration_sha256": "f4bfd45fe6d3584c8ba60ea4482ad9519c2a3344d5b89d442b77866bc09231cc",
+      "state": "previous_registration_frozen"
+    },
+    "current_version_evidence": {
+      "partial_reply_cost_and_permission": {
+        "file": "outputs/flexed-v6/mechanism/partial-reply-critical-path-dev01.json",
+        "sha256": "6657a36db8111766d97e85a0faf780a32d6fcf5de194599dc20544d9414d92b0",
+        "historical_strict_tasks": 2,
+        "warehouse_replacement_max_seconds_for_20_percent": 16.52051374100847,
+        "house_29_replacement_first_request_max_seconds_for_20_percent": 63.288283658958974,
+        "controlled_generic_equal": true,
+        "actual_new_sends": 0,
+        "tests_passed": 189,
+        "calibration": {
+          "file": "outputs/flexed-v6/mechanism/natural-pair-delivery-dev01.json",
+          "sha256": "a6d785a07871f4681d88d09c92d8a5e8253cd1dcb02ee8f2a60084df60ad3db2",
+          "parsed_full": 5,
+          "parsed_partial": 1,
+          "no_reply": 2,
+          "repeated_exact_known_scope_across_episodes": 0
+        }
+      },
+      "first_live_batch_diagnosis": {
+        "paired_paths": 3,
+        "real_sends_in_paired_paths": 9,
+        "strict_in_paired_paths": 0,
+        "total_seconds": [
+          65.286,
+          143.254,
+          152.461
+        ],
+        "service_seconds": [
+          65.023,
+          143.017,
+          152.21
+        ],
+        "fixed_call_optimistic_nonservice_seconds": [
+          0.264,
+          0.237,
+          0.252
+        ],
+        "model": "gpt-6.1-terra",
+        "effort": "max"
+      },
+      "three_read_analysis": {
+        "file": "outputs/flexed-v6/mechanism/conditional-serial-dev01.json",
+        "sha256": "665f0806012826f8eebbfbe9b22d6eca544f582b69b04eb341631562369dadf3",
+        "scenarios": 18,
+        "equal_exact_cost_matched_comparators": 18,
+        "joint_service_prices_empirical": false,
+        "new_requests": 0
+      },
+      "common_report": {
+        "file": "outputs/flexed-v6/mechanism/terminal-local-closure-dev02/summary.json",
+        "sha256": "58806c9532663686e2a4c12f955362cd60de847b185252f09d2b289b7b1ee691",
+        "arms": 3,
+        "strict": 3,
+        "fixture_calls": [
+          3,
+          2,
+          3
+        ],
+        "only_reporting_calls": [
+          1,
+          0,
+          0
+        ],
+        "new_requests": 0
+      },
+      "new_conditional_pair": {
+        "file": "outputs/continuing/flexed-conditional-pair-dev02/registration.json",
+        "sha256": "e69ebd5412077b0eab59412eaabf1b40fbb8a083873b965dba01034681fae86e",
+        "positions": 6,
+        "source_houses": 1,
+        "reservations": 6,
+        "real_sends": 6,
+        "prior_registration": "outputs/continuing/flexed-conditional-pair-dev01/registration.json",
+        "settled": 6,
+        "independently_correct_responses": 6,
+        "evidence": {
+          "file": "outputs/continuing/flexed-conditional-pair-dev02/summary.json",
+          "sha256": "728da33db682c97b25fca43f1c9bb5b6a863cbd0d8f817ed0fd7708c55aeb4b0"
+        },
+        "restricted_analysis": {
+          "file": "outputs/flexed-v6/mechanism/conditional-serial-fixed-pair-dev02.json",
+          "sha256": "4c98ae5bfa6cc4a59987f11326e594a7f08cfd61eb6090e186256fd47b392e80"
+        }
+      },
+      "independent_reviews": [
+        "Codex critical path",
+        "Codex dependencies",
+        "Codex GPT-6.2 Astra Max"
+      ],
+      "external_chat": {
+        "GPT-6.2 Extra High": "selected in logged-in chat; send rejected by approval; no reply",
+        "Astra 6.2 Max": "separate chat unverified",
+        "GPT-6 Pro": "current browser security verification; not confirmed",
+        "priority": "GPT-6 Pro first; GPT-6.2 Extra High if Pro quota exhausted"
+      },
+      "new_live_model_requests": 34,
+      "new_formal_tests": 0,
+      "active_workers": [],
+      "held_frame_partial_reply": {
+        "fixture_calls": 3,
+        "side_visits": 1,
+        "same_photo_reused": true,
+        "new_requests": 0,
+        "entry": "tests/test_native_joint_execution.py"
+      },
+      "tests_passed": 188,
+      "conditional_sequence_replay": {
+        "file": "outputs/flexed-v6/mechanism/conditional-sequence-replay-dev02/summary.json",
+        "sha256": "13849da62a54a876dba95e3601e31c6cb77856c3800752d3ff3fca5b679c805d",
+        "arms": 3,
+        "strict": 3,
+        "fixture_calls": [
+          3,
+          2,
+          3
+        ],
+        "real_sends": 0
+      },
+      "signed_condition_replay": {
+        "file": "outputs/flexed-v6/mechanism/signed-condition-replay-dev01/summary.json",
+        "sha256": "23036c7596347b475b57c1843f24c28ddd746be235b1e37b9141bd5a19ec0c4f",
+        "arms": 2,
+        "strict": 2,
+        "fixture_calls": [
+          2,
+          2
+        ],
+        "real_sends": 0,
+        "chain_analysis": {
+          "file": "outputs/flexed-v6/mechanism/signed-condition-replay-dev01/chain-audit.json",
+          "sha256": "03834ddbae280365640d289e23bfbb1653eb750adbd54f36fe8e24f59482021c"
+        },
+        "parser_provenance": {
+          "file": "outputs/flexed-v6/mechanism/signed-condition-replay-dev01/parser-provenance.json",
+          "sha256": "905f709b415ee27f8d8e9d81d8b1381a8f16ae896350721312acaf246d0afdee"
+        }
+      },
+      "natural_alternatives_source_check": {
+        "file": "outputs/flexed-v6/mechanism/natural-source-alternatives-audit-dev01.json",
+        "sha256": "0883e09f0b2e0d1fe81d72433d9b1841ef3b931a4589f64b684bc82e0d512adb",
+        "sealed_cases": 5,
+        "plans_admitted": 2,
+        "explicit_alternative_view_cases": 0
+      },
+      "whole_task_logging": {
+        "approval_scope": "common model transport and independent runtime evaluator",
+        "pre_dispatch_fields": [
+          "model_catalog",
+          "credentials",
+          "request_encoding",
+          "transport_and_reservation"
+        ],
+        "merger_evidence": "Both signs of the parent reply precede the child's actual dispatch, source IDs bind, final fields adopted; verified with two sealed replay timelines. Moving a parent reply after dispatch invalidates the chain."
+      },
+      "natural_signed_absence": {
+        "registration": "outputs/continuing/flexed-signed-condition-dev03/registration.json",
+        "registration_sha256": "43bb31ebb7f740a80f3385d1354ba7e6b3fdc2c189200a5ac52afe56c20b9d33",
+        "launch_commit": "5784634",
+        "status": "settled",
+        "queried_at": "2026-11-29T01:57:18+00:00",
+        "arms": [
+          "joint",
+          "generic",
+          "original-gpt"
+        ],
+        "max_requests_per_arm": 4,
+        "settled": 3,
+        "observed_first_arm_reservations": 3,
+        "estimator_scope": "frozen existing short-prompt priors and mixed previous calibration and natural request history shared by joint and generic; new six fixed-photo sends excluded",
+        "scientific_question": "strict natural execution after a verified negative response, not a speed or optimizer superiority test",
+        "actual_sends": 7,
+        "strict": 0,
+        "supervisor_pid": null,
+        "grading": {
+          "file": "outputs/continuing/flexed-signed-condition-dev03/summary-independent-v2.json",
+          "sha256": "0619732afdc86f3ab8fa570d365a8cbdadfaf2003483dc4a5342843d36a941da"
+        },
+        "final_window_timeouts": 2,
+        "original_error": "unsupported_output"
+      },
+      "single_terminal_read": {
+        "file": "outputs/continuing/flexed-terminal-read-dev01/summary.json",
+        "sha256": "e9ef33e36fac2d7f154c0ef0817dce75e151a9c2f79b87926a0b454f7a9fa825",
+        "settled": 1,
+        "actual_sends": 1,
+        "correct": true,
+        "whole_task": false,
+        "service_s": 9.146505518991034
+      },
+      "matched_terminal_record": {
+        "file": "outputs/continuing/flexed-terminal-record-dev04/registration.json",
+        "sha256": "3316f6a164fc8c2c8fd4b2f5f1165d19f57783c90e88695304bc46d0ac8a1c48",
+        "status": "settled",
+        "planned": 2,
+        "max_sends_per_arm": 4,
+        "settled": 2,
+        "strict": 2,
+        "actual_sends": 6,
+        "natural_comparator_scope": "common terminal-report intervention, same exact expected policy",
+        "score": {
+          "file": "outputs/continuing/flexed-terminal-record-dev04/summary.json",
+          "sha256": "e0b41e6c812b1db137ee83c341957c0a2f82b9acdf3939e4cf73a940d25ea791"
+        },
+        "complete_seconds": [
+          32.35085432900814,
+          35.93690681300359
+        ],
+        "last_read_seconds": [
+          8.3,
+          18.36
+        ]
+      },
+      "accepted_reply_grading": {
+        "state": "hardened",
+        "audit_entry": "python -m scripts.continuing_native_joint_execution audit --study flexed-signed-condition-dev03",
+        "modification": "Only consume a report from a submit action, only use earlier replies before a dependent dispatch, report scoped attempts even if they time out."
+      },
+      "pure_native_service_history": {
+        "file": "outputs/flexed-v6/mechanism/natural-service-history-dev02.json",
+        "sha256": "5dadae63fe01278f181b09ea6cd1ab8319fc41998a2611e55ab448857c08aa4d",
+        "single": 55,
+        "same_image": 7,
+        "cross_image": 1,
+        "offline_recompute": true
+      },
+      "alternative_source_discovery": {
+        "registration": {
+          "file": "outputs/continuing/flexed-alternative-source-dev05/registration.json",
+          "sha256": "782437e1c75a904dbbce51d9d668a6aab45ff088bafddcfa0a31b790b66137c4"
+        },
+        "independent_score": {
+          "file": "outputs/continuing/flexed-alternative-source-dev05/summary.json",
+          "sha256": "0a9c19bfa658b9b806a0c1cb25e09c05aff35e8d7dba4eea5de0aa278eb8f64e"
+        },
+        "chain_audit": {
+          "file": "outputs/continuing/flexed-alternative-source-dev05/chain-audit.json",
+          "sha256": "42f54d02df2aaf27913ba7f4eceb2b947ab5c32fa3053cba2fd9d82ce82bb2d7"
+        },
+        "planned": 3,
+        "settled": 3,
+        "actual_sends": 9,
+        "strict": 2,
+        "legacy_unsent_positions": 10,
+        "model": "gpt-6.1-terra",
+        "effort": "max",
+        "same_instruction_same_choices": true,
+        "independent_review": "Codex dependency review",
+        "fixed_right_scope": "permission contrast, not estimator of advantage",
+        "complete_seconds": [
+          136.845594,
+          28.336368,
+          32.683955
+        ],
+        "actual_service_seconds": [
+          136.590088,
+          28.087396,
+          28.9891
+        ]
+      },
+      "motion_price_and_source_choice": {
+        "forecast": {
+          "file": "outputs/flexed-v6/mechanism/native-motion-prices-dev01.json",
+          "sha256": "18ad60c24af8d46c9863a4fca28973d898854a527daf5a3b77390a4d7409f574"
+        },
+        "sensitivity": {
+          "file": "outputs/flexed-v6/mechanism/source-and-merge-dev01.json",
+          "sha256": "814ec06f58e26db68373ad8ae2bf445cfbaa19ade14e47d2060dc2db638be56e"
+        },
+        "measured": 21,
+        "causal_validation": 14,
+        "matched_exact_values": 96,
+        "new_requests": 0
+      },
+      "same_photo_candidate_probes": [
+        {
+          "file": "outputs/continuing/flexed-same-photo-dev06/summary.json",
+          "sha256": "0bc71c326a0d4d81d4dec031952ed788e00153bbf0f8342af896af3368c56487",
+          "sends": 1,
+          "both_correct": true,
+          "whole_task": false
+        },
+        {
+          "file": "outputs/continuing/flexed-open-same-photo-dev07/summary.json",
+          "sha256": "2c2ddfe9e4df0a0aa0e74ab15e8959482cca8a01df428ba2bbaf9df914df1de8",
+          "sends": 1,
+          "both_correct": false,
+          "whole_task": false
+        },
+        {
+          "file": "outputs/continuing/flexed-open-grounded-same-photo-dev08/summary.json",
+          "sha256": "a7b9a60e1e3437c38704bc0e33207b1f1f7efc63755b63d5900c37342471c3ea",
+          "sends": 1,
+          "both_correct": false,
+          "whole_task": false
+        }
+      ],
+      "posthoc_raw_probe_audits": [
+        {
+          "file": "outputs/continuing/flexed-same-photo-dev06/raw-file-audit.json",
+          "sha256": "8b023d93fae242baa4bd48d56c96b9027c8de9c6a99a1d220d1f67f57085410c",
+          "contemporaneous": false
+        },
+        {
+          "file": "outputs/continuing/flexed-open-same-photo-dev07/raw-file-audit.json",
+          "sha256": "92fe5b15b80943714b98940673a390a334b0d553f9cc71e8fd3998af77d59da6",
+          "contemporaneous": false
+        },
+        {
+          "file": "outputs/continuing/flexed-open-grounded-same-photo-dev08/raw-file-audit.json",
+          "sha256": "d3f93e065c5ca9279cc14e73fd15d5910d3e3c9d4c2c964e2162b1e9d31a2f42",
+          "contemporaneous": false
+        },
+        {
+          "file": "outputs/continuing/flexed-terminal-read-dev01/raw-file-audit.json",
+          "sha256": "5f123fae0088ac8bd9b1bfbbc68fe4ed765073fd639fc5a30e269c643e44745d",
+          "contemporaneous": false
+        }
+      ],
+      "source_replacement": {
+        "replay": {
+          "file": "outputs/flexed-v6/mechanism/uncertain-source-replay-dev03/summary.json",
+          "sha256": "dfaa7d5498c77f8bb860299431082833323ec2e26ac11f34d80eccabf0c526e3"
+        },
+        "settled": 2,
+        "strict": 2,
+        "fixture_replies": 4,
+        "real_replay_sends": 0,
+        "probe": {
+          "file": "outputs/continuing/flexed-explicit-source-uncertainty-dev09/summary.json",
+          "sha256": "530494f0e09cb2c2b4f631277abe642312ce84e4ba7f72adbe04e0a45a0c1c00"
+        },
+        "actual_probe_sends": 1,
+        "typed_uncertainty": true,
+        "window_correct": true,
+        "probe_whole_task": false,
+        "independent_review": "Codex dependency review"
+      },
+      "mixed_source_continuation": {
+        "summary": {
+          "file": "outputs/continuing/flexed-switch-continuation-dev10/summary.json",
+          "sha256": "5c3a885a2908ece9aecc2004b285134b632f78e86c4b1a1b7769725f358b0a9a"
+        },
+        "launched_script": {
+          "file": "outputs/continuing/flexed-switch-continuation-dev10/runner_as_launched.py",
+          "sha256": "d2e9c13eecec758335363ab9d85f0132506e19ef476a7deb0402a4d949c01ade"
+        },
+        "strict": true,
+        "reference_reply_replayed": true,
+        "actual_sends": 1,
+        "natural_full_task": false,
+        "mixed_cost": {
+          "file": "outputs/flexed-v6/mechanism/source-switch-cost-dev01.json",
+          "sha256": "4391e3e12cba56ed187fc08ff467119781bbfbd778c72df5119db3a59790688c"
+        }
+      },
+      "closed_source_budget": {
+        "summary": {
+          "file": "outputs/flexed-v6/mechanism/closed-source-budget-dev02/summary.json",
+          "sha256": "56c18d563c676531e1fc5f9f8fe9cbbb769620a45344237f18e78a93fba9633a"
+        },
+        "deployed": false,
+        "matched_cells": 32,
+        "better": 0,
+        "tied": 30,
+        "worse": 2,
+        "new_requests": 0
+      },
+      "adaptive_original_or_replacement": {
+        "stage": "controlled_real_motion_sealed_reply_replay",
+        "summary": "outputs/flexed-v6/mechanism/uncertain-source-replay-dev04/summary.json",
+        "sha256": "955151b99959c518ef6767a9ce63c84c626909c86159dc6d5a431be46bf55a30",
+        "registration_sha256": "dbfd990a04af6356509d56a631340ce11776f0fc4b531310f55849a5d258de61",
+        "arms": 3,
+        "strict": 3,
+        "fixtures": 6,
+        "new_requests": 0
+      }
+    }
   }
 }

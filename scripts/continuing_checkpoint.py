@@ -110,7 +110,8 @@ def main():
                 roster.append(dict(case=case["id"],method=method,settled=bool(receipt),
                     started=episode.with_suffix(".start.json").is_file(),
                     sends=len(ledger.read_bytes().splitlines()) if ledger.is_file() else 0,
-                    endpoint_block=receipt.get("endpoint_block"),pid=worker.get("pid")))
+                    endpoint_block=receipt.get("endpoint_block"),pid=worker.get("pid"),
+                    terminal_error=(optional(f"{name}/{key}/result.json").get("error") or {}).get("code")))
         return dict(slots=roster,sends=sum(r["sends"] for r in roster),settled=sum(r["settled"] for r in roster),
                     result=optional(name+"/summary.json"),audit=optional(name+"/capture_audit.json"))
     timing=optional("observed-queries/wait_bounds.json")
@@ -162,8 +163,12 @@ def main():
     reply_permission=native_development("native-reply-permission-dev04")
     resolved_scope=native_development("native-resolved-scope-dev05")
     shared_source=native_development("native-shared-source-dev06")
+    order_branches=native_development("native-order-branches-dev07")
+    three_view_tasks=native_development("native-three-views-dev08")
+    scoped_transfer=native_development("native-scoped-transfer-dev09")
     clock_prior=optional("native-service-history-dev01.json")
     native_public=optional("native-public-preflight-dev01/summary.json")
+    three_headings=optional("native-public-preflight-dev01/three_headings.json")
     joint_slots,joint_sends,joint_settled,joint_result=(joint[k] for k in ("slots","sends","settled","result"))
     pending_slots,pending_sends,pending_settled,pending_audit=(pending[k] for k in ("slots","sends","settled","audit"))
     continuation_slots=continuation["slots"]
@@ -326,6 +331,8 @@ def main():
     if native_public:
         verified=sum(all(x["data"]["checks"].values()) for x in native_public["rooms"].values())
         status+=f"公开房屋复用原版执行器的实际取图、转向和回位预检 {verified}/{len(native_public['rooms'])}，新增模型请求 0 次。"
+    if three_headings:
+        status+=f"56 号三视角预检测得 {len(three_headings['transitions'])} 条有向转向时钟，三张实拍角度可区分，实际回位通过。"
     if shared_source["slots"]:
         status+=(f"原图复用与末次判读直接交付的跨场景对照已结算 {shared_source['settled']}/{len(shared_source['slots'])}，"
                  f"实发 {shared_source['sends']} 次。")
@@ -334,6 +341,24 @@ def main():
         complete_chain=sum(any(p["verified_complete_side_chain"] for p in r.get("pending_captures",()))
                            for r in proof["rows"])
         status+=f"严格整项通过 {proof['strict']} 个，整项引用等待中同一原图的轨迹 {complete_chain} 个。"
+    if order_branches["slots"]:
+        status+=(f"分支交付与顺序选择开发已结算 {order_branches['settled']}/{len(order_branches['slots'])}，"
+                 f"实发 {order_branches['sends']} 次。")
+    if order_branches["result"]:
+        result=order_branches["result"]
+        status+=f"严格整项通过 {result['strict']}/{len(result['rows'])}。"
+    if three_view_tasks["slots"]:
+        status+=(f"三视角联合与通用规划已结算 {three_view_tasks['settled']}/{len(three_view_tasks['slots'])}，"
+                 f"实发 {three_view_tasks['sends']} 次。")
+    if three_view_tasks["result"]:
+        result=three_view_tasks["result"]
+        status+=f"三视角严格整项通过 {result['strict']}/{len(result['rows'])}。"
+    if scoped_transfer["slots"]:
+        status+=(f"严格附图与故障保图开发已结算 {scoped_transfer['settled']}/{len(scoped_transfer['slots'])}，"
+                 f"实发 {scoped_transfer['sends']} 次。")
+    if scoped_transfer["result"]:
+        result=scoped_transfer["result"]
+        status+=f"补齐附图审计后严格整项通过 {result['strict']}/{len(result['rows'])}。"
     if ordinary_workers:
         status+="当前首轮答复或动作测量进程 "+", ".join(str(w["pid"]) for w in ordinary_workers)+"。"
     if unavailable:
@@ -342,6 +367,28 @@ def main():
         next_step="跟踪正在进行的 "+workers[0]["cohort"]+" 批次，逐一保留原始收据并复核完整评分。"
     elif pending_slots and not pending_audit:
         next_step=("收齐快门时序消融并封存。核验派发、取图、回包解锁、同图合法合问与最终报告是否使用同一照片。")
+    elif scoped_transfer["slots"] and not scoped_transfer["result"]:
+        if not ordinary_workers and any(row["terminal_error"]=="network_error" for row in scoped_transfer["slots"]):
+            next_step=("三视角修复后仍遇真实连接中断，保留未发送对照。"
+                       "等待现有模型服务恢复，再按同一版本续跑未启动槽位，使用本地封存图像零请求核验。")
+        else:
+            next_step=("核对三视角每次附图与真实当轮许可是否完全一致。"
+                       "连接中断也要保留拍到的实际照片，再核对独立报告和方法选择。")
+    elif scoped_transfer["result"]:
+        next_step=("比较三视角完整路径、材料使用和模型时钟。"
+                   "用仓库真实母轨迹的成熟移动与采画接口推进多站、计数与条件共享任务。")
+    elif three_view_tasks["slots"] and not three_view_tasks["result"]:
+        next_step=("收齐同相机、同类型条件、同模型额度的三视角开发对照。"
+                   "核实跨视角动作和现场判断顺序，以及右侧照片的实际用途和完整提交。")
+    elif three_view_tasks["result"]:
+        next_step=("以封存的三视角整项比较条件合并和通用规划。"
+                   "接下来从已完成的货位或设备轨迹扩展到真实多站和非布尔任务，保持成熟移动、观察和模型接口。")
+    elif order_branches["slots"] and not order_branches["result"]:
+        next_step=("继续收齐分支报告、先取证跨图合问和昂贵的可选早拍三条已登记轨迹。"
+                   "核对真实回包是否足以完成剩余工作，合问的许可，以及有没有白做的物理转向。")
+    elif order_branches["result"]:
+        next_step=("复核三种选择在整项、来源和模型额度上的后果。"
+                   "以原有可达的多视角任务扩展同一个控制循环，对照同信息的通用规划及强预取。")
     elif shared_source["slots"] and not shared_source["result"]:
         next_step=("核对仓库证据复用和直接交付是否减少额外调用。"
                    "继续收齐同一公开房屋中的原版、串行、预取、通用规划和联合版，封存后独立验收。")
@@ -444,7 +491,9 @@ def main():
         native_joint_execution=joint,native_pending_photo=pending,native_reply_continuation=continuation,
         native_reply_permission=reply_permission,native_resolved_scope=resolved_scope,
         native_service_history=clock_prior.get("profile",{}),native_public_preflight=native_public,
+        native_three_headings=three_headings,
         native_shared_source=shared_source,
+        native_order_branches=order_branches,native_three_view_tasks=three_view_tasks,native_scoped_transfer=scoped_transfer,
         adaptive_cost_development=dict(clock=clock_audit,cross_source_calibration=cross_source,
             native_natural=natural_probe,cost_scenarios=cost_replay.get("comparisons",0),
             node_budget={k:v for k,v in permission_cache.items() if k!="rows"},
@@ -471,7 +520,8 @@ def main():
           natural_bound_followup=native_followup.get("actual_sends",0),native_joint_closed_loop=joint_sends,
           native_pending_photo=pending_sends,native_reply_continuation=continuation["sends"],
           native_reply_permission=reply_permission["sends"],native_resolved_scope=resolved_scope["sends"],
-          native_shared_source=shared_source["sends"]),
+          native_shared_source=shared_source["sends"],native_order_branches=order_branches["sends"],
+          native_three_view_tasks=three_view_tasks["sends"],native_scoped_transfer=scoped_transfer["sends"]),
         next=next_step)
     save(Path("RESEARCH_STATE.json"),doc)
     tally="；".join(f"{k} 主对照 {v['primary']}/{planned_counts[k]['primary']}、强对照 {v['comparators']}/{planned_counts[k]['comparators']}" for k,v in cohorts.items())
@@ -519,8 +569,16 @@ def main():
         recovery+="用 `python scripts/continuing_native_request_history.py` 零请求核对长度、超时和准确性的历史估计。"
     if native_public:
         recovery+="用 `python scripts/continuing_native_room_preflight.py` 核对两个原已暴露的公开房屋和实际相机动作。"
+    if three_headings:
+        recovery+="同一预检的 `--three-headings` 可核对 56 号三视图的有向角度和新实测时钟，零远程请求。"
     if shared_source["slots"]:
-        recovery+="用 `python scripts/continuing_native_joint_execution.py status --study native-shared-source-dev06` 核对登记。若进程已退出且没有外部限制，按同版本的 `run --study native-shared-source-dev06` 从未启动位置续跑。收齐后的 `grade --study native-shared-source-dev06` 无新增请求。"
+        recovery+="用 `python scripts/continuing_native_joint_execution.py status --study native-shared-source-dev06` 核对仓库与五法登记。其原始版本 `cfe6465` 的 `grade --study native-shared-source-dev06` 无新增请求。"
+    if order_branches["slots"]:
+        recovery+="分支与顺序开发使用 `python scripts/continuing_native_joint_execution.py status --study native-order-branches-dev07` 核对封存结果，原始代码版本 `06686c8`。"
+    if three_view_tasks["slots"]:
+        recovery+="第一版三视角对照用 `python scripts/continuing_native_joint_execution.py status --study native-three-views-dev08` 核对，代码版本 `c760491`。"
+    if scoped_transfer["slots"]:
+        recovery+="严格附图版本用 `python scripts/continuing_native_joint_execution.py status --study native-scoped-transfer-dev09` 核对。同一版本的 `run --study native-scoped-transfer-dev09` 只从未启动位置恢复。"
     upsert(Path("NEXT_ACTION.md"),"## 最近一次恢复位置",stat+"\n\n"+next_step+"\n\n"+recovery)
     manuscript=Path("docs/DEVELOPMENT_EVIDENCE_CN.md")
     if manuscript.exists():

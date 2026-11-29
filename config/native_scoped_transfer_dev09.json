@@ -1,0 +1,34 @@
+{
+  "id": "native-scoped-transfer-dev09",
+  "role": "A separately registered development attempt after two earlier connection failures. The updated common executor sends only selected legal image sources and persists every admitted early image at acquisition. Both arms share the same preflight, task, sensor, deadlines and language model. Leave the remaining arm unsent if the connection fails again.",
+  "capture_calibration": "outputs/continuing/native-acquisition-clocks-dev01",
+  "room_preflight": "outputs/continuing/native-public-preflight-dev01/summary.json",
+  "three_view_preflight": "outputs/continuing/native-public-preflight-dev01/three_headings.json",
+  "request_history": "outputs/continuing/native-service-history-dev01.json",
+  "deadline_s": 240,
+  "per_send_s": 120,
+  "per_arm_max_sends": 5,
+  "model": "gpt-6.1-terra",
+  "effort": "max",
+  "retain_pending_photo": true,
+  "cases": [
+    {
+      "id": "house-56-three-sources",
+      "platform": "procthor",
+      "calibration_case": "crossed-screens-house-56",
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。也看看左侧照片里有没有窗户。也看看右侧照片里有没有书桌。如果左侧有窗户，再检查右侧照片里有没有电视。可以在等待时提前拍摄左侧照片。可以在等待时提前拍摄右侧照片。最后停在右侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "score_predicates": {
+        "椅子": "Chair",
+        "窗户": "Window",
+        "书桌": "Desk",
+        "电视": "Television"
+      },
+      "order": [
+        "joint",
+        "generic"
+      ]
+    }
+  ],
+  "acceptance": "Complete task must remain on normal GPT requests and native camera execution. Require each active, legally read field to match segmentation from the exact supplied image at its named view and report the requested final right view. Retain failed or incomplete slots at the episode cutoff, track the source reuse and check whether decision traces genuinely differ. One exposed house cannot estimate an advantage. Verify exact declared-to-attached image identity and retain sealed unused early JPEGs as failed or unused evidence.",
+  "stop_on_network_error": true
+}
