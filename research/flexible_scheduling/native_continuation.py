@@ -14,8 +14,10 @@ REPLY_EXTENSION = {
         "order. Cover the whole request, including every restriction and final reporting rule. "
         "Keep each condition with the check it governs. Separate independent clauses only. "
         "Do not add checks, rewrite permission, change the action, or send a separate reply. "
-        "Keep a dependent visual reading unresolved until the prerequisite was already "
-        "confirmed in an earlier reply. Apply the normal source requirements to any new record."
+        "Keep a conditionally permitted visual reading unresolved until its prerequisite "
+        "was confirmed in an earlier reply. A condition on reporting alone still permits "
+        "an otherwise authorized reading, but only release its report when the condition holds. "
+        "Apply the normal source requirements to any new record."
     ),
 }
 NATIVE_REPLY_CONTRACT = (
@@ -26,8 +28,10 @@ NATIVE_REPLY_CONTRACT = (
     "For example, {\"continuation_work\":{\"clauses\":[\"first exact clause\",\"second exact clause\"]}}. "
     "Use an empty array if you cannot do this reliably. This field is in addition to the ordinary "
     "action, memory and actual source-bound records. For presence checks, use the exact object names "
-    "asked for and Boolean facts.visible. Do not judge a conditional field before its required earlier "
-    "judgment appears as a completed record. Do not change the ordinary action to extract clauses."
+    "asked for and Boolean facts.visible. If a condition governs reading, do not judge the field before "
+    "the prerequisite appears as a completed record. If a condition governs only reporting, keep "
+    "otherwise permitted readings in records and withhold the user-facing report until permitted. "
+    "Do not change the ordinary action to extract clauses."
 )
 _BETWEEN = re.compile(r"[\s，,。；！!?？]*")
 _HARD_BREAK = re.compile(r"[。；！!?？\n]")

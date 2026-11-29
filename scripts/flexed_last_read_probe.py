@@ -64,7 +64,7 @@ def probe_signature(episode):
             if (episode/name).is_file()}
 
 
-def run(packet, image, *, episode=EPISODE):
+def run(packet, image, *, episode=EPISODE, instructions=None):
     from uav_bridge.chatgpt_auth import CredentialStore
     parent = episode.parents[2]
     receipt = episode.with_suffix(".receipt.json")
@@ -82,7 +82,7 @@ def run(packet, image, *, episode=EPISODE):
         block = None
         error = None
         try:
-            client.request(upstream().SYSTEM,packet,[image],attempt_limit=1)
+            client.request(upstream().SYSTEM if instructions is None else instructions,packet,[image],attempt_limit=1)
         except Exception as ex:
             error = getattr(ex,"code",type(ex).__name__)
             if error in EXTERNAL_RESPONSE_CODES or getattr(ex,"status",None) in (401,403,429):

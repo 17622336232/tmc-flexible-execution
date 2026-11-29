@@ -23,6 +23,13 @@ class ModelAttemptLimitExceeded(RuntimeError):
     pass
 
 
+def observation_attachment(image_id, data, *, current):
+    """Build the shared native RGB attachment for a measured observation."""
+    label = (f"CURRENT onboard RGB {image_id}; current geometry belongs to this image" if current
+             else f"HISTORICAL onboard RGB {image_id}; observation memory only")
+    return dict(label=label, data=data)
+
+
 class ModelClient:
     def __init__(self, log=None, timeout=120, role='robot', effort=None, *, credential_store=None, request_budget=None):
         if role not in ('robot', 'observer'):raise ValueError('Unknown model role')
@@ -47,6 +54,8 @@ class ModelClient:
 
     def request(self, instructions, data, images=(), attempt_limit=2):
         from uav_bridge.responses_transport import TransportError
+        if any(not isinstance(image.get('label'), str) or not image['label'].strip() for image in images):
+            raise ValueError('Each image attachment requires a nonempty transport label')
         if self.request_budget is not None:
             attempt_limit=min(attempt_limit,2)
             if self.external_error is not None:

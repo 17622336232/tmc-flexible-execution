@@ -3,9 +3,12 @@ import argparse
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from experiments.flexible_execution.request_budget import RequestBudget
 from experiments.flexible_execution.revision_audit import digest, read
 from experiments.flexible_execution.timeline import Timeline, read_trace_rows
+from experiments.task_attack.model import ModelClient, observation_attachment
 from research.flexible_scheduling.native_continuation import proposal_plan
 from research.flexible_scheduling.native_joint_execution import NativeJointExecution
 from research.flexible_scheduling.natural_frontier import released
@@ -15,7 +18,8 @@ from scripts.flexed_last_read_probe import probe_signature, run
 from scripts.flexed_partial_reply_audit import ARCHIVES, WAREHOUSE, open_sealed, warehouse_evidence
 
 
-ROOT = ARCHIVES / "flexed-warehouse-pair-dev11"
+FAILED = ARCHIVES / "flexed-warehouse-pair-dev11"
+ROOT = ARCHIVES / "flexed-warehouse-pair-dev12"
 EPISODE = ROOT / "green-and-white" / "joint"
 RECEIPT = EPISODE.with_suffix(".receipt.json")
 
@@ -38,7 +42,7 @@ def replay(archive, case, mode, pair_price, model):
     context = next_call["input"]
     photo = context["current_image_id"]
     path = archive["robot"] / (photo + ".jpg")
-    image = dict(data=path.read_bytes())
+    image = observation_attachment(photo,path.read_bytes(),current=True)
     with TemporaryDirectory() as folder:
         directory = Path(folder)
         trace = Timeline(directory/"timeline.jsonl")
@@ -94,6 +98,8 @@ def registration():
     reg = dict(input=joint.packet, source_sha256=digest_images, code_sha256=digest(Path(__file__)),
                native_controller_sha256=digest(Path("research/flexible_scheduling/native_joint_execution.py")),
                prompt_sha256=sha256(joint.prompt.encode()).hexdigest(), max_sends=1,
+               image_labels=[image["label"] for image in joint.images],
+               shared_model_client_sha256=digest(Path("experiments/task_attack/model.py")),
                source_receipt=archive["receipt"], model="gpt-6.1-terra", effort="max", per_send_s=120,
                earlier_blue_return=clock["ready_after_blue_monotonic"], pair_price_intervention_s=price,
                target_service_s=clock["maximum_replacement_service_for_20pct"],
@@ -103,6 +109,64 @@ def registration():
     assert_snapshot(ROOT/"registration.json",reg)
     attachment, = joint.images
     return archive, case, reg, attachment
+
+
+def verify_transport(reg, attachment, *, store_result=False):
+    """Exercise the same ModelClient encoding path with an in-process transport substitute."""
+    old_summary = read(FAILED/"summary.json")
+    old_receipt = FAILED/"green-and-white/joint.receipt.json"
+    old_episode = old_receipt.with_suffix("").with_suffix("")
+    old_calls, _ = read_trace_rows(old_episode/"model_calls.jsonl")
+    old_call, = old_calls
+    old_registration = FAILED/"registration.json"
+    if (digest(old_receipt) != old_summary["receipt_sha256"] or
+            digest(old_registration) != old_summary["registration_sha256"] or
+            probe_signature(old_episode) != read(old_receipt)["files"] or
+            old_summary["actual_sends"] != 0 or (old_episode/"sends.jsonl").stat().st_size != 0 or
+            old_call["error"]["type"] != "KeyError" or "dispatched_monotonic_seconds" in old_call or
+            old_call["input"] != reg["input"] or old_call["image_sha256"] != reg["source_sha256"]):
+        raise ValueError("The archived pre-dispatch failure no longer matches the candidate")
+
+    class LocalCredentials:
+        touched = False
+
+        def is_model_available(self, model):
+            self.touched = True
+            return model == reg["model"]
+
+        def get_access_token(self):
+            return "local-contract-fixture"
+
+    from experiments.flexible_execution.adapters.original_controller import upstream
+    with TemporaryDirectory() as temp:
+        folder = Path(temp)
+        budget = RequestBudget(folder/"sends.jsonl",1)
+        credentials = LocalCredentials()
+        client = ModelClient(folder/"calls.jsonl", credential_store=credentials, request_budget=budget)
+        with patch("uav_bridge.responses_transport.request_labeled_image_response", return_value={}) as transport:
+            try:
+                client.request(upstream().SYSTEM,reg["input"],[dict(data=attachment["data"])],attempt_limit=1)
+            except ValueError as error:
+                if "transport label" not in str(error) or credentials.touched or transport.called:
+                    raise
+            else:
+                raise ValueError("Missing label reached the transport")
+            client.request(upstream().SYSTEM,reg["input"],[attachment],attempt_limit=1)
+        transport.assert_called_once()
+        arguments = transport.call_args.kwargs
+        if (arguments["current_image_label"] != reg["image_labels"][0]
+                or sha256(arguments["image_bytes"]).hexdigest() != reg["source_sha256"][0]
+                or arguments["context_images"] or arguments["reasoning_effort"] != reg["effort"]
+                or budget.summary()["reserved"] != 0 or client.calls != 0):
+            raise ValueError("The repaired source or transport budget differs")
+    result = dict(registration_sha256=digest(ROOT/"registration.json"), old_receipt_sha256=digest(old_receipt),
+                  original_photo_sha256=reg["source_sha256"][0],
+                  shared_policy=reg["generic_request_identical"], image_label=reg["image_labels"][0],
+                  legal_fields=reg["input"]["this_request_scope"]["open_for_reading"],
+                  previous_bound_fields=reg["input"]["this_request_scope"]["observed_facts"],
+                  missing_label_rejected_before_credentials=True, contract_actual_sends=0)
+    if store_result:
+        assert_snapshot(ROOT/"transport-check.json",result)
 
 
 def grade(archive, case, reg):
@@ -154,10 +218,13 @@ def main():
     args = parser.parse_args()
     archive, case, reg, attachment = registration()
     if args.mode == "status":
+        verify_transport(reg,attachment,store_result=True)
         print(dict(max_sends=reg["max_sends"], sealed=RECEIPT.is_file(),
-                   shared_policy=reg["generic_request_identical"], target_service_s=reg["target_service_s"]))
+                   shared_policy=reg["generic_request_identical"], target_service_s=reg["target_service_s"],
+                   contract_checked=True, contract_actual_sends=0))
     else:
         if args.mode == "run":
+            verify_transport(reg,attachment,store_result=True)
             run(reg["input"],attachment,episode=EPISODE)
         grade(archive,case,reg)
 

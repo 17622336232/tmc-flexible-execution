@@ -3,7 +3,7 @@ from contextlib import nullcontext
 import hashlib
 import time
 
-from .model import ModelAttemptLimitExceeded, ModelClient
+from .model import ModelAttemptLimitExceeded, ModelClient, observation_attachment
 from .runtime import append_json, write_json
 from .records import adapt_decision_records, facts, keep_observation, object_id, validate_record
 
@@ -114,7 +114,8 @@ def _seed_records(prior_records, prior_evidence, evidence_hashes, now):
 def run_agent(backend, task, directory, event, timeout=1800, *, model=None, trace=None,
               prior_views=(), prior_memory='', episode_started=None, step_offset=0, submit_guard=None,
               decision_pipeline=None, fact_types=None, record_adapter=None, evidence_journal=False,
-              prior_records=(), prior_evidence=(), view_scheduler=None, observe_next=None, released_views=None):
+              prior_records=(), prior_evidence=(), view_scheduler=None, observe_next=None, released_views=None,
+              report_adapter=None):
     directory.mkdir(parents=True,exist_ok=True)
     if model is None:
         model=ModelClient(directory/'model_calls.jsonl')
@@ -206,8 +207,8 @@ def run_agent(backend, task, directory, event, timeout=1800, *, model=None, trac
         if fact_types is not None:
             payload['report_fact_types'] = fact_types
         event('task_reasoning',step=step,image=image_id)
-        images=[dict(label='HISTORICAL onboard RGB '+x['image_id']+'; observation memory only',data=x['data']) for x in image_memory]
-        images.append(dict(label='CURRENT onboard RGB '+image_id+'; current geometry belongs to this image',data=obs['data']))
+        images=[observation_attachment(x['image_id'],x['data'],current=False) for x in image_memory]
+        images.append(observation_attachment(image_id,obs['data'],current=True))
         def execute(action):
             return _execute_action(backend, obs, action, trace, step, image_id, event)
 
@@ -311,6 +312,8 @@ def run_agent(backend, task, directory, event, timeout=1800, *, model=None, trac
                 if evidence_journal and report['outcome'] == 'accepted':
                     append_json(directory / 'evidence_ledger.jsonl', {
                         'step': step, 'status': 'online_submission_verified', 'records': report['records']})
+            if report_adapter is not None:
+                report=report_adapter(report)
             write_json(directory/'report.json',report)
             if trace is not None:
                 trace.event('report_written',step,image_id=image_id,outcome=report['outcome'])
@@ -320,6 +323,8 @@ def run_agent(backend, task, directory, event, timeout=1800, *, model=None, trac
         feedback = early_feedback if early_feedback is not None else execute(action)
         history.append(dict(action=action,feedback=feedback))
     report=dict(outcome='incomplete',records=records,summary='Experimental episode budget exhausted')
+    if report_adapter is not None:
+        report=report_adapter(report)
     write_json(directory/'report.json',report)
     if trace is not None:
         trace.event('report_written',step,outcome=report['outcome'])

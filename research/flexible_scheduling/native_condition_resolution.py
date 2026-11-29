@@ -5,13 +5,15 @@ from .natural_frontier import ASK, discover, read_ordinary_records
 
 
 def residual(plan, facts):
-    signature=[]
-    for field in plan.fields:
+    def simplify(guard):
         remaining={tuple(pair for pair in clause if pair[0] not in facts)
-                   for clause in field.any_of
+                   for clause in guard
                    if not any(i in facts and facts[i] is not wanted for i, wanted in clause)}
-        signature.append((field.name,field.view,((),) if () in remaining else tuple(sorted(remaining))))
-    return (plan.viewpoints,plan.finish,tuple(signature))
+        return ((),) if () in remaining else tuple(sorted(remaining))
+
+    signature = tuple((field.name,field.view,field.switch_on_uncertainty,
+                       simplify(field.any_of),simplify(field.required_if)) for field in plan.fields)
+    return (plan.viewpoints,plan.finish,signature)
 
 
 def resolve_grouped_conditions(clauses, reply, sources):

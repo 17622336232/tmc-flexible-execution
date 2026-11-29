@@ -17,8 +17,9 @@ from .evidence_dependencies import held_support, terminal_rewrite
 from .event_workflow import ALWAYS, UNKNOWN, Dispatch, residuals
 from .native_continuation import NATIVE_REPLY_CONTRACT, REPLY_EXTENSION, proposal_plan
 from .native_frontier_adapter import NativeFrontierObserver, frontier_queries, scheduling_state
+from .native_object_scope import NativeObjectScope, named_scope
 from .native_service_estimate import RequestObservation, restricted_request_estimate
-from .natural_frontier import read_ordinary_records, released, source_map, viewpoint_goals
+from .natural_frontier import read_ordinary_records, released, reportable, source_map, viewpoint_goals
 from .ordinary_frontier import pose_matches
 from .priced_cross_source import PricedCrossSourcePlanner
 
@@ -266,7 +267,7 @@ class NativeJointExecution:
             self.note("joint_continuation_not_admitted",step,reason="source-proof-mismatch")
             return reply,None
         self.note("joint_continuation_admitted",step,remaining=[
-            dict(field=f.name,view=f.view,parents=f.any_of)
+            dict(field=f.name,view=f.view,read_if=f.any_of,report_if=f.required_if)
             for i,f in enumerate(plan.fields) if i not in self.observer.prior],
             adopted_facts=sorted(self.observer.prior),retained_native_action=native_action in ("record","observe"),
             image_id=current,image_sha256=self.photos[current][1],scene_version=self.scene[0])
@@ -611,6 +612,28 @@ class NativeJointExecution:
             return False
         return True
 
+    def staged_reporting(self):
+        plan = self.observer.plan
+        return plan is not None and any(field.report_if is not None for field in plan.fields)
+
+    def visible_report(self, report):
+        """Enforce report-only restrictions at every user-facing terminal exit."""
+        if not self.staged_reporting():
+            return report
+        allowed = reportable(self.observer.plan,self.observer.prior) if self.scene_is_current() else set()
+        records = []
+        for i in sorted(allowed & self.records.keys()):
+            row = self.records[i]
+            if any(entry.get("object_id")==row["object_id"] and entry.get("evidence_image_id")==row["evidence_image_id"]
+                   and entry.get("facts", {}).get("visible") is row["facts"]["visible"] for entry in report["records"]):
+                records.append(dict(object_id=row["object_id"],evidence_image_id=row["evidence_image_id"],
+                                    facts=dict(visible=row["facts"]["visible"])))
+        outcome = report["outcome"]
+        summary = dict(accepted="根据符合报告条件的已确认现场记录汇总。",
+                       incomplete="任务未完整交付，仅列符合报告条件的已确认记录。",
+                       refused="任务未执行，仅列符合报告条件的已确认记录。")[outcome]
+        return dict(outcome=outcome,records=records,summary=summary)
+
     def fitting_report(self, report, _records, _step):
         if report.get("outcome") != "accepted":
             return None
@@ -625,7 +648,8 @@ class NativeJointExecution:
                     row.get("facts",{}).get("visible"))
         reported=report.get("records",[])
         keys=[key(r) for r in reported]
-        valid={key(r) for r in self.records.values()}
+        authorized = reportable(self.observer.plan,self.observer.prior)
+        valid={key(r) for i,r in self.records.items() if i in authorized}
         if len(keys)!=len(valid) or any(type(k[-1]) is not bool or k not in valid for k in keys) or set(keys)!=valid:
             return "Report only the complete bound findings and their actual source photos."
         if self.here!=self.observer.plan.finish:
@@ -663,10 +687,12 @@ class NativeJointExecution:
         if self.propose_work:
             return self.bootstrap(model,context,images,step)
         if not self.enabled:
+            if self.staged_reporting():
+                return dict(action=dict(type="submit"),records=[],report=dict(outcome="incomplete",records=[])),None
             return model.request(self.prompt,context,images),None
         observed=self.observe(context,images)
         if observed is None:
-            if self.selected_images:
+            if self.selected_images or self.staged_reporting():
                 return dict(action=dict(type="submit"), records=[], report=dict(
                     outcome="incomplete", records=[], summary="The selected photo can no longer be verified.")), None
             return model.request(self.prompt,context,images),None
@@ -747,6 +773,19 @@ class NativeJointExecution:
                 request_scope.pop("draft_report_if_ready", None)
                 request_scope.pop("complete_after_boolean_results", None)
                 request_scope["rule"] = RECORD_ONLY_INSTRUCTION
+        if self.staged_reporting():
+            allowed_report = reportable(plan,self.observer.prior)
+            request_scope["report_conditions"] = {
+                field.name: [[dict(field=plan.fields[parent].name,visible=value) for parent,value in clause]
+                             for clause in field.report_if] for field in plan.fields if field.report_if is not None
+            }
+            request_scope["currently_reportable_fields"] = [plan.fields[i].name for i in sorted(allowed_report)]
+            request_scope["rule"] += (
+                " A listed reading may be allowed before its report condition is true. "
+                "Return such findings as records with sources. Include them in a final or provisional "
+                "report only when their listed report condition is established by source-bound results. "
+                "A condition on a report never authorizes an extra reading."
+            )
         with_scope=set(selected.values())
         if selected:
             request_scope["viewpoint_reference"] = dict(
@@ -933,14 +972,22 @@ class NativeJointExecution:
 
 def run_joint(backend,task,directory,event,timeout,*,model,trace,mode,prices,retain_pending_photo=False,
               propose_work=False,native_reply_contract=False):
+    scope = named_scope(task)
+    if scope is not None:
+        named = NativeObjectScope(scope,backend,mode,prices)
+        if named.current():
+            return run_agent(backend,task,directory,event,timeout,model=model,trace=trace,
+                             decision_pipeline=named.decide,submit_guard=named.fitting_report,
+                             report_adapter=named.visible_report)
     camera=PendingCamera(backend,trace,directory) if retain_pending_photo else None
     controller=NativeJointExecution(task,directory,trace,mode,prices,camera=camera,propose_work=propose_work,
                                     native_reply_contract=native_reply_contract,
         scene_conditions=lambda: backend.scene.get("catalog", {}).get("scene_conditions", {}))
-    if not controller.enabled and not propose_work:
+    if not controller.enabled and not propose_work and not controller.staged_reporting():
         from experiments.flexible_execution.adapters.original_controller import run
         return run(backend,task,directory,event,timeout,model=model,trace=trace)
     return run_agent(backend,task,directory,event,timeout,model=model,trace=trace,
                      decision_pipeline=controller.decide,submit_guard=controller.fitting_report,
+                     report_adapter=controller.visible_report,
                      observe_next=camera.observe if camera is not None else None,
                      released_views=camera.release if camera is not None else None)

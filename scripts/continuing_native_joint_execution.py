@@ -18,7 +18,7 @@ from experiments.flexible_execution.timeline import Timeline,read_trace_rows
 from experiments.task_attack.model import EXTERNAL_RESPONSE_CODES,ModelClient
 from experiments.task_attack.runtime import append_json
 from research.flexible_scheduling.native_joint_execution import run_joint
-from research.flexible_scheduling.natural_frontier import discover,source_map,released
+from research.flexible_scheduling.natural_frontier import discover,source_map,released,reportable
 from scripts.continuing_crossworld_views import assert_snapshot,copied_renderer
 from scripts.continuing_native_action_binding import visual_instances
 from scripts.continuing_navigation_assay import geometry_hash
@@ -557,7 +557,7 @@ def score(cfg,case,method,ep):
     claimed=list(evidence_claims(report.get("records") or []))
     with independent_observations(case,ep) as assess:
         for i,f in enumerate(plan.fields):
-            if i not in released(plan,values):
+            if i not in reportable(plan,values):
                 continue
             actual=next((v for v in claimed if v[0]==f.name and poses.get(v[1]) in f.views),None)
             frame=actual[1] if actual else None

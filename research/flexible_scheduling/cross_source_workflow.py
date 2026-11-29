@@ -71,8 +71,6 @@ class CrossSourceWorkflow(EventModel):
                  partial_replies=None):
         if mission.model_slots != 1 or len(mission.service) != 3:
             raise ValueError("Cross-source planning uses one slot and up to two fields per request")
-        if any(q.early_read for q in mission.queries):
-            raise ValueError("Each field needs an explicit released grant")
         if cross_ticks is not None and (type(cross_ticks) is not int or cross_ticks <= 0):
             raise ValueError("Cross-source service must have a positive cost")
         self.cross_source = len(mission.names)

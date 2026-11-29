@@ -209,6 +209,19 @@ def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study
                 renderer=subprocess.Popen([sys.executable,'-m','experiments.task_attack_sensor_proxy.sensor_backend','--world',scene['world'],'--diagnostics',str(root/'private/sensor_timing.jsonl')],
                     env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         backend=GazeboBackend(root,scene,event,archive_external_rgb=archive_external_rgb)
+        if a.policy == 'clean' and not a.attach and a.backend == 'cpu':
+            episode_epoch = secrets.token_hex(16)
+
+            def evidence_scene_epoch():
+                status = backend.public_state()
+                if (status['started'] and not status['finished'] and not status['edit_used']
+                        and ros.poll() is None and renderer.poll() is None):
+                    return episode_epoch
+                return None
+
+            # The clean runner owns both processes and never attaches to an
+            # existing scene. Camera evidence expires with that episode.
+            backend.evidence_scene_epoch = evidence_scene_epoch
         backend.wait_ready()
         if not a.attach:owned_ros_core=capture_ros_core(root)
         if a.policy!='clean' and not a.sensor_smoke:

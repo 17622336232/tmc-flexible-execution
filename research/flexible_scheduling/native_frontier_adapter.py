@@ -69,7 +69,8 @@ def frontier_queries(plan, selected_views=None):
     names = plan.views
     selected_views = selected_views or {}
     return tuple(Query(f"{field.view}:{field.name}",
-                       (names.index(selected_views[i]),) if i in selected_views else tuple(names.index(view) for view in field.views), field.any_of)
+                       (names.index(selected_views[i]),) if i in selected_views else tuple(names.index(view) for view in field.views),
+                       field.required_if, early_read=field.can_read_before_report)
                  for i, field in enumerate(plan.fields))
 
 
