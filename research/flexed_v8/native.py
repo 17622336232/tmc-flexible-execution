@@ -38,6 +38,7 @@ class Increment:
         self.turn=getattr(backend,"view_degrees",90)
         self.contract=inspect_contract(task,self.turn)
         self.ledger=Ledger(self.contract,self.version()) if self.contract and self.version() else None
+        self.original_prompt=system
         self.prompt=system+(ADDENDUM if self.ledger else "")
         if settings.get("register_early") and self.ledger:
             # Replace the former move-only hint. A record-first answer is
@@ -56,9 +57,11 @@ class Increment:
         self.signature=sha256(task.encode()).hexdigest()
         self.services=0
         self.disabled=False
+        self.stop_scheduling=False
         self.recent_costs=[]
         self.serial=0
         self.receipt_overhead=[]
+        self.branch_motion=None
 
     def version(self):
         info=self.backend.scene.get("catalog",{}).get("scene_conditions",{})
@@ -139,8 +142,8 @@ class Increment:
                     sends=model.request_budget.limit-model.calls+(1 if elapsed else 0),
                     images=n,elapsed=elapsed)
 
-    def decide(self,view,model,n,elapsed=0):
-        t0=monotonic()
+    def decide(self,view,model,n,elapsed=0,started=None):
+        t0=monotonic() if started is None else started
         state=self.state(model,n,elapsed)
         self.ledger.expire(t0)
         option=select(self.ledger,view,self.history,self.prices,state,self.settings,self.method)
@@ -184,6 +187,8 @@ class Increment:
                 if (not result.done() and self.version()==self.ledger.epoch
                         and self.location()==view and not self.disabled
                         and model.deadline_monotonic-monotonic()>=option["proof"]["advance"]["bound"]-self.settings["check_limit"]):
+                    if plan.get("branch"):
+                        self.branch_motion=(option["branch_order"],plan["branch"])
                     self.log("during-service",service=model.calls,target=target,origin=view,return_only=plan["return_only"])
                     if self.travel(target) and not result.done() and not plan["return_only"] and not self.disabled:
                         # A response may have arrived while moving. Check before each exposure.
@@ -210,7 +215,7 @@ class Increment:
         epoch=self.version()
         view=self.location()
         ledger=self.ledger
-        option={"selected":"wait"}
+        option={"selected":"wait","why":"native-continuation"}
         bound=None
         if ledger and epoch==ledger.epoch and not self.disabled and view:
             snapshots=self.photos(payload,images,epoch)
@@ -219,8 +224,8 @@ class Increment:
             else:
                 # Physical source registration is separate from authorizing a service.
                 bound=ledger.bind(snapshots,t0,epoch)
-                if bound:
-                    option=self.decide(view,model,len(images))
+                if bound and not self.stop_scheduling:
+                    option=self.decide(view,model,len(images),started=t0)
         if option["selected"]=="defer" and self.version()==epoch and view==self.location():
             target=option["tail"]["target"]
             self.log("defer-unsent",photo=payload["current_image_id"],released=bound["allowed"],target=target)
@@ -233,9 +238,10 @@ class Increment:
                      model="gpt-6.1-terra",effort=model.effort,option=option["selected"])
         def request():
             with trace.measure("model_request",step,image_sha256=image_sha256):
-                return model.request(self.prompt,payload,images)
+                return model.request(self.prompt if bound else self.original_prompt,payload,images)
         self.services+=1
-        wake=next_check(option,self.history,self.settings) if bound and not self.disabled else None
+        wake=next_check(option,self.history,self.settings) if bound and not self.disabled and not self.stop_scheduling else None
+        self.branch_motion=None
         if option["selected"]=="advance" or wake is not None:
             decision=self.pending(model,request,option,view,len(images),wake)
         else:
@@ -276,7 +282,7 @@ class Increment:
             elif kind=="submit":
                 return {"action":{"type":"submit"},"report":{"outcome":"incomplete","records":[],
                         "summary":"Referenced records were incomplete or conflicted."}},None
-        if (self.settings.get("receipt_activation") and not self.disabled and actual==view
+        if (self.settings.get("receipt_activation") and not self.disabled and not self.stop_scheduling and actual==view
                 and self.method not in ("common","without-activation")):
             proposal=after_receipt(ledger,decision,view,prior_offers,set(accepted)-before)
             if proposal:
@@ -305,6 +311,31 @@ class Increment:
             if self.travel(desired) and self.location()==desired and self.version()==epoch:
                 self.log("measured-draft",destination=desired,reported=True)
                 return {**decision,"action":{"type":"submit"}},None
+        if actual!=view and self.branch_motion:
+            order,branch=self.branch_motion
+            trigger=branch["trigger"]
+            known=trigger in accepted and trigger in ledger.facts
+            # The indivisible movement is already paid for. Use the measured
+            # pose and only a newly bound answer to decide what remains.
+            self.log("branch-arrival",order=order,pose=actual,origin=view,known=known,
+                     owed=ledger.facts[trigger] is branch["wanted"] if known else None)
+            if not known or ledger.conflict or ledger.unbound:
+                self.save_unused()
+                # A missed answer ends this speculative schedule, not the
+                # evidence ledger or the shared receipt-reference protocol.
+                self.stop_scheduling=True
+                if actual and not ledger.unbound and self.version()==epoch:
+                    self.travel(view)
+                return {**decision,"action":{"type":"observe"}},dict(ok=self.location()==view,
+                    note="Gate unresolved. Recheck the original view and all remaining items.",**self.backend.snapshot())
+            if (order=="P" and actual==branch["optional"] and ledger.facts[trigger] is not branch["wanted"]
+                    and self.version()==epoch and not self.disabled):
+                self.save_unused()
+                rest=self.contract.remaining(ledger.facts)
+                if (rest and all(r.view==branch["required"] and r in prior_offers
+                           and r.permits("move",ledger.facts) and r.permits("photo",ledger.facts) for r in rest)):
+                    self.log("branch-skip",pose=actual,remaining=[r.name for r in rest])
+                    return {**decision,"action":{"type":"move","goal":self.goal(branch["required"])}},None
         if actual!=view:
             if self.held and not any(q.view==actual and q.permits("read",ledger.facts)
                     for q in self.contract.remaining(ledger.facts)):
@@ -334,11 +365,16 @@ class Increment:
 def run(backend,task,root,event,timeout,*,model,trace,method,history,settings):
     started=monotonic()
     adapter=Increment(backend,task,root,history,settings,method,upstream().SYSTEM)
+    setup_ms=(monotonic()-started)*1000
+    if setup_ms>settings["compute_ms"]:
+        adapter.stop_scheduling=True
+        adapter.log("setup-budget-exceeded",milliseconds=setup_ms)
     try:
         return run_agent(backend,task,root,event,timeout,model=model,trace=trace,episode_started=started,
                          decision_pipeline=adapter,observe_next=adapter.observe)
     finally:
         adapter.save_unused()
-        adapter.log("summary",enabled=bool(adapter.ledger),services=adapter.services,
+        adapter.log("summary",enabled=bool(adapter.ledger),services=adapter.services,setup_ms=setup_ms,
                     local_decision_ms=[t*1000 for t in adapter.recent_costs],
-                    receipt_ms=[t*1000 for t in adapter.receipt_overhead],disabled=adapter.disabled)
+                    receipt_ms=[t*1000 for t in adapter.receipt_overhead],disabled=adapter.disabled,
+                    reverted=adapter.stop_scheduling)

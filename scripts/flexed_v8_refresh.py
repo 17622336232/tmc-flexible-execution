@@ -9,8 +9,40 @@ from argparse import ArgumentParser
 from pathlib import Path
 from statistics import median
 from research.flexed_v8.history import digest
+from research.flexed_v8.evidence import Photo,Ledger,inspect_contract
 from research.flexed_v8.referee import read,lines,where
 from scripts.flexed_v8_diagnostics import write
+
+def record_observed(model,task,rows,anchor,block,method,robot):
+    """Gate rows are what the model actually saw and said, not hidden annotations."""
+    contract=inspect_contract(task)
+    if contract is None:
+        return
+    ledger=Ledger(contract,"frozen")
+    for i,row in enumerate(rows):
+        output=row.get("output")
+        if not isinstance(output,dict):
+            continue
+        data=row["input"]
+        ids=[v["image_id"] for v in data["recent_images"]]+[data["current_image_id"]]
+        photos=[]
+        for key,value in zip(ids,row["image_sha256"]):
+            meta=read(robot/(key+".json"))
+            if meta["sha256"]!=value or digest(robot/(key+".jpg"))!=value:
+                raise ValueError("Historical source digest mismatch")
+            photos.append(Photo(key,where(meta,anchor),value,meta["ros_stamp"],"frozen"))
+        if len(ids)!=len(photos):
+            raise ValueError("Historical attachments not bound")
+        t=row["dispatched_monotonic_seconds"]
+        binding=ledger.bind(photos,t,"frozen")
+        before=set(ledger.facts)
+        accepted=set(ledger.accept(binding,output,row["return_monotonic_seconds"],"frozen"))-before
+        if accepted:
+            model.setdefault("medium_events",[]).append(dict(block=block,method=method,
+                key=block+"/"+method+"/"+str(i),seconds=row["return_monotonic_seconds"]-t,n=len(photos),
+                answers={k:ledger.facts[k] for k in sorted(accepted)},
+                views={k:contract.fields[k].view for k in sorted(accepted)}))
+
 
 def refresh(prior,roots):
     model=read(prior)
@@ -36,16 +68,27 @@ def refresh(prior,roots):
             block=root.name+"/"+case
             result=registered(ep/"result.json",read)
             anchor=result["anchor"]
+            initial=digest(history/"onboard_0001.jpg")
+            observed={"正面"}
+            local=model.setdefault("view_costs",{}).setdefault(initial,{"moves":{},"revisits":{},"captures":[]})
+            tour=dict(moves={},revisits={},captures=[])
             for row in registered(history/"physical.jsonl",lines):
                 elapsed=row["end"]-row["start"]
                 if not row["ok"]:
                     model["archival_motion"]["fail"]+=1
                 elif row["kind"]=="photo":
                     model["captures"].append(elapsed)
+                    local["captures"].append(elapsed)
+                    tour["captures"].append(elapsed)
                 else:
                     a,b=(where(row[k],anchor) for k in ("before","after"))
                     if a and b and a!=b:
                         model["motions"].setdefault(a+b,[]).append(elapsed)
+                        local["moves" if b not in observed else "revisits"].setdefault(a+b,[]).append(elapsed)
+                        tour["moves" if b not in observed else "revisits"][a+b]=elapsed
+                        observed.add(b)
+            if tour["moves"] and tour["captures"]:
+                local.setdefault("tours",[]).append(tour)
             rows=registered(history/"model_calls.jsonl",lines)
             if len(rows)!=len(registered(history/"sends.jsonl",lines)):
                 raise ValueError("Missing or duplicated receipt")
@@ -59,6 +102,8 @@ def refresh(prior,roots):
                 seconds=row["return_monotonic_seconds"]-row["dispatched_monotonic_seconds"]
                 model["medium"].append(dict(key=key,block=block,n=len(row["image_sha256"]),
                                        duration=seconds,ok=bool(row.get("output"))))
+            task=next(c for c in reg["config"]["cases"] if c["id"]==case)["instruction"]
+            record_observed(model,task,rows,anchor,block,method,history)
             if method=="flexed":
                 events=registered(history/"flex.jsonl",lines)
                 starts=[e["t"] for e in events if e["event"]=="defer-unsent"]

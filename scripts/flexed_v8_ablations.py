@@ -8,9 +8,9 @@ from time import perf_counter,process_time
 from pathlib import Path
 import resource
 
-from research.flexed_v8.evidence import inspect_contract,Ledger,proposals
+from research.flexed_v8.evidence import inspect_contract,Ledger,Photo,heading,proposals
 from research.flexed_v8.experience import Sample,choose,windows,survival,Price
-from research.flexed_v8.history import stats
+from research.flexed_v8.history import stats,digest
 from research.flexed_v8.schedule import Route,Scenario,route_options,itinerary,metrics
 from research.flexed_v8.room_policy import select
 from research.flexed_v8.referee import read,lines
@@ -93,16 +93,33 @@ def ablate_observed(root):
                         ledger.facts[row["object_id"]]=row["facts"]["visible"]
             if sorted(ledger.facts)!=event["available"] or sorted(r.name for r in ledger.offers)!=event["offered"]:
                 raise ValueError("Could not reconstruct the contemporaneous proposal")
+            # Recreate only the observation history already acquired by the
+            # decision time. Later pictures and labels cannot select a cost stratum.
+            archive=sorted(robot.glob("onboard_????.json"))
+            origin=read(archive[0])["yaw"]
+            for path in archive:
+                meta=read(path)
+                if meta["ros_stamp"]>now:
+                    continue
+                if digest(path.with_suffix(".jpg"))!=meta["sha256"]:
+                    raise ValueError("Unbound photo in replay")
+                ledger.photos[path.stem]=Photo(path.stem,heading(meta["yaw"],origin),meta["sha256"],
+                                               meta["ros_stamp"],event["epoch"])
             costs=defaultdict(list)
             for action in photos:
                 if action["end"]<now and action["kind"]=="photo" and action["ok"]:
                     costs["photo"].append(action["end"]-action["start"])
             modes={}
-            for method in ("common","without-early","without-defer","without-history","flexed"):
-                choice=select(ledger,event["location"],profile,costs,event["state"],cfg["policy"],method)
-                modes[method]=dict(decision=choice["selected"],why=choice["why"],scores=choice["scores"])
-            attempts.append(dict(observed=event["selected"],alternatives=modes,
-                               replay_matches=modes["flexed"]["decision"]==event["selected"],
+            methods=["common","without-early","without-defer","without-history","flexed"]
+            if event.get("branch_order"):
+                methods+=["optimistic-terminal","without-context"]
+            for method in methods:
+                settings={**cfg["policy"],"context_costs":False} if method=="without-context" else cfg["policy"]
+                choice=select(ledger,event["location"],profile,costs,event["state"],settings,method)
+                modes[method]=dict(decision=choice.get("branch_order",choice["selected"]),why=choice["why"],scores=choice["scores"])
+            observed=event.get("branch_order",event["selected"])
+            attempts.append(dict(observed=observed,alternatives=modes,
+                               replay_matches=modes["flexed"]["decision"]==observed,
                                prior_calls=len(prior),proof=event["proof"],tail=event["tail"]))
         contrasts.append(dict(id=case["id"],eligible=bool(attempts),decisions=attempts))
     return contrasts

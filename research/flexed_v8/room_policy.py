@@ -14,6 +14,7 @@ from .experience import Price,Sample,choose,survival,windows
 from .proof import Load,Segment,Limits,certify
 from .schedule import Clock
 from .history import percentile
+from .branches import discover_branch,Durations,decide as branch_decision
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,25 @@ def certificate(tail,mode,state,opts,until=inf):
                    prefix=Load(opts["check_limit"],exit=tail.current),until=until)
 
 
+def observed_background(history,ledger,opts):
+    """An already observed initial photo can select an earlier cost stratum.
+    Only motion and shutter durations are keyed by visible RGB, never labels,
+    task identifiers, fields or saved responses. Unseen scenes use pooled times.
+    """
+    if not opts.get("context_costs") or not ledger or not ledger.photos:
+        return history
+    initial=min(ledger.photos.values(),key=lambda x:x.clock)
+    local=history.get("view_costs",{}).get(initial.digest)
+    if not local:
+        return history
+    minimum=opts["min_motion"]
+    moves={k:v for k,v in local["moves"].items() if len(v)>=minimum}
+    repeats={k:median(v) for k,v in local["revisits"].items() if len(v)>=minimum}
+    return {**history,"motions":{**history["motions"],**moves},"repeats":repeats,
+            "tours":local.get("tours",[]),
+            "captures":local["captures"] if len(local["captures"])>=minimum else history["captures"]}
+
+
 def physical_prices(history,recent):
     costs={}
     default=history["archival_motion"]["successes"]["median"]
@@ -263,8 +283,9 @@ def groups_for(tail,history,recent,state,opts):
 def next_check(option,history,settings):
     """One prespecified review while still waiting. Never postpone a sent request."""
     if (not settings.get("pending_review") or option["selected"]!="wait"
-            or option["why"]!="preserve" or "advance" not in option.get("scores",{})
-            or not option.get("proof",{}).get("advance",{}).get("admitted")):
+            or option["why"]!="preserve" or not any(
+                name in option.get("scores",{}) and option.get("proof",{}).get(name,{}).get("admitted")
+                for name in ("advance","P","G"))):
         return None
     observed=[x["duration"] for x in history["medium"] if x["ok"]]
     if not observed:
@@ -278,6 +299,15 @@ def next_check(option,history,settings):
 def select(ledger,view,history,recent,state,opts,method="flexed"):
     started=perf_counter()
     until=started+opts["compute_ms"]/1000
+    history=observed_background(history,ledger,opts)
+    if opts.get("branch_orders") and method!="common":
+        branch=discover_branch(ledger,view)
+        if branch:
+            motion,shutter=physical_prices(history,recent)
+            next_times=[x["duration"] for x in history["medium"] if x["ok"] and x["n"]>=state["images"]]
+            price=Durations(motion,shutter,median(next_times) if next_times else opts["service_limit"],
+                            opts["parse_price"],history.get("repeats",{}))
+            return branch_decision(branch,history,state,opts,method,price,started,until)
     tail=identify(ledger,view)
     reason="missing-bound-work"
     result=dict(selected="wait",why=reason,scores={})

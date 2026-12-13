@@ -7,14 +7,16 @@ completion, nor a scheduled action into proof that evidence was used.
 import argparse
 import csv
 from pathlib import Path
-from research.flexed_v8.referee import read,lines,score
+from statistics import median
+from math import isclose
+from research.flexed_v8.referee import read,lines,score,where
 from research.flexed_v8.history import stats,digest
 from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_attribution import fixed_order
 
 FIELDS=("block","case","method","status","strict","elapsed_s","capped_s","wait_s","service_s",
         "overlap_s","physical_s","setup_s","other_s","calls","moves","photos","early_cited","intervention",
-        "local_decision_ms","receipt_ms","same_route_6s","error_categories")
+        "local_decision_ms","receipt_ms","controller_init_ms","joint_order","same_route_6s","error_categories")
 
 def local_events(folder,grade):
     robot=folder/"private/robot"
@@ -75,7 +77,7 @@ def local_events(folder,grade):
         act=next((a for a in physical if a["kind"]=="move" and a["start"]>=e["t"]),None)
         if act and not any(e["t"]<=r["dispatched_monotonic_seconds"]<act["start"] for r in replies):
             actions.append("release")
-    approved=any(p.get("admitted") for d in choices for k,p in d["proof"].items() if k!="wait")
+    approved=any(p.get("admitted") for d in choices for k,p in d["proof"].items() if k not in ("wait","W"))
     delivery=len(grade["early_delivered"])
     delivered_sources=[digest(robot/(key+".jpg")) for key in grade["early_delivered"]]
     if actual and delivery and not set(delivered_sources)<={e["sha256"] for e in events("pending-capture")}:
@@ -88,7 +90,87 @@ def local_events(folder,grade):
         changed=bool(actions),adopted=delivery,actions=actions,strict=grade["strict"],
         handoff=bool(actions and grade["strict"]),decisions=local,receipts=receipt,
         receipt_observed=receipt is not None,extra=events("pending-timer")!=[],
+        setup=summary.get("setup_ms"),orders=[d["branch_order"] for d in choices if "branch_order" in d],
         work_chars=sum(len(str(r["output"].get("work",[]))) for r in replies if "work" in (r.get("output") or {})))
+
+def decompose(table):
+    """Elapsed difference for successful pairs, including all paid setup.
+    Keep the capped difference and failure flags even on non-successes.
+    Negative numbers mean additional time consumed by the intervention.
+    """
+    result=[]
+    for row in table:
+        if row["method"]!="flexed" or row["status"]!="sealed":
+            continue
+        for base in table:
+            if (base["method"]=="flexed" or base["status"]!="sealed"
+                    or (base["block"],base["case"])!=(row["block"],row["case"])):
+                continue
+            diff=lambda k:base[k]-row[k]
+            passed=row["strict"] and base["strict"]
+            record=dict(block=row["block"],case=row["case"],baseline=base["method"],
+                base_ok=base["strict"],flex_ok=row["strict"],capped_delta=diff("capped_s"),
+                calls_saved=diff("calls"),wait_delta=diff("wait_s"),strict_pair=passed)
+            if passed:
+                parts=dict(preparation=diff("setup_s"),model_service=diff("service_s"),
+                    physical=diff("physical_s"),overlap=-diff("overlap_s"),residual=diff("other_s"))
+                if not isclose(sum(parts.values()),diff("elapsed_s"),abs_tol=1e-6):
+                    raise ValueError("Timing decomposition does not add up")
+                record.update(parts=parts,elapsed_delta=diff("elapsed_s"),
+                              same_six_second_service_delta=diff("same_route_6s"))
+            result.append(record)
+    return result
+
+
+def cost_validation(root):
+    """Compare two *frozen* motion predictors on every next observed turn.
+    No post-decision duration, class label or scene identifier can enter
+    a prediction. Direct measurements and repeated-seen pictures are not
+    independent evidence of transfer to unseen environments.
+    """
+    reg=read(root/"registration.json")
+    cfg=reg["config"]
+    if not cfg["policy"].get("context_costs"):
+        return {}
+    history=read(cfg["history"])
+    if digest(Path(cfg["history"]))!=reg["files"][cfg["history"]]:
+        raise ValueError("Temporal profile drift")
+    measurements=[]
+    for name,m in reg["arm_order"]:
+        ep=root/name/m
+        if not (ep/"grade.json").exists():
+            continue
+        robot=ep/"private/robot"
+        if not (robot/"onboard_0001.jpg").exists():
+            continue
+        first=digest(robot/"onboard_0001.jpg")
+        local=history.get("view_costs",{}).get(first,{})
+        at=read(ep/"result.json")["anchor"]
+        seen={"正面"}
+        for act in lines(robot/"physical.jsonl"):
+            if act["kind"]!="move":
+                continue
+            a,b=(where(act[k],at) for k in ("before","after"))
+            if not a or not b or not act["ok"] or a==b:
+                measurements.append(dict(case=name,method=m,supported=False,reason="invalid-or-no-op"))
+                continue
+            global_samples=history["motions"].get(a+b,[])
+            sub=local.get("revisits" if b in seen else "moves",{}).get(a+b,[])
+            seen.add(b)
+            if not global_samples:
+                measurements.append(dict(case=name,method=m,supported=False,reason="unseen-leg"))
+                continue
+            use=len(sub)>=cfg["policy"]["min_motion"]
+            g=median(global_samples)
+            p=median(sub) if use else g
+            t=act["end"]-act["start"]
+            measurements.append(dict(case=name,method=m,leg=a+b,supported=True,used_context=use,
+                                 pooled_s=g,context_s=p,actual_s=t))
+    observed=[v for v in measurements if v["supported"]]
+    mae={key:sum(abs(v[key]-v["actual_s"]) for v in observed)/len(observed)
+         for key in ("pooled_s","context_s")} if observed else {}
+    return dict(rows=measurements,usable=len(observed),total=len(measurements),mae=mae)
+
 
 def event_report(blocks,out):
     out.mkdir(parents=True,exist_ok=False)
@@ -126,6 +208,7 @@ def event_report(blocks,out):
             item=local_events(ep,g)
             report.setdefault(m,{})[name]=item
             row.update(intervention="|".join(item["actions"]) or "none",
+                       controller_init_ms=item["setup"],joint_order="|".join(item["orders"]),
                        local_decision_ms=sum(item["decisions"]) if item["decisions"] is not None else None,
                        receipt_ms=sum(item["receipts"]) if item["receipts"] is not None else None)
         for m in ("flexed","common"):
@@ -143,6 +226,8 @@ def event_report(blocks,out):
         for row in table:
             writer.writerow({k:round(v,5) if type(v) is float else v for k,v in row.items()})
     write(out/"opportunities.json",reports)
+    write(out/"decomposition.json",decompose(table))
+    write(out/"motion-forecast.json",{root.name:cost_validation(root) for root in blocks})
     return table,reports
 
 if __name__=="__main__":
