@@ -74,7 +74,7 @@ def identify(ledger,view):
     # Other live sources require their own continuity checks and stay native.
     if any(p.view==target for p in ledger.photos.values()):
         return None
-    allow=all(r.permits("photo",ledger.facts) and r.permits("move",ledger.facts) for r in there)
+    allow=all(r.allow_early and r.permits("photo",ledger.facts) and r.permits("move",ledger.facts) for r in there)
     paired=(not gate and allow and all(r.permits("read",ledger.facts) for r in there)
             and finish==target and len(here)==len(there)==1)
     return Tail(view,target,finish,*(gate or ("",True)),may_collect=allow,may_pair=paired,
@@ -203,6 +203,7 @@ def groups_for(tail,history,recent,state,opts):
     sample_cost={}
     m=motion
     durations=[x["duration"] for x in medium if x["ok"]]
+    residuals=[x.duration-state.get('elapsed',0.) for x in survivors]
     past=[x["seconds"] for x in pairs if x["ok"] and x["seconds"]]
     quality=len(past)>=opts["min_pair"] and len(past)==len(pairs)
     # Close scarce classes conservatively. There must be observed aggregate
@@ -234,8 +235,8 @@ def groups_for(tail,history,recent,state,opts):
             return {},{},quality
         # Explicit workload shift/low-frequency unknowns. Keep support at
         # the other extreme instead of assuming the historical gate is stable.
-        groupings["opposite-load"]=[add("false-shift","stress",min(durations),avg,avg_pair,"skip",1.25,.75),
-                                    add("true-shift","stress",min(durations),avg,avg_pair,"need",1.25,.25)]
+        groupings["opposite-load"]=[add("false-shift","stress",min(residuals),avg,avg_pair,"skip",1.25,.75),
+                                    add("true-shift","stress",min(residuals),avg,avg_pair,"need",1.25,.25)]
     else:
         for n,row in enumerate(survivors):
             latency=row.duration-state.get("elapsed",0.)
@@ -246,17 +247,32 @@ def groups_for(tail,history,recent,state,opts):
         groupings=windows(pool,n=opts["resamples"],minimum=opts["min_medium"])
         if not groupings:
             return {},{},quality
-        groupings["quick-original"]=[add("fast","stress",min(durations),min(durations),
+        groupings["quick-original"]=[add("fast","stress",min(residuals),min(durations),
             max(past)*opts["pair_inflation"] if past else state["remaining"],"need",1.2)]
     # Historical terminal failures/timeouts are kept as a whole-run failure,
     # never used as an invented residual service time. Common endpoint outage
     # has no time saving. Incomplete ordinary replies additionally cost recovery.
     old=history["legacy_status"]
     network=1.-old.get("complete",0)/max(1,sum(old.values()))
-    groupings["failure-stress"]=[add("normal","stress",avg,avg,avg_pair,"need",weight=(1-network)*.9),
-                                 add("repair","stress",avg,avg,avg_pair,"retry-need",weight=(1-network)*.1),
-                                 add("down","stress",avg,avg,avg_pair,"outage",weight=max(network,.001))]
+    groupings["failure-stress"]=[add("normal","stress",median(residuals),avg,avg_pair,"need",weight=(1-network)*.9),
+                                 add("repair","stress",median(residuals),avg,avg_pair,"retry-need",weight=(1-network)*.1),
+                                 add("down","stress",median(residuals),avg,avg_pair,"outage",weight=max(network,.001))]
     return groupings,sample_cost,quality
+
+
+def next_check(option,history,settings):
+    """One prespecified review while still waiting. Never postpone a sent request."""
+    if (not settings.get("pending_review") or option["selected"]!="wait"
+            or option["why"]!="preserve" or "advance" not in option.get("scores",{})
+            or not option.get("proof",{}).get("advance",{}).get("admitted")):
+        return None
+    observed=[x["duration"] for x in history["medium"] if x["ok"]]
+    if not observed:
+        return None
+    delay=percentile(observed,.25)
+    if delay<=0 or sum(t>delay for t in observed)<settings["min_medium"]:
+        return None
+    return delay
 
 
 def select(ledger,view,history,recent,state,opts,method="flexed"):

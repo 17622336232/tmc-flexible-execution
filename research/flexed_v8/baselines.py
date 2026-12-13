@@ -38,6 +38,32 @@ SR=COMMON+"""
 指令优先于示例。注册动作仅有 Visit name='方向' 转向并拍摄、Goto name='方向' 只转向、Capture 原地拍摄、Probe name='判图参数' 依据已拍图判读并记录，判断为否也算执行成功、Inspect name='方向:物品名' 转向实拍并判读、Visible name='物品名' 在已有记录为真时返回成功、Submit 提交已有记录。SetYawAngle yaw='角度' 相对起点，TurnLeft/TurnRight turn_attitude='90'。
 逻辑使用 Sequence、Fallback、Inverter、Repeat num_cycles、RetryUntilSuccessful num_attempts。条件分支可用 Fallback(Inverter(Visible),动作)。先在 records 给出所附当前图片上能直接判定的许可结果，然后让树完成剩余工作。不要跳过终态。
 """
+SR_SKILLS="""Use only the action names and inputs of the current camera adapter.
+In a BT, Visit name='view' turns and photographs. Goto name='view' only turns.
+Capture takes a real photo. Probe name='view:item' asks about a captured
+photo and records the answer, succeeding on either known Boolean. Inspect
+name='view:item' turns, photographs and judges. Visible name='item' tests
+an existing Boolean. Submit hands in all recorded findings. The name port
+is required on Visit, Goto, Probe, Inspect and Visible. SetYawAngle is
+relative to the start, not an absolute world angle. Use only registered
+views in scene. Only Sequence, Fallback, Inverter, Repeat and
+RetryUntilSuccessful are supported logic nodes. To execute a conditional
+observation, use <Fallback><Inverter><Visible name='parent'/></Inverter>
+<Probe name='view:item'/></Fallback>. If the item needs a new photo use
+Inspect in place of Probe. Instantiate view and item with exact user terms.
+The first plan can record current facts. Test them with Visible before
+executing dependent work. Do not submit before checking all active items."""
+
+
+def aligned_reflection(prompt):
+    """Keep the author's hierarchical requirements and JSON contract, replace stale ROS ports."""
+    header,separator,contract=prompt.partition("RUNTIME CONTRACT (adapted during reconstruction):")
+    if not separator:
+        raise ValueError("Unrecognized pinned reflection prompt")
+    header=header.split("###Action Space###")[0].split("Your output format should be:")[0]
+    return header+"\n"+SR_SKILLS+"\n"+separator+contract
+
+
 PROBE="""只用随请求提供的实拍照片，回答 read_now 中已获准的问题，按各自指定朝向判断照片中能否看到该类别。不要报告其它字段。
 每一问题都用准确物品名和所要求的照片编号。返回单个 JSON {"records":[{"object_id":"原物品名","facts":{"visible":true},"evidence_image_id":"指定实拍图ID"}]}。确实未见用 false，无法判定则对应 visible 为 null。"""
 
@@ -52,7 +78,8 @@ class Skills:
         self.robot,self.task,self.root,self.model,self.trace=backend,task,root,model,trace
         self.start=started
         self.origin=backend.snapshot()
-        self.contract=inspect_contract(task)
+        self.turn=getattr(backend,"view_degrees",90)
+        self.contract=inspect_contract(task,self.turn)
         self.photos=[]
         self.records={}
         self.history=[]
@@ -63,7 +90,7 @@ class Skills:
         self.started_plan=None
 
     def view(self):
-        return heading(self.robot.snapshot()["yaw"],self.origin["yaw"])
+        return heading(self.robot.snapshot()["yaw"],self.origin["yaw"],self.turn)
 
     def log(self,event,**fields):
         append_json(self.root/"baseline.jsonl",dict(event=event,t=monotonic(),**fields))
@@ -91,7 +118,7 @@ class Skills:
         if v not in HEADINGS:
             raise SkillError("Use measured absolute headings 正面/左侧/右侧")
         if self.view()!=v:
-            self.robot.move({**self.origin["position"],"yaw":self.origin["yaw"]+HEADINGS[v]*pi/2})
+            self.robot.move({**self.origin["position"],"yaw":self.origin["yaw"]+HEADINGS[v]*pi*self.turn/180})
         if self.view()!=v:
             raise SkillError("Camera did not reach requested orientation")
         return True
@@ -114,6 +141,8 @@ class Skills:
         return data,attached
 
     def request(self,prompt,parameters,attachments):
+        if self.turn!=90:
+            prompt=prompt.replace("90",str(self.turn))
         with self.trace.measure("model_request",self.model.calls+1):
             return self.model.request(prompt,parameters,attachments)
 
@@ -172,9 +201,9 @@ class Skills:
             elif op=="c":
                 val=self.capture()
             elif op in ("tl","tr","tc","tu"):
-                delta=int(float(arg)/90)*(1 if op in ("tl","tu") else -1)
-                if abs(float(arg)-90)>1e-6:
-                    raise SkillError("The camera turns by 90 degrees")
+                delta=int(float(arg)/self.turn)*(1 if op in ("tl","tu") else -1)
+                if abs(float(arg)-self.turn)>1e-6:
+                    raise SkillError("The camera turns by %s degrees"%self.turn)
                 target=next((v for v,i in HEADINGS.items() if i==HEADINGS[self.view()]+delta),None)
                 val=self.move(target)
             elif op in ("p","i"):
@@ -315,7 +344,7 @@ def tree(root,s):
     if tag.startswith("Turn"):
         name=root.attrib["turn_attitude"]
     if tag=="SetYawAngle":
-        name=next((n for n,x in HEADINGS.items() if x*90==float(root.attrib["yaw"])),"")
+        name=next((n for n,x in HEADINGS.items() if x*s.turn==float(root.attrib["yaw"])),"")
     value,error=s.step(op,[name] if name else [])
     return bool(value) and not error if tag=="Visible" else not error
 
@@ -349,12 +378,12 @@ class BTAdapter:
             data.update(prior_bt=payload.get("original_plan_xml"),reason=payload.get("evaluation"),
                         experiences=payload.get("experiences"),invalid_xml=payload.get("rejected_xml"),
                         invalid_reason=payload.get("validation_error"))
-            result=self.s.request(SR,data,imgs)
+            result=self.s.request(SR+"\n"+SR_SKILLS,data,imgs)
             self.s.accept(result,data)
             return str(result.get("xml",""))
         # The recovered analysis and node correction prompts operate on
         # execution evidence only. They do not have access to the referee.
-        return json.dumps(self.s.request(system,payload,[]),ensure_ascii=False)
+        return json.dumps(self.s.request(aligned_reflection(system),payload,[]),ensure_ascii=False)
 
 
 def srdrone(s):
@@ -386,7 +415,9 @@ def srdrone(s):
             gaps=[r.name for r in s.contract.remaining(s.state())]
             valid=valid and not gaps and s.view()==s.contract.finish
         evaluation=dict(root_success=status,submitted=s.submitted,missing=gaps,
-                        terminal=s.view(),trajectory=trajectory,last_feedback=s.last_error)
+                        terminal=s.view(),trajectory=trajectory,last_feedback=s.last_error,
+                        source_bound_records=list(s.records.values()),
+                        captured=[r for r,_ in s.photos])
         s.log("assessment",cycle=cycle,local_valid=valid,**evaluation)
         if valid:
             bank.validate_candidate(bt.plan_digest(xml),run_id)

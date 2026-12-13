@@ -12,9 +12,9 @@ HEADINGS={"正面":0,"左侧":1,"右侧":-1}
 VIEWS={"front":"正面","left":"左侧","right":"右侧","side":"侧面"}
 
 
-def heading(yaw,origin):
+def heading(yaw,origin,degrees=90):
     for v,n in HEADINGS.items():
-        delta=yaw-origin-pi*n/2
+        delta=yaw-origin-pi*n*degrees/180
         if abs(atan2(sin(delta),cos(delta)))<.02:
             return v
     return None
@@ -67,24 +67,41 @@ class Contract:
     def fields(self):
         return {q.name:q for q in self.work}
 
+    def required(self,facts):
+        status={}
+        for q in self.work:
+            if not q.gate:
+                status[q.name]=True
+            elif status.get(q.gate[0]) is False:
+                status[q.name]=False
+            elif status.get(q.gate[0]) is True and type(facts.get(q.gate[0])) is bool:
+                status[q.name]=facts[q.gate[0]] is q.gate[1]
+            else:
+                status[q.name]=None
+        return status
+
     def remaining(self,facts):
-        return [r for r in self.work if r.name not in facts and
-                (not r.gate or r.gate[0] not in facts or facts[r.gate[0]] is r.gate[1])]
+        active=self.required(facts)
+        return [r for r in self.work if r.name not in facts and active[r.name] is not False]
 
     def covered(self,facts):
-        return not self.remaining(facts) and all(not r.report_gate or r.report_gate[0] in facts for r in self.work)
+        active=self.required(facts)
+        return not self.remaining(facts) and all(active[r.name] is False or not r.report_gate
+               or r.report_gate[0] in facts for r in self.work)
 
 
-def inspect_contract(task):
+def inspect_contract(task,degrees_per_turn=90):
     """Conservative verifier. Unknown scopes and compound gates stay with GPT."""
     plan=discover(task)
     if plan is None or len(plan.fields)>8 or len(set(f.name for f in plan.fields))!=len(plan.fields):
         return None
+    if not 0<degrees_per_turn<=90:
+        return None
     mapping={}
     for view,degrees,allowed in plan.viewpoints:
-        if degrees not in (0,-90,90):
+        if degrees not in (0,-degrees_per_turn,degrees_per_turn):
             return None
-        mapping[view]=next(k for k,n in HEADINGS.items() if 90*n==degrees)
+        mapping[view]=next(k for k,n in HEADINGS.items() if degrees_per_turn*n==degrees)
     work=[]
     for q in plan.fields:
         if len(q.views)!=1:
@@ -95,7 +112,7 @@ def inspect_contract(task):
                 gates.append(())
             elif len(guard)==1 and len(guard[0])==1:
                 i,target=guard[0][0]
-                if i>=len(work) or work[i].gate or type(target) is not bool:
+                if i>=len(work) or type(target) is not bool:
                     return None
                 gates.append((work[i].name,target))
             else:

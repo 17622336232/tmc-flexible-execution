@@ -230,3 +230,137 @@ class Binding(unittest.TestCase):
         self.assertIn("窗户",q.conflict)
         self.assertFalse(q.facts)
         self.assertIsNone(q.bind([Photo("onboard_0001","左侧","2",1,"s")],4,"s"))
+class ConditionalActivation(unittest.TestCase):
+    def setUp(self):
+        self.cfg=read("config/flexed_v8_warehouse.json")
+        self.task=self.cfg["cases"][0]["instruction"]
+        self.contract=inspect_contract(self.task,40)
+        self.profile={**PROFILE,"motions":{"正面左侧":[1.1]},
+             "release":[dict(method="a",seconds=3.6,matched=True),dict(method="b",seconds=4.3,matched=True)]}
+
+    def test_released_suffix(self):
+        from research.flexed_v8.release import propose,price_offer
+        c=self.contract
+        self.assertIsNone(inspect_contract(self.task))
+        self.assertFalse(c.remaining({"红色货箱":False}))
+        q=Ledger(c,"epoch")
+        work=set(c.work)
+        q.facts={"红色货箱":True,"蓝色货箱":True}
+        reply=dict(action=dict(type="record"))
+        p=propose(q,reply,"正面",work,{"蓝色货箱"})
+        self.assertEqual(p["view"],"左侧")
+        self.assertFalse(propose(q,reply,"正面",work,{"红色货箱"}))
+        self.assertFalse(propose(q,reply,"正面",set(),{"蓝色货箱"}))
+        self.assertFalse(propose(q,dict(action=dict(type="observe")),"正面",work,{"蓝色货箱"}))
+        def verify(history,room=210):
+            return price_offer(p,"正面","左侧",{"remaining":room,"sends":2},self.cfg["policy"],history)["selected"]
+        self.assertEqual(verify(self.profile),"release")
+        self.assertEqual(verify(self.profile,20),"wait")
+        self.assertEqual(verify(PROFILE),"wait")
+        q.facts["蓝色货箱"]=False
+        self.assertFalse(propose(q,reply,"正面",work,{"蓝色货箱"}))
+
+    def test_iterative_actual_gate(self):
+        class Nested(Model):
+            def request(self,system,payload,images):
+                self.calls+=1
+                if self.calls==1:
+                    return dict(action={"type":"record"},records=[fact("红色货箱",1,True)],
+                                work=[["蓝色货箱","正面","红色货箱",True],["绿色货箱","左侧","蓝色货箱",True]])
+                if self.calls==2:
+                    assert self.cam.yaw==0
+                    return dict(action={"type":"record"},records=[fact("蓝色货箱",2,True)])
+                if self.calls==3 and self.cam.yaw==0:
+                    return dict(action=goal(40/90))
+                assert self.cam.yaw>0
+                return dict(action={"type":"submit"},records=[fact("绿色货箱",self.calls,False)],
+                            report=dict(outcome="accepted",include_verified=True))
+        for m,n in [("common",4),("flexed",3)]:
+            cam=Camera()
+            cam.view_degrees=40
+            model=Nested(cam,m)
+            with TemporaryDirectory() as d:
+                report,_=native.run(cam,self.task,Path(d),lambda *a,**kw:None,300,model=model,
+                           trace=Timeline(Path(d)/"timeline.jsonl"),history=self.profile,
+                           method=m,settings=self.cfg["policy"])
+                self.assertEqual(report["outcome"],"accepted")
+                self.assertEqual(len(report["records"]),3)
+                self.assertEqual(model.calls,n)
+@unittest.skipUnless((REFERENCE/"SRDrone").is_dir(),"pinned SRDrone runtime absent")
+class HierarchicalRepair(unittest.TestCase):
+    def test_reflector_and_actor_expose_same_skills(self):
+        from research.flexed_v8.reference import bt_modules
+        bt_modules()
+        from srdrone.prompts import prompt
+        for label in ("correction","analysis"):
+            adapted=baselines.aligned_reflection(prompt(label,"use this schema"))
+            self.assertIn("Inspect",adapted)
+            self.assertIn("Probe",adapted)
+            self.assertNotIn("ForwardDetectBalloon",adapted)
+            self.assertNotIn("FlyToCoordinates",adapted)
+            self.assertTrue(adapted.endswith("use this schema"))
+
+    def test_failed_plan_reaches_new_execution(self):
+        class Recovery(Model):
+            def request(self,system,data,images):
+                self.calls+=1
+                def document(stmt):
+                    return "<root BTCPP_format='4'><BehaviorTree ID='MainTree'><Sequence>"+stmt+"</Sequence></BehaviorTree></root>"
+                if self.calls==1:
+                    return {"xml":document("<Submit/>"),"records":[fact("椅子",1,False)]}
+                if self.calls==2:
+                    return dict(action_layer_flaws=[],logic_layer_flaws=[],
+                         mission_layer_flaws=[dict(target="whole_plan",problem_analysis="Missing lateral inspections")])
+                if self.calls==3:
+                    return dict(experiences=[dict(layer="mission",target="whole_plan",
+                                operation="Visit both camera views and acquire the required findings.",
+                                rationale="The side checks still lack any photos.")])
+                if self.calls==4:
+                    return {"xml":document("<Visit name='左侧'/><Visit name='右侧'/>"
+                        "<Probe name='左侧:窗户|右侧:电视'/><Submit/>")}
+                return {"records":[fact("窗户",2,True),fact("电视",3,False)]}
+        with TemporaryDirectory() as d:
+            cam=Camera()
+            model=Recovery(cam,"srdrone")
+            report,_=baselines.run(cam,TASK,Path(d),None,15,model=model,
+                          trace=Timeline(Path(d)/"timeline.jsonl"),method="srdrone")
+            self.assertEqual(report["outcome"],"accepted")
+            self.assertEqual(model.calls,5)
+            self.assertEqual(len(report["records"]),3)
+            self.assertEqual(sum(e["event"]=="hierarchical-reflection"
+                                 for e in lines(Path(d)/"baseline.jsonl")),1)
+class WhilePending(unittest.TestCase):
+    def test_timer_competes_with_receipt_only_once(self):
+        durations=[.03,.03,.03,3.,4.,5.,6.,7.]
+        profile={**PROFILE,"pair":[],"medium":[dict(key=str(i),block=str(i),duration=x,n=1,ok=True)
+                                                for i,x in enumerate(durations)]}
+        for slow in (False,True):
+            cam=Camera()
+            model=Model(cam,"flexed",early=slow)
+            with TemporaryDirectory() as d:
+                report,_=native.run(cam,TASK,Path(d),lambda *a,**kw:None,300,model=model,
+                   trace=Timeline(Path(d)/"timeline.jsonl"),history=profile,
+                   method="flexed",settings={**OPTS,"pending_review":True})
+                events=lines(Path(d)/"flex.jsonl")
+                checks=[e for e in events if e["event"]=="decision" and e["state"]["elapsed"]>0]
+                self.assertEqual(len(checks),int(slow))
+                self.assertEqual(len([e for e in events if e["event"]=="pending-capture"]),int(slow))
+                if slow:
+                    self.assertGreaterEqual(checks[0]["state"]["elapsed"],.029)
+                    self.assertEqual(checks[0]["selected"],"advance")
+                    self.assertNotIn("defer",checks[0]["proof"])
+                self.assertEqual(report["outcome"],"accepted")
+                self.assertEqual(model.calls,3)
+
+    def test_failed_joint_handoff_and_unknown_mass(self):
+        c=inspect_contract(TASK)
+        q=Ledger(c,"epoch")
+        q.facts={"椅子":False}
+        q.offers=set(c.work)
+        profile={**PROFILE,"pair":PROFILE["pair"]+[dict(seconds=1.,ok=False)]}
+        state=dict(remaining=300,sends=4,images=2)
+        r=select(q,"左侧",profile,{},state,OPTS)
+        self.assertEqual(r["scores"]["defer"]["excluded"],"insufficient-quality")
+        profile["medium"]=PROFILE["medium"]+[dict(key="c",block="1",duration=.5,n=2,ok=False)]
+        r=select(q,"左侧",profile,{},dict(state,elapsed=1.),OPTS)
+        self.assertEqual(r["why"],"no-support")

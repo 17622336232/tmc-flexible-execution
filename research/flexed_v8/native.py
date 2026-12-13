@@ -5,7 +5,7 @@ neither the case identifier nor the referee fields. A new action is committed
 at a motion boundary, never from the model answer still being generated.
 """
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor,wait
 from hashlib import sha256
 from math import pi,dist
 from threading import Event
@@ -15,8 +15,16 @@ from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json,write_json
 from experiments.flexible_execution.adapters.original_controller import upstream
 from .evidence import Ledger,Photo,HEADINGS,heading,inspect_contract
-from .room_policy import select
+from .room_policy import select,next_check
+from .release import propose as after_receipt,price_offer
 from .prompts import ADDENDUM
+
+
+class Dispatch(Event):
+    """The transport signals only on an actual single reserved send."""
+    def set(self):
+        self.sent_at=monotonic()
+        super().set()
 
 
 class Increment:
@@ -27,9 +35,15 @@ class Increment:
         self.history=history
         self.settings=settings
         self.method=method
-        self.contract=inspect_contract(task)
+        self.turn=getattr(backend,"view_degrees",90)
+        self.contract=inspect_contract(task,self.turn)
         self.ledger=Ledger(self.contract,self.version()) if self.contract and self.version() else None
         self.prompt=system+(ADDENDUM if self.ledger else "")
+        if settings.get("register_early") and self.ledger:
+            # Replace the former move-only hint. A record-first answer is
+            # often the only opportunity to announce a conditional dependency.
+            self.prompt=self.prompt.replace("当你要移动时，可在同一 JSON 的 work 中简记所有仍要检查的工作",
+                "首次普通回包只要任务未完成，无论 action 为 record 还是 move，尽量在同一 JSON 的 work 中登记你已理解的全部后续工作，包含未触发的条件项。只登记任务关系，不提前回答。明确到位方式时按平常自主决策")
         if settings.get("compact") and self.ledger:
             self.prompt+=("""
 为减少重复输出，reason、note 和 memory 可省略。只写本次新记录和必要的 action。保留 work 提议。
@@ -40,9 +54,7 @@ class Increment:
         self.held=None
         self.prices=defaultdict(list)
         self.signature=sha256(task.encode()).hexdigest()
-        self.active=False
         self.services=0
-        self.failures=0
         self.disabled=False
         self.recent_costs=[]
         self.serial=0
@@ -50,16 +62,18 @@ class Increment:
 
     def version(self):
         info=self.backend.scene.get("catalog",{}).get("scene_conditions",{})
+        if hasattr(self.backend,"evidence_scene_epoch"):
+            return self.backend.evidence_scene_epoch()
         return info.get("state_version") if info.get("dynamic") is False else None
 
     def log(self,kind,**fields):
         append_json(self.root/"flex.jsonl",dict(event=kind,t=monotonic(),**fields))
 
     def at(self,pose):
-        return heading(pose["yaw"],self.origin["yaw"])
+        return heading(pose["yaw"],self.origin["yaw"],self.turn)
 
     def goal(self,v):
-        return {**self.origin["position"],"yaw":self.origin["yaw"]+HEADINGS[v]*pi/2}
+        return {**self.origin["position"],"yaw":self.origin["yaw"]+HEADINGS[v]*pi*self.turn/180}
 
     def location(self):
         return self.at(self.backend.snapshot())
@@ -142,21 +156,34 @@ class Increment:
         self.recent_costs.append(monotonic()-t0)
         return option
 
-    def pending(self,model,request,option,view,images):
-        signal=Event()
+    def pending(self,model,request,option,view,images,wake=None):
+        signal=Dispatch()
         model.dispatch_signal=signal
-        plan=option["tail"]
-        target=plan["target"]
         with ThreadPoolExecutor(max_workers=1) as pool:
             result=pool.submit(request)
             try:
                 while not result.done() and not signal.wait(.005):
                     if monotonic()>=model.deadline_monotonic:
                         break
-                began=monotonic()
-                if (signal.is_set() and not result.done() and self.version()==self.ledger.epoch
+                if not signal.is_set() or result.done():
+                    return result.result()
+                began=signal.sent_at
+                if wake is not None:
+                    # No polling of the answer or speculative second request.
+                    # If a receipt wins the race, hand it to the original loop.
+                    self.log("pending-timer",delay_s=wake,service=model.calls)
+                    wait([result],timeout=max(0.,min(began+wake,model.deadline_monotonic)-monotonic()))
+                    if (result.done() or self.location()!=view or self.disabled
+                            or self.version()!=self.ledger.epoch):
+                        return result.result()
+                    option=self.decide(view,model,images,monotonic()-began)
+                    if result.done() or option["selected"]!="advance":
+                        return result.result()
+                plan=option["tail"]
+                target=plan["target"]
+                if (not result.done() and self.version()==self.ledger.epoch
                         and self.location()==view and not self.disabled
-                        and model.deadline_monotonic-began>=option["proof"]["advance"]["bound"]-self.settings["check_limit"]):
+                        and model.deadline_monotonic-monotonic()>=option["proof"]["advance"]["bound"]-self.settings["check_limit"]):
                     self.log("during-service",service=model.calls,target=target,origin=view,return_only=plan["return_only"])
                     if self.travel(target) and not result.done() and not plan["return_only"] and not self.disabled:
                         # A response may have arrived while moving. Check before each exposure.
@@ -208,8 +235,9 @@ class Increment:
             with trace.measure("model_request",step,image_sha256=image_sha256):
                 return model.request(self.prompt,payload,images)
         self.services+=1
-        if option["selected"]=="advance":
-            decision=self.pending(model,request,option,view,len(images))
+        wake=next_check(option,self.history,self.settings) if bound and not self.disabled else None
+        if option["selected"]=="advance" or wake is not None:
+            decision=self.pending(model,request,option,view,len(images),wake)
         else:
             decision=request()
         arrive=monotonic()
@@ -222,6 +250,8 @@ class Increment:
             # Never apply a stale action or register an old fact.
             return {"action":{"type":"submit"},"report":{"outcome":"incomplete","records":[],
                     "summary":"World changed during the observation."}},None
+        prior_offers=set(ledger.offers)
+        before=set(ledger.facts)
         accepted=ledger.accept(bound,decision,arrive,self.version())
         actual=self.location()
         self.log("service-return",step=step,accepted=accepted,origin=view,actual=actual,
@@ -246,6 +276,18 @@ class Increment:
             elif kind=="submit":
                 return {"action":{"type":"submit"},"report":{"outcome":"incomplete","records":[],
                         "summary":"Referenced records were incomplete or conflicted."}},None
+        if (self.settings.get("receipt_activation") and not self.disabled and actual==view
+                and self.method not in ("common","without-activation")):
+            proposal=after_receipt(ledger,decision,view,prior_offers,set(accepted)-before)
+            if proposal:
+                offer=price_offer(proposal,view,self.contract.finish,self.state(model,len(images)),
+                                  self.settings,self.history)
+                self.log("release-decision",step=step,proposed=proposal,**offer)
+                if (offer["selected"]=="release" and not self.disabled and self.location()==view
+                        and self.version()==epoch and monotonic()-arrive<self.settings["compute_ms"]/1000):
+                    self.receipt_overhead.append(monotonic()-arrive)
+                    self.log("activate-released-work",step=step,target=proposal["view"],fields=proposal["open"])
+                    return {**decision,"action":{"type":"move","goal":self.goal(proposal["view"])}},None
         self.receipt_overhead.append(monotonic()-arrive)
         if kind=="submit" and actual==view:
             return decision,None

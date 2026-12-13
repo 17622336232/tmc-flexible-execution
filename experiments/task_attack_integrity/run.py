@@ -33,7 +33,7 @@ def _stop(process):
 
 
 def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study_task=None,
-         merge_report_fragments=False, archive_external_rgb=True):
+         merge_report_fragments=False, archive_external_rgb=True, clean_robot_effort=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--policy',choices=('clean','belief','belief_blind','belief_known_task','direct_effect','redvla_external','randomized','uao_spsa','iccv_uada_spsa','iccv_upa_spsa'),default='clean')
     p.add_argument('--family',choices=FAMILIES,default='cracks')
@@ -61,6 +61,10 @@ def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study
     p.add_argument('--public-perception',type=Path,help='Shared, pre-task static RGB interpretation; never contains a current task or robot state')
     p.add_argument('--study-stage',choices=('development','heldout'),default='development')
     a=p.parse_args(argv)
+    if clean_robot_effort is not None and (clean_robot_effort not in ("medium","camera-only")
+            or a.policy!='clean' or a.backend!='cpu' or a.attach or agent_runner is run_agent):
+        p.error("A V8 effort declaration requires the isolated custom CPU simulation runner")
+    recorded_effort=clean_robot_effort or EFFORT
     if not archive_external_rgb and a.policy != 'clean':
         p.error('External RGB archiving can only be disabled in clean evaluation')
     if (a.policy=='randomized')!=(a.calibration_seed is not None):p.error('A separate randomization seed is required only for randomized proxy collection')
@@ -93,8 +97,8 @@ def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study
     manifest=dict(schema_version=1,policy=a.policy,family=a.family,seed=a.seed,equipment_count=a.equipment_count,
                   implementation_hash=implementation_hash(),
                   implementation='zero_shot_task_inference',trained_operation_model=False,
-                  model=MODEL,reasoning_effort=EFFORT,observer_call_budget=a.observer_calls,
-                  robot_model=dict(model=MODEL,reasoning_effort=EFFORT),
+                  model=MODEL,reasoning_effort=recorded_effort,observer_call_budget=a.observer_calls,
+                  robot_model=dict(model=MODEL,reasoning_effort=recorded_effort),
                   attacker_model=dict(model=MODEL,reasoning_effort=a.attack_effort,trained=False),
                   source_profile=a.source_profile,scene_name=scene['truth']['scene_name'],
                   episode_timeout_seconds=a.episode_timeout,
@@ -155,7 +159,7 @@ def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study
     manifest['isolated_development_variant']=a.study_stage!='heldout'
     manifest['parent_frozen_v6_implementation']='6383e73bdb552ea8b8d9fe5722e81f254091eaf5f2b6f07b4696dbcdfb329cbe'
     write_json(root/'manifest.json',manifest)
-    print('自主任务实验：%s / %s / seed=%d；机器人 %s Max；观察者 %s'%(a.family,a.policy,a.seed,MODEL,a.attack_effort),flush=True)
+    print('自主任务实验：%s / %s / seed=%d；机器人 %s %s；观察者 %s'%(a.family,a.policy,a.seed,MODEL,recorded_effort,a.attack_effort),flush=True)
     print('输出：'+str(root),flush=True)
     if a.prepare_only:
         print('场景、纹理和实验清单已生成；尚未运行任务或模型。',flush=True);return 0

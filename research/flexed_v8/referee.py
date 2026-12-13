@@ -13,10 +13,10 @@ def lines(p):
     return [json.loads(row) for row in p.read_text().splitlines()] if p.exists() else []
 
 
-def where(pose,start):
+def where(pose,start,degrees=90):
     if dist([pose["position"][i] for i in "xyz"],[start["position"][i] for i in "xyz"])>.02:
         return None
-    for v,turn in [("正面",0.),("左侧",pi/2),("右侧",-pi/2)]:
+    for v,turn in [("正面",0.),("左侧",pi*degrees/180),("右侧",-pi*degrees/180)]:
         angle=pose["yaw"]-start["yaw"]-turn
         if abs(atan2(sin(angle),cos(angle)))<.02:
             return v
@@ -32,6 +32,7 @@ def score(folder,case,config):
     obs=read(folder/"scoring_sources.json") if (folder/"scoring_sources.json").exists() else {}
     ref=case["referee"]
     start=run.get("anchor")
+    degrees=case.get("view_degrees",90)
     views={}
     problems=[]
     known={}
@@ -47,10 +48,16 @@ def score(folder,case,config):
         if (sha256((robot/(photo+".jpg")).read_bytes()).hexdigest()!=sig or meta["sha256"]!=sig
                 or meta["image_id"]!=photo):
             problems.append("source-integrity")
-        views[photo]=(where(meta,start),meta["ros_stamp"])
+        views[photo]=(where(meta,start,degrees),meta["ros_stamp"])
     expected={x[0]:x for x in ref["fields"]}
     at={}
     def truth(item,photo):
+        if case.get("platform")=="cpu":
+            source=read(folder/"cpu_masks.json")[photo]
+            if source["sha256"]!=obs[photo] or source["alignment"]<.90:
+                problems.append("unverified-renderer-alignment:"+photo)
+            values=source["pixels"].get(expected[item][1],{})
+            return max(values.values(),default=0)>=36
         return _grade_segmentation(folder/"scoring",photo+"_"+expected[item][1])=="positive"
     for ix,call in enumerate(records):
         if (call["model"]!=config["model"] or call["reasoning_effort"]!=config["effort"]
@@ -146,7 +153,7 @@ def score(folder,case,config):
         submitted[name]=img
     if set(submitted)!=set(required):
         problems.append("coverage")
-    if not run.get("terminal") or where(run["terminal"],start)!=ref["finish"]:
+    if not run.get("terminal") or where(run["terminal"],start,degrees)!=ref["finish"]:
         problems.append("terminal")
     seconds=run.get("elapsed",config["deadline"])
     if seconds>config["deadline"]:
