@@ -16,7 +16,7 @@ from scripts.flexed_v8_attribution import fixed_order
 
 FIELDS=("block","case","method","status","strict","elapsed_s","capped_s","wait_s","service_s",
         "overlap_s","physical_s","setup_s","other_s","calls","moves","photos","early_cited","intervention",
-        "local_decision_ms","receipt_ms","controller_init_ms","joint_order","same_route_6s","error_categories")
+        "local_decision_ms","receipt_ms","controller_init_ms","joint_order","multi_source_calls","same_route_6s","error_categories")
 
 def local_events(folder,grade):
     robot=folder/"private/robot"
@@ -25,6 +25,7 @@ def local_events(folder,grade):
     replies=lines(robot/"model_calls.jsonl")
     physical=lines(robot/"physical.jsonl")
     gate=events("release-decision")
+    combined=events("mixed-decision")
     choices=events("decision")
     actual=events("during-service")
     moves=events("activate-released-work")
@@ -63,6 +64,26 @@ def local_events(folder,grade):
             actions.append("defer")
         else:
             actions.append("defer-unconsumed")
+    for e in events("mixed-move"):
+        before=[j for j in combined if j["t"]<=e["t"] and j["step"]==e["step"] and j["branch_order"]=="D"]
+        confirmed=prior(e["t"])
+        if not before or not confirmed:
+            raise ValueError("Missing certified deferral")
+        proposal=before[-1]
+        if (not proposal["proof"]["D"]["admitted"] or not proposal["against_reference"]["accepted"]
+                or not set(e["items"])<=offers(e["t"]) or e["digest"] not in confirmed[-1]["image_sha256"]):
+            raise ValueError("Unverified prior source, gain or permission")
+        next_call=next((x for x in replies if x["dispatched_monotonic_seconds"]>=e["t"]),None)
+        arrived=next((x for x in physical if x["kind"]=="move" and x["start"]>=e["t"]),None)
+        paired=next((x for x in events("mixed-return") if x["step"]==e["step"]+1),None)
+        if paired and paired["complete"]:
+            if (not next_call or not arrived or not arrived["ok"] or
+                    arrived["end"]>next_call["dispatched_monotonic_seconds"]
+                    or len(next_call["image_sha256"])!=2 or next_call["image_sha256"][0]!=e["digest"]):
+                raise ValueError("No physical two-source handoff")
+            actions.append("joint-after-move")
+        else:
+            actions.append("joint-unfulfilled")
     for e in moves:
         gs=[g for g in gate if g["t"]<e["t"] and g["selected"]=="release" and g["step"]==e["step"]]
         src=prior(e["t"])
@@ -85,13 +106,40 @@ def local_events(folder,grade):
     local=summary.get("local_decision_ms")
     receipt=summary.get("receipt_ms")
     return dict(engaged=summary.get("enabled",False),registered=bool(offers(float("inf"))),
-        candidate=bool(gate or any(c["tail"] for c in choices)),admitted=bool(approved or any(g.get("proof") for g in gate)),
-        priced=any("gain_s" in z for c in choices+gate for z in c["scores"].values()),
+        candidate=bool(combined or gate or any(c["tail"] for c in choices)),
+        admitted=bool(approved or any(g.get("proof") for g in gate) or
+                      any(c["proof"].get("D",{}).get("admitted") for c in combined)),
+        priced=any("gain_s" in z for c in choices+gate+combined for z in c["scores"].values()),
         changed=bool(actions),adopted=delivery,actions=actions,strict=grade["strict"],
         handoff=bool(actions and grade["strict"]),decisions=local,receipts=receipt,
         receipt_observed=receipt is not None,extra=events("pending-timer")!=[],
-        setup=summary.get("setup_ms"),orders=[d["branch_order"] for d in choices if "branch_order" in d],
+        setup=summary.get("setup_ms"),orders=(["D"] if events("mixed-move") else [])+
+                  [d["branch_order"] for d in choices if "branch_order" in d],
         work_chars=sum(len(str(r["output"].get("work",[]))) for r in replies if "work" in (r.get("output") or {})))
+
+def multi_source_count(sends):
+    """Count replies binding *new* Boolean reports to at least two inputs.
+    Keep natural combinations by every controller, including failed cases.
+    """
+    seen=set()
+    count=0
+    for r in sends:
+        old=set(seen)
+        data=r["input"]
+        attached={v["image_id"] for v in data.get("recent_images",[])}
+        attached.add(data.get("current_image_id"))
+        output=r.get("output") or {}
+        photos=set()
+        for row in (output.get("records") or [])+((output.get("report") or {}).get("records") or []):
+            key=row.get("object_id")
+            source=row.get("evidence_image_id")
+            if (key and key not in old and source and source in attached and
+                    type((row.get("facts") or {}).get("visible")) is bool):
+                photos.add(source)
+                seen.add(key)
+        count+=int(len(photos)>1)
+    return count
+
 
 def decompose(table):
     """Elapsed difference for successful pairs, including all paid setup.
@@ -201,6 +249,7 @@ def event_report(blocks,out):
             # Keep pre-send preparation visible and charge it to the real route.
             # These entries may overlap physical work for streaming controllers.
             row.update(status="sealed",early_cited=len(g["early_delivered"]),setup_s=setup,other_s=remainder,
+                       multi_source_calls=multi_source_count(sends),
                        same_route_6s=fixed_order(ep,6.) if g["strict"] else None,
                        error_categories="|".join(sorted({e.partition(":")[0] for e in g["errors"]})))
             if m not in ("common","flexed"):

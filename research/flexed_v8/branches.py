@@ -31,10 +31,10 @@ class Branch:
     allow_required: bool
 
     def target(self,mode):
-        return {"W":self.current,"P":self.optional,"G":self.required}[mode]
+        return {"W":self.current,"P":self.optional,"G":self.required,"D":self.required}[mode]
 
     def permitted(self,mode):
-        return {"W":True,"P":self.allow_optional,"G":self.allow_required}.get(mode,False)
+        return {"W":True,"P":self.allow_optional,"G":self.allow_required,"D":self.allow_required}.get(mode,False)
 
 
 def discover_branch(ledger,view):
@@ -107,6 +107,29 @@ def simulate(branch,mode,answer,remaining,q,*,reserve_terminal=True):
         if not held:
             c.do("photo",which,q.photo,after)
         return c.do("model",which,q.service,max(after,c.body))+q.verify
+    if mode=="D":
+        # Move before sending. The independently authorised required image
+        # and an existing source for the gate share this *future* dispatch.
+        # No part of this movement is counted as hiding model service.
+        visit(branch.required,0.)
+        c.do("photo",branch.required,q.photo)
+        ready=c.do("model","gate+required",remaining,c.body)+q.verify
+        receipts=[(ready,"gate+required",answer[0])]
+        if answer.startswith("?"):
+            # Charge a complete source recheck and the mandatory image
+            # again if either response was incomplete. This covers both
+            # missing fields, while allowing an existing one to survive.
+            ready=read(branch.current,ready)
+            receipts.append((ready,"gate-recheck",answer[1]))
+            if answer.endswith("Y"):
+                ready=read(branch.optional,ready)
+            ready=read(branch.required,ready)
+        elif answer=="Y":
+            ready=read(branch.optional,ready)
+            visit(branch.required,ready)
+            if reserve_terminal:
+                ready=read(branch.required,ready)
+        return c,max(ready,c.body),receipts
     ready=c.do("model","gate",remaining)+q.verify
     receipts=[(ready,"gate",answer[0])]
     held=None
@@ -219,14 +242,21 @@ def population(branch,history,state,opts):
                        remaining_s=base,service_s=median(times),reference_count=len(legacy))
 
 
-def decide(branch,history,state,opts,method,prices,start,until):
+def decide(branch,history,state,opts,method,prices,start,until,*,mixed=False):
     """Selection is versus the retained serial route, charging every return."""
     modes=["W"]
     if method!="without-early":
         modes.append("P")
     if method!="without-defer":
         modes.append("G")
-    valid={m:witness(branch,m,state,opts,until) for m in modes}
+    sources=[x for x in history.get("joint_history",[])
+             if x["n"]==2 and x["views"]==sorted([branch.current,branch.required])]
+    has_quality=(len({x["block"] for x in sources})>=opts["min_pair"]
+                 and all(x["complete"] and 0<x["seconds"]<=opts["service_limit"] for x in sources))
+    if mixed and method!="without-defer":
+        modes.append("D")
+    valid={m:witness(branch,m,({**state,"remaining":state["remaining"]-opts["shutter_limit"]}
+                                if mixed and m!="D" else state),opts,until) for m in modes}
     admitted=[m for m in modes if valid[m]["admitted"]]
     result=dict(selected="W",why="unverified-handoff",scores={})
     support={}
@@ -251,11 +281,31 @@ def decide(branch,history,state,opts,method,prices,start,until):
                     scenario.append(copy)
                 groups[key]=scenario
             support["motion_groups"]=sum(k.startswith("tour-") for k in groups)
+        if mixed and has_quality and groups:
+            # Joint and separate interpretations have distinct clocks. Use
+            # the slowest joint response plus the frozen inflation penalty
+            # in stress cohorts. An unknown reply keeps its repair cost.
+            support["mixed_samples"]=len(sources)
+            support["failed_other_shapes"]=sum(not y["complete"] for y in history["joint_history"]
+                                                if y not in sources)
+            support["pair_median"]=median(x["seconds"] for x in sources)
+            support["pair_stress"]=max(x["seconds"] for x in sources)*opts["pair_inflation"]
         def priced(m,x):
             if x.outcome[0]=="failure":
                 return Price(state["remaining"],state["remaining"],1.,1.)
-            _,t,_=simulate(branch,m,x.outcome[0],x.duration,motion_groups.get(x.key,prices),
+            q=motion_groups.get(x.key,prices)
+            duration=x.duration
+            if m=="D":
+                if not has_quality:
+                    return Price.unknown(state["remaining"])
+                stress=x.key.startswith(("tour-","fast-and-shifted","miss-and-outage"))
+                duration=support["pair_stress" if stress else "pair_median"]
+            _,t,_=simulate(branch,m,x.outcome[0],duration,q,
                            reserve_terminal=method!="optimistic-terminal")
+            if mixed and m!="D":
+                # The normal record action obtains another frame at the
+                # source before its next service.
+                t+=q.photo
             total=min(state["remaining"],t)
             fail=float(t>state["remaining"])
             return Price(total,total,fail,fail)
@@ -263,7 +313,19 @@ def decide(branch,history,state,opts,method,prices,start,until):
             result.update(selected=next(m for m in admitted if m!="W"),why="earliest-eligible")
         else:
             result=choose("W",admitted,groups,priced,margin=opts["margin"],max_risk=opts["risk"],
-                          overhead=opts["compute_ms"]/1000)
+                          overhead=opts["compute_ms"]/1000,
+                          quality={"W":True,"G":True,"P":True,"D":has_quality})
+            if mixed and result["selected"]=="D":
+                # Existing simultaneous work remains an alternative. Allow
+                # postponement only with positive paired value against it.
+                baseline=choose("W",[m for m in admitted if m!="D"],groups,priced,
+                    margin=opts["margin"],max_risk=opts["risk"],overhead=opts["compute_ms"]/1000)
+                reference=baseline["selected"]
+                check=choose(reference,["D"],groups,priced,margin=opts["margin"],
+                             max_risk=opts["risk"],overhead=opts["compute_ms"]/1000)
+                result.update(reference=reference,against_reference=check["scores"]["D"])
+                if check["selected"]!="D":
+                    result.update(selected=reference,why="preserve-existing-order")
     elif "W" in admitted:
         result.update(why="no-legal-alternative")
     if perf_counter()>until:
@@ -271,7 +333,7 @@ def decide(branch,history,state,opts,method,prices,start,until):
     picked=result.pop("selected")
     if picked in ("P","G"):
         valid["advance"]=valid[picked]
-    return dict(**result,selected="wait" if picked=="W" else "advance",branch_order=picked,
+    return dict(**result,selected={"W":"wait","D":"defer"}.get(picked,"advance"),branch_order=picked,
                 proof=valid,tail=dict(target=branch.target(picked),return_only=False,branch=asdict(branch)),
                 prices=asdict(prices),terminal_reservation=method!="optimistic-terminal",
                 samples=support,compute_ms=(perf_counter()-start)*1000)

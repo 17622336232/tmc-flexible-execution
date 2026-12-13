@@ -12,8 +12,9 @@ from research.flexed_v8.evidence import inspect_contract,Ledger,Photo,heading,pr
 from research.flexed_v8.experience import Sample,choose,windows,survival,Price
 from research.flexed_v8.history import stats,digest
 from research.flexed_v8.schedule import Route,Scenario,route_options,itinerary,metrics
-from research.flexed_v8.room_policy import select
-from research.flexed_v8.referee import read,lines
+from research.flexed_v8.room_policy import select,deferred_at_receipt
+from research.flexed_v8.branches import Branch,Durations,simulate
+from research.flexed_v8.referee import read,lines,where
 from scripts.flexed_v8_diagnostics import write,distribution,price_route
 
 
@@ -110,12 +111,18 @@ def ablate_observed(root):
                 if action["end"]<now and action["kind"]=="photo" and action["ok"]:
                     costs["photo"].append(action["end"]-action["start"])
             modes={}
-            methods=["common","without-early","without-defer","without-history","flexed"]
+            methods=["common","proposal-off","without-early","without-defer","without-history","flexed"]
             if event.get("branch_order"):
                 methods+=["optimistic-terminal","without-context"]
             for method in methods:
                 settings={**cfg["policy"],"context_costs":False} if method=="without-context" else cfg["policy"]
-                choice=select(ledger,event["location"],profile,costs,event["state"],settings,method)
+                if method=="proposal-off":
+                    isolated=Ledger(contract,event["epoch"])
+                    isolated.photos.update(ledger.photos)
+                    isolated.facts.update(ledger.facts)
+                else:
+                    isolated=ledger
+                choice=select(isolated,event["location"],profile,costs,event["state"],settings,method)
                 modes[method]=dict(decision=choice.get("branch_order",choice["selected"]),why=choice["why"],scores=choice["scores"])
             observed=event.get("branch_order",event["selected"])
             attempts.append(dict(observed=observed,alternatives=modes,
@@ -123,6 +130,139 @@ def ablate_observed(root):
                                prior_calls=len(prior),proof=event["proof"],tail=event["tail"]))
         contrasts.append(dict(id=case["id"],eligible=bool(attempts),decisions=attempts))
     return contrasts
+
+
+def branch_sensitivity(root,attempts):
+    """Only after choices on frozen prefixes have been recorded, score every
+    feasible *fixed* continuation under its observed gate and reply time.
+    Re-evaluating executed actions later is excluded. The W/G/P alternatives
+    have the same in-flight request, not a prediction of its unseen answer.
+    Exposure and subsequent services use pre-decision costs or a fixed grid.
+    """
+    rows=[]
+    for case in attempts:
+        robot=root/case["id"]/"flexed/private/robot"
+        events=lines(robot/"flex.jsonl")
+        choices=[e for e in events if e["event"]=="decision" and e.get("tail")]
+        for trial,event in zip(case.get("decisions",[]),choices):
+            if event.get("branch_order") not in ("W","G","P") or event["state"].get("elapsed"):
+                continue
+            if not trial["replay_matches"]:
+                raise ValueError("Factual start could not be replayed")
+            prior=trial["prior_calls"]
+            calls=lines(robot/"model_calls.jsonl")
+            if len(calls)<=prior or "output" not in calls[prior]:
+                continue
+            incoming=calls[prior]
+            br=Branch(**event["tail"]["branch"])
+            prices=Durations(**event["prices"])
+            handoff=next((e for e in events if e["event"]=="service-return" and e["t"]>event["t"]),None)
+            gate=[r["facts"]["visible"] for r in incoming["output"].get("records",[])
+                  if r.get("object_id")==br.trigger and type((r.get("facts") or {}).get("visible")) is bool]
+            if not handoff or br.trigger not in handoff["accepted"] or len(gate)!=1:
+                continue
+            yes=gate[0] is br.wanted
+            revealed="Y" if yes else "N"
+            received=incoming["return_monotonic_seconds"]-incoming["dispatched_monotonic_seconds"]
+            prices_grid={}
+            for service in ("frozen",3.,6.,12.):
+                for terminal in (False,True):
+                    current=prices if service=="frozen" else Durations(**{**event["prices"],"service":service})
+                    key=str(service)+("/reserve" if terminal else "/draft")
+                    values={}
+                    for m in "WGP":
+                        if not trial["proof"].get(m,{}).get("admitted"):
+                            continue
+                        _,duration,_=simulate(br,m,revealed,received,current,reserve_terminal=terminal)
+                        values[m]=duration
+                    prices_grid[key]=dict(fixed_order_s=values,
+                        selection_s={k:values.get(v["decision"]) for k,v in trial["alternatives"].items()})
+            rows.append(dict(id=case["id"],event=event["branch_order"],owed=yes,
+                observed_service_s=received,decision_support=event["samples"],estimates=prices_grid))
+    if not rows:
+        return None
+    by_mode={}
+    for k in rows[0]["estimates"]:
+        arms=set.intersection(*(set(x["estimates"][k]["fixed_order_s"]) for x in rows))
+        if not arms:
+            continue
+        means={a:mean(row["estimates"][k]["fixed_order_s"][a] for row in rows) for a in sorted(arms)}
+        methods=set.intersection(*(set(x["estimates"][k]["selection_s"]) for x in rows))
+        policy={m:mean(r["estimates"][k]["selection_s"][m] for r in rows)
+            for m in sorted(methods) if all(r["estimates"][k]["selection_s"][m] is not None for r in rows)}
+        by_mode[k]=dict(fixed=means,reselected=policy)
+    return dict(scope="Analytical one-intervention suffix using the identical factual in-flight request. "
+                "No fabricated subsequent answers, mission-level effect or closed-loop speed.",rows=rows,means=by_mode)
+
+
+def proposal_at_receipt(root):
+    """Only the first normal reply and already available observations.
+    No counterfactual model output is fabricated when no actual offer exists.
+    """
+    reg=read(root/"registration.json")
+    cfg=reg["config"]
+    if not cfg["policy"].get("mixed_at_receipt"):
+        return []
+    history=read(cfg["history"])
+    if digest(Path(cfg["history"]))!=reg["files"][cfg["history"]]:
+        raise ValueError("Changed timing profile")
+    trials=[]
+    for case in cfg["cases"]:
+        for method in ("original","common","flexed"):
+            ep=root/case["id"]/method
+            if not (ep/"grade.json").exists():
+                continue
+            robot=ep/"private/robot"
+            result=dict(id=case["id"],method=method)
+            trials.append(result)
+            first=next(iter(lines(robot/"model_calls.jsonl")),None)
+            if not first or not first.get("output"):
+                result.update(support="no-first-reply")
+                continue
+            task=first["input"]["authorized_task"]
+            contract=inspect_contract(task)
+            answer=first["output"]
+            action=answer["action"]["type"]
+            result.update(action=action,support="outside-contract")
+            if not contract or task!=case["instruction"] or len(first["image_sha256"])!=1:
+                continue
+            name=first["input"]["current_image_id"]
+            signature=digest(robot/(name+".jpg"))
+            meta=read(robot/(name+".json"))
+            if signature!=meta["sha256"] or signature!=first["image_sha256"][0]:
+                raise ValueError("Bad source mapping")
+            view=where(meta,read(ep/"result.json")["anchor"])
+            frame=Photo(name,view,signature,meta["ros_stamp"],"archived")
+            ledger=Ledger(contract,"archived")
+            bound=ledger.bind([frame],first["dispatched_monotonic_seconds"],"archived")
+            t=first["return_monotonic_seconds"]
+            accepted=ledger.accept(bound,answer,t,"archived")
+            if not ledger.offers:
+                result.update(support="no-confirmed-offer")
+                continue
+            if action!="record":
+                result.update(support="retain-model-action")
+                continue
+            prices={"photo":[x["end"]-x["start"] for x in lines(robot/"physical.jsonl")
+                        if x["kind"]=="photo" and x["ok"] and x["end"]<=t]}
+            root_start=read(ep/"result.json")["started"]
+            state=dict(images=1,elapsed=0.,remaining=cfg["deadline"]-(t-root_start),sends=cfg["per_arm"]-1)
+            def attempt(source,history,mode="flexed"):
+                a=deferred_at_receipt(source,view,answer,accepted,history,prices,state,cfg["policy"],mode,t)
+                if a is None:
+                    return None
+                return dict(order=a["branch_order"],admitted=a["proof"].get("D",{}).get("admitted"),
+                            scores=a["scores"],reason=a["why"])
+            selected=attempt(ledger,history)
+            alternatives=dict(full=selected,missing_support=attempt(ledger,{**history,"joint_history":[]}),
+                              without_defer=attempt(ledger,history,"without-defer"))
+            ledger.offers.clear()
+            alternatives["proposal_off"]=attempt(ledger,history)
+            result.update(support="reconstructed-first-reply",reselection=alternatives)
+            event=next((e for e in lines(robot/"flex.jsonl") if e["event"]=="mixed-decision"),None)
+            result["online_selection"]=event.get("branch_order") if event else None
+            result["replay_matches"]=bool(event and selected and event["branch_order"]==selected["order"]) if event else None
+    return trials
 
 
 def service_sensitivity(profile,opts):
@@ -161,6 +301,8 @@ def run(out,roots):
             "controlled":controlled(),"invariance":sanity()}
     if roots:
         report["prefix_reselection"]={r.name:ablate_observed(r) for r in roots}
+        report["receipt_reselection"]={r.name:proposal_at_receipt(r) for r in roots}
+        report["branch_sensitivity"]={r.name:branch_sensitivity(r,report["prefix_reselection"][r.name]) for r in roots}
         cfg=read(roots[-1]/"registration.json")["config"]
         profile=read(cfg["history"])
         report["cost_perturbations"]=service_sensitivity(profile,cfg["policy"])

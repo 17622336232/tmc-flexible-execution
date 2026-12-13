@@ -172,12 +172,13 @@ def observed_background(history,ledger,opts):
         return history
     initial=min(ledger.photos.values(),key=lambda x:x.clock)
     local=history.get("view_costs",{}).get(initial.digest)
-    if not local:
-        return history
     minimum=opts["min_motion"]
+    pooled={k:median(v) for k,v in history.get("repeat_samples",{}).items() if len(v)>=minimum}
+    if not local:
+        return {**history,"repeats":pooled} if pooled else history
     moves={k:v for k,v in local["moves"].items() if len(v)>=minimum}
     repeats={k:median(v) for k,v in local["revisits"].items() if len(v)>=minimum}
-    return {**history,"motions":{**history["motions"],**moves},"repeats":repeats,
+    return {**history,"motions":{**history["motions"],**moves},"repeats":{**pooled,**repeats},
             "tours":local.get("tours",[]),
             "captures":local["captures"] if len(local["captures"])>=minimum else history["captures"]}
 
@@ -351,3 +352,36 @@ def select(ledger,view,history,recent,state,opts,method="flexed"):
         result.update(selected="wait",why="budget-expired")
     return dict(**result,proof=details,tail=asdict(tail) if tail else None,
                 compute_ms=(perf_counter()-started)*1000)
+def deferred_at_receipt(ledger,view,reply,accepted,history,recent,state,opts,method,now):
+    """Only a real record-first reply may replace the next unsent read.
+    Reuse an already taken, pinned first frame. The normal GPT agent always
+    attaches that frame on the very next turn. No candidate on an existing
+    move, report, outstanding service, or unsupported material source.
+    """
+    started=perf_counter()
+    if (not opts.get("mixed_at_receipt") or method in ("common","without-defer")
+            or (reply.get("action") or {}).get("type")!="record" or reply.get("report")
+            or state.get("elapsed") or len(ledger.photos)!=1 or len(ledger.receipts)!=1):
+        return None
+    branch=discover_branch(ledger,view)
+    if not branch or not branch.allow_required:
+        return None
+    gate=ledger.contract.fields[branch.trigger]
+    source=next(iter(ledger.photos.values()))
+    if (not gate.gate or gate.gate[0] not in accepted
+            or not gate.permits("read",ledger.facts)
+            or not source.usable(gate.name,view,ledger.epoch,now,gate.fresh_after)
+            or source.expires<now+state["remaining"]
+            or not all(ledger.contract.fields[name].permits("read",ledger.facts)
+                       for name in branch.required_fields)):
+        return None
+    history=observed_background(history,ledger,opts)
+    motion,shutter=physical_prices(history,recent)
+    forecast={**state,"images":2}
+    times=[x["duration"] for x in history["medium"] if x["ok"] and x["n"]>=2]
+    prices=Durations(motion,shutter,median(times) if times else opts["service_limit"],
+                     opts["parse_price"],history.get("repeats",{}))
+    decision=branch_decision(branch,history,forecast,opts,method,prices,started,
+                             started+opts["compute_ms"]/1000,mixed=True)
+    return dict(**decision,source=source.name,source_hash=source.digest,gate=branch.trigger,
+                allowed_pair=[branch.trigger,*branch.required_fields])

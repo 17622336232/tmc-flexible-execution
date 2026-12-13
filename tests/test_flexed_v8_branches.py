@@ -201,3 +201,96 @@ class InLoop(unittest.TestCase):
             elif not wanted and answer:
                 self.assertEqual(r["moves"],["左侧","右侧"])
                 self.assertEqual(r["reads"],3)
+class ReceiptDeferral(unittest.TestCase):
+    def settings(self):
+        return dict(OPTS,mixed_at_receipt=True)
+
+    def calibration(self):
+        h=history()
+        h["joint_history"]=[dict(block=key,n=2,views=sorted(["正面","右侧"]),seconds=3.0,complete=True)
+                            for key in ("a","b")]
+        h["motions"]["正面右侧"]=[.4]
+        return h
+
+    def test_requires_usable_present_source_and_support(self):
+        from research.flexed_v8.room_policy import deferred_at_receipt
+        contract=inspect_contract(scene(True))
+        def trial(history,remaining=295,expires=1e6,kind="record",early=True,method="flexed"):
+            q=Ledger(contract,"s")
+            photo=Photo("first","正面","x",1.,"s",expires=expires)
+            binding=q.bind([photo],2.,"s")
+            reply=dict(action=dict(type=kind),records=[dict(object_id="沙发",evidence_image_id="first",
+                          facts=dict(visible=False))],work=[[w.name,w.view,*w.gate] for w in contract.work] if early else [])
+            accepted=q.accept(binding,reply,3.,"s")
+            return deferred_at_receipt(q,"正面",reply,accepted,history,{},dict(STATE,remaining=remaining),
+                                       self.settings(),method,3.)
+        h=self.calibration()
+        self.assertEqual(trial(h)["branch_order"],"D")
+        self.assertIsNone(trial(h,kind="move"))
+        self.assertIsNone(trial(h,expires=10))
+        self.assertIsNone(trial(h,method="common"))
+        self.assertIsNone(trial(h,early=False))
+        self.assertNotEqual(trial(h,remaining=100)["branch_order"],"D")
+        self.assertFalse(trial(h,remaining=290)["proof"]["D"]["admitted"])
+        self.assertEqual(trial(h)["proof"]["D"]["bound"],293.25)
+        h["joint_history"][0]["complete"]=False
+        self.assertEqual(trial(h)["scores"]["D"]["excluded"],"insufficient-quality")
+        h["joint_history"][0].update(complete=True,n=3)
+        self.assertNotEqual(trial(h)["branch_order"],"D")
+
+    def test_both_new_answers_bound_and_repair(self):
+        class PairModel(Script):
+            def request(self,system,data,images):
+                if self.calls==0:
+                    return super().request(system,data,images)
+                self.calls+=1
+                if self.calls>4:
+                    raise AssertionError("unbounded repair")
+                here=heading(data["view_history"][-1]["yaw"],0.)
+                img=data["current_image_id"]
+                def row(name,value,source=img):
+                    return dict(object_id=name,evidence_image_id=source,facts={"visible":value})
+                def submit(rows):
+                    return dict(records=rows,action=dict(type="submit"),report=dict(outcome="accepted",include_verified=True))
+                if self.calls==2:
+                    assert here=="右侧" and len(images)==2
+                    records=[row("电视",True)]
+                    if self.missing:
+                        return dict(action=dict(type="record"),records=records)
+                    return submit(records+[row("椅子",False,"onboard_0001")])
+                if self.calls==3:
+                    assert here=="正面"
+                    return dict(records=[row("椅子",False)],action=dict(type="move",
+                                goal=dict(x=0.,y=0.,z=0.,yaw=-pi/2)))
+                assert here=="右侧"
+                return submit([])
+        for missing in (True,False):
+            with TemporaryDirectory() as d:
+                p=Path(d)
+                cam=Stand()
+                model=PairModel(cam,True,False,missing)
+                result,_=native.run(cam,scene(True),p,lambda *a,**kw:None,300,model=model,
+                       trace=Timeline(p/"timeline.jsonl"),history=self.calibration(),
+                       method="flexed",settings=self.settings())
+                self.assertEqual(result["outcome"],"accepted")
+                self.assertEqual({q["object_id"] for q in result["records"]},{"沙发","椅子","电视"})
+                self.assertEqual(cam.moves,["右侧","正面","右侧"] if missing else ["右侧"])
+                self.assertEqual(model.calls,4 if missing else 2)
+                events=lines(p/"flex.jsonl")
+                self.assertEqual([e["complete"] for e in events if e["event"]=="mixed-return"],[not missing])
+                self.assertFalse([e for e in events if e["event"]=="during-service"])
+
+    def test_d_does_not_claim_overlap_or_prior_read(self):
+        from research.flexed_v8.schedule import metrics
+        b=discover_branch(prefix(True),"正面")
+        motion={a+d:abs(HEADINGS[a]-HEADINGS[d]) for a,d in product(HEADINGS,repeat=2)}
+        q=Durations(motion,.25,5.,.05,{})
+        for outcome in ("N","Y","?Y","?N"):
+            c,_,events=simulate(b,"D",outcome,3.,q)
+            self.assertEqual([k for a,t,k,n in c.spans[:3]],["move","photo","model"])
+            self.assertEqual(metrics(c.spans)["overlap_s"],0)
+            self.assertLessEqual(metrics(c.spans)["calls"],4)
+            for start,_,kind,name in c.spans:
+                if kind=="model" and name==b.optional:
+                    self.assertTrue(outcome.endswith("Y"))
+                    self.assertGreaterEqual(start,events[-1][0])

@@ -15,7 +15,7 @@ from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json,write_json
 from experiments.flexible_execution.adapters.original_controller import upstream
 from .evidence import Ledger,Photo,HEADINGS,heading,inspect_contract
-from .room_policy import select,next_check
+from .room_policy import select,next_check,deferred_at_receipt
 from .release import propose as after_receipt,price_offer
 from .prompts import ADDENDUM
 
@@ -58,6 +58,7 @@ class Increment:
         self.services=0
         self.disabled=False
         self.stop_scheduling=False
+        self.joint_intent=None
         self.recent_costs=[]
         self.serial=0
         self.receipt_overhead=[]
@@ -226,6 +227,20 @@ class Increment:
                 bound=ledger.bind(snapshots,t0,epoch)
                 if bound and not self.stop_scheduling:
                     option=self.decide(view,model,len(images),started=t0)
+        joint=self.joint_intent
+        self.joint_intent=None
+        if joint:
+            usable=bool(bound and view==joint["destination"]
+                        and set(joint["items"])<=set(bound["allowed"])
+                        and bound["attachments"].get(joint["source"])==joint["digest"]
+                        and self.version()==epoch)
+            self.log("mixed-bound",step=step,usable=usable,items=joint["items"])
+            if not usable:
+                joint=None
+                self.stop_scheduling=True
+            # Once a merge has physically started, the next model turn is
+            # owed. Never defer that same service a second time.
+            option={"selected":"wait","why":"committed-read"}
         if option["selected"]=="defer" and self.version()==epoch and view==self.location():
             target=option["tail"]["target"]
             self.log("defer-unsent",photo=payload["current_image_id"],released=bound["allowed"],target=target)
@@ -263,6 +278,20 @@ class Increment:
         self.log("service-return",step=step,accepted=accepted,origin=view,actual=actual,
                  conflicts=sorted(ledger.conflict),receipt_clock=arrive,
                  remaining=[q.name for q in self.contract.remaining(ledger.facts)])
+        if joint:
+            sources=[joint["source"],payload["current_image_id"]]
+            obtained=[key for key,source in zip(joint["items"],sources)
+                      if key in accepted and ledger.sources[key][0]==source]
+            complete=len(obtained)==len(sources)==len(joint["items"])
+            self.log("mixed-return",step=step,expected=joint["items"],obtained=obtained,complete=complete)
+            if not complete:
+                self.stop_scheduling=True
+                # Preserve all supported fields. The certificate explicitly
+                # reserves a recheck of the first location and a final read.
+                if (joint["items"][0] not in obtained and actual==view and not ledger.unbound
+                        and self.version()==epoch and not ledger.conflict):
+                    self.log("mixed-recover",step=step,origin=joint["origin"])
+                    return {**decision,"action":{"type":"move","goal":self.goal(joint["origin"])}},None
         action=decision.get("action") or {}
         report=decision.get("report")
         kind=action.get("type")
@@ -282,6 +311,23 @@ class Increment:
             elif kind=="submit":
                 return {"action":{"type":"submit"},"report":{"outcome":"incomplete","records":[],
                         "summary":"Referenced records were incomplete or conflicted."}},None
+        if (self.settings.get("mixed_at_receipt") and not self.disabled and not self.stop_scheduling
+                and actual==view and kind=="record" and not report):
+            candidate=deferred_at_receipt(ledger,view,decision,set(accepted)-before,self.history,
+                self.prices,self.state(model,len(images)),self.settings,self.method,arrive)
+            if candidate:
+                self.log("mixed-decision",step=step,**candidate)
+                duration=monotonic()-arrive
+                if (candidate["branch_order"]=="D" and self.version()==epoch and self.location()==view
+                        and duration<self.settings["compute_ms"]/1000):
+                    dest=candidate["tail"]["target"]
+                    self.joint_intent=dict(items=candidate["allowed_pair"],origin=view,destination=dest,
+                                           source=candidate["source"],digest=candidate["source_hash"])
+                    self.receipt_overhead.append(duration)
+                    self.log("mixed-move",step=step,**self.joint_intent)
+                    return {**decision,"action":{"type":"move","goal":self.goal(dest)}},None
+                if duration>=self.settings["compute_ms"]/1000:
+                    self.log("mixed-aborted",step=step,reason="elapsed-wall-budget")
         if (self.settings.get("receipt_activation") and not self.disabled and not self.stop_scheduling and actual==view
                 and self.method not in ("common","without-activation")):
             proposal=after_receipt(ledger,decision,view,prior_offers,set(accepted)-before)
