@@ -33,10 +33,12 @@
 
 ~~~bash
 python3 -m scripts.flexed_v8_diagnostics --out outputs/v8-quick
+python3 -m scripts.flexed_v8_ablations --out outputs/v8-quick/ablation.json
+python3 -m scripts.flexed_v8_report --public-check
 python3 -m unittest discover -s tests -p 'test_flexed_v8*.py'
 ~~~
 
-公开诊断只需 Python 标准库。完整运行时测试会在缺少作者源文件时明确跳过相应适配器检查。要启用两个官方运行时，在本机建立以下两个检出。MiniSpec 解释器使用 Python 3.10 或更新版本。
+公开诊断只需 Python 标准库。公开配对复算采用同组双方都已启动的任务，按逐回合表中的实测、统一每问 6 秒和串行请求下界分别计算。需要私人档案的检查不进入公开脚本。缺少原仓库提示文件时，模拟模型的单元测试只用无内容的占位提示，不跳过执行循环。真实执行始终校验原始文件指纹。完整运行时测试会在缺少作者源文件时明确跳过相应适配器检查。要启用两个官方运行时，在本机建立以下两个检出。MiniSpec 解释器使用 Python 3.10 或更新版本。
 
 ~~~bash
 git clone --filter=blob:none --no-checkout https://github.com/ZXiiiC/SRDrone.git outputs/flexed-v8/references/SRDrone
@@ -70,3 +72,6 @@ W 保留普通接续，P 先取得条件侧材料，G 先查必做项并预留�
 主执行程序遇到服务异常停在原位置。第七组第一条出现无状态码的传输超时，单独检查后由 [续接程序](../scripts/flexed_v8_handoff.py) 在原登记上继续。它拒绝替换任何已开始的位置，检查任务、实现和凭证状态标志、原始发送上限及失败摘要。额度、登录、其他外部错误或第二次中断均不能走该入口。受限时长照常计入全部失败，所有分析同时保留每位置是否真正启动。
 
 CSV 中的 controller_init_ms 为本地控制器初始化计时，joint_order 记录实际保留的次序或采用的分支。multi_source_calls 统计同一答复里至少两个新字段绑定不同附件的次数，各方法均按此口径。它本身不证明报告正确，也不能归因给调度器。
+## 前七组的本地复核
+
+持有完整档案的环境可以用 `python3 -m scripts.flexed_v8_report --out outputs/flexed-v8/timeline.html` 生成离线交互时间线。此时逐回合复核派发序号、来源摘要、模型和档位、交付评分以及任务预算。另从 medium-calibration-01、medium-pair-01 和 medium-joint-02 分别读取原控制器标定和两组固定照片标定，不能纳入对照。完整回执、原图、凭证、具体服务时钟与用户稿件不随公开代码分发。

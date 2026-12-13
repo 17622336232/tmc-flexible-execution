@@ -1,6 +1,6 @@
 """Revalidate a previously offered conditional action at the actual receipt boundary."""
 from .evidence import HEADINGS
-from .experience import Sample,Price,choose
+from .experience import Sample,Price,choose,continuation_history,entry_stress
 from .proof import Load,Segment,Limits,certify
 from statistics import median
 
@@ -47,6 +47,9 @@ def price_offer(proposal,view,finish,state,opts,history):
                   prefix=Load(duration,exit=target))
     if not proof.admitted:
         return dict(selected="wait",why=proof.reason)
+    history=continuation_history(history,state,opts)
+    if not history.get("medium") or any(not x["ok"] for x in history["medium"]):
+        return dict(selected="wait",why="unsolved-continuation-uncertainty")
     chain=history.get("release",[])
     if len(chain)<2 or any(not s["matched"] for s in chain):
         return dict(selected="wait",why="insufficient-continuation-support")
@@ -69,7 +72,7 @@ def price_offer(proposal,view,finish,state,opts,history):
         cost=common+extra
         fail=float(cost>state["remaining"])
         total=min(cost,state["remaining"])
-        return Price(total,total,fail,fail)
+        return entry_stress(Price(total,total,fail,fail),history,state["remaining"])
     result=choose("wait",["release"],groups,price,margin=opts["margin"],max_risk=opts["risk"],
                   overhead=opts["compute_ms"]/1000)
     return {**result,"proof_bound_s":proof.bound,"proof":proof.leaves,

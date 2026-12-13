@@ -99,3 +99,34 @@ class Risk(unittest.TestCase):
         self.assertEqual(result["selected"],"short")
         self.assertEqual(result["scores"]["short"]["gain_s"],2.)
         self.assertEqual(choose("baseline",["short"],{},costs)["selected"],"baseline")
+class ServicePhase(unittest.TestCase):
+    def test_distinct_first_request_still_charged(self):
+        from research.flexed_v8.experience import continuation_history,entry_stress
+        rows=[dict(phase=p,n=n,ok=True,status="complete",block=str(b),duration=4.)
+              for p,n in (("entry",1),("continuation",2)) for b in (1,2,3)]
+        late=dict(phase="entry",n=1,ok=False,status="timeout",block="4",duration=60.)
+        h={"medium":rows+[late]}
+        opts={"phase_support":True,"min_medium":3}
+        q=continuation_history(h,dict(images=2),opts)
+        self.assertEqual(q["medium"],rows)
+        self.assertEqual(q["entry_stress"]["fraction"],.25)
+        self.assertEqual(len(h["medium"]),7)
+        self.assertEqual(entry_stress(Price(10,20),q,100),Price(32.5,40.,.25,.25))
+        for state in (dict(images=1),dict(images=3),dict(images=2,elapsed=5.)):
+            self.assertIs(continuation_history(h,state,opts),h)
+        for hazard in (dict(phase="continuation",n=2),dict(status="quota"),dict(status="unresolved"),
+                       dict(phase=None),dict(n=2)):
+            profile={"medium":rows+[dict(late,**hazard)]}
+            self.assertIs(continuation_history(profile,dict(images=2),opts),profile)
+        same={"medium":[dict(x,block="b") for x in h["medium"]]}
+        self.assertIs(continuation_history(same,dict(images=2),opts),same)
+class PinnedPrompt(unittest.TestCase):
+    def test_original_prompt(self):
+        from hashlib import sha256
+        from experiments.flexible_execution.adapters.original_controller import upstream
+        try:
+            prompt=upstream().SYSTEM
+        except FileNotFoundError:
+            self.skipTest("Pinned original controller source unavailable")
+        self.assertEqual(sha256(prompt.encode()).hexdigest(),
+                         "262dc04a5e3311ba71f098d98404d881a8c7a998ddc4fa1e6acf7de741908742")

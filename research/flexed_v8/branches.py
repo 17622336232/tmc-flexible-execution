@@ -14,7 +14,7 @@ from statistics import median
 from time import perf_counter
 
 from .evidence import HEADINGS
-from .experience import Sample,Price,choose,windows,survival
+from .experience import Sample,Price,choose,windows,survival,entry_stress
 from .proof import Segment,Load,Limits,certify,common_prefix
 from .schedule import Clock
 
@@ -308,7 +308,7 @@ def decide(branch,history,state,opts,method,prices,start,until,*,mixed=False):
                 t+=q.photo
             total=min(state["remaining"],t)
             fail=float(t>state["remaining"])
-            return Price(total,total,fail,fail)
+            return entry_stress(Price(total,total,fail,fail),history,state["remaining"])
         if method=="without-history":
             result.update(selected=next(m for m in admitted if m!="W"),why="earliest-eligible")
         else:
@@ -336,4 +336,5 @@ def decide(branch,history,state,opts,method,prices,start,until,*,mixed=False):
     return dict(**result,selected={"W":"wait","D":"defer"}.get(picked,"advance"),branch_order=picked,
                 proof=valid,tail=dict(target=branch.target(picked),return_only=False,branch=asdict(branch)),
                 prices=asdict(prices),terminal_reservation=method!="optimistic-terminal",
+                entry_stress=history.get("entry_stress"),
                 samples=support,compute_ms=(perf_counter()-start)*1000)

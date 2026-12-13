@@ -55,6 +55,23 @@ def refresh(prior,roots):
     model=read(prior)
     parents=model["artifacts"]
     parents[str(prior)]=digest(prior)
+    # Early timing-only pilots predate request-phase metadata. Recover
+    # the phase from their exact sealed dispatch order, never from a label.
+    legacy={r["key"]:r for r in model["medium"] if "phase" not in r}
+    for file,sig in list(parents.items()):
+        path=Path(file)
+        if not legacy or path.name!="model_calls.jsonl" or "medium-calibration-01" not in path.parts:
+            continue
+        if digest(path)!=sig:
+            raise ValueError("Changed calibration receipt")
+        for i,r in enumerate(lines(path)):
+            k=path.parts[-5]+str(i)
+            if k in legacy:
+                row=legacy.pop(k)
+                if (row["duration"]!=r["return_monotonic_seconds"]-r["dispatched_monotonic_seconds"]
+                        or not row["ok"] or not r.get("output") or r.get("error")):
+                    raise ValueError("Unverified pilot attempt")
+                row.update(phase="entry" if i==0 else "continuation",status="complete")
     old_keys={q["key"] for q in model["medium"]}
     deferred=[]
     def registered(path,fn):
@@ -107,8 +124,14 @@ def refresh(prior,roots):
                     raise ValueError("Duplicate unit")
                 old_keys.add(key)
                 seconds=row["return_monotonic_seconds"]-row["dispatched_monotonic_seconds"]
+                error=row.get("error") or {}
+                ok=bool(row.get("output")) and not error
+                pure_timeout=(error.get("code")=="timeout" and error.get("status") is None
+                              and error.get("type")=="TransportError"
+                              and seconds>=.95*reg["config"]["per_request"])
                 model["medium"].append(dict(key=key,block=block,n=len(row["image_sha256"]),
-                                       duration=seconds,ok=bool(row.get("output"))))
+                     duration=seconds,ok=ok,phase="entry" if i==0 else "continuation",
+                     status="complete" if ok else "timeout" if pure_timeout else "unresolved"))
             task=next(c for c in reg["config"]["cases"] if c["id"]==case)["instruction"]
             passed=registered(ep/"grade.json",read)["strict"]
             record_observed(model,task,rows,anchor,block,method,history,passed)
@@ -124,6 +147,7 @@ def refresh(prior,roots):
                         seconds=receipt["return_monotonic_seconds"]-receipt["dispatched_monotonic_seconds"]
                     deferred.append(dict(ok=bool(passed and seconds is not None),seconds=seconds))
     model["pair"].extend(deferred)
+    model["phase_clock"]=all(x.get("phase") in ("entry","continuation") for x in model["medium"])
     model["update"]={"studies":[p.name for p in roots],"new_joint":len(deferred),
         "joint_completed":sum(row["ok"] for row in deferred),
         "policy":"Failed deferred delivery suspends the class. No diagnosis of a causal effect."}

@@ -10,7 +10,7 @@ from math import inf,isfinite
 from statistics import median
 from time import perf_counter
 from .evidence import HEADINGS
-from .experience import Price,Sample,choose,survival,windows
+from .experience import Price,Sample,choose,survival,windows,continuation_history,entry_stress
 from .proof import Load,Segment,Limits,certify
 from .schedule import Clock
 from .history import percentile
@@ -300,7 +300,7 @@ def next_check(option,history,settings):
 def select(ledger,view,history,recent,state,opts,method="flexed"):
     started=perf_counter()
     until=started+opts["compute_ms"]/1000
-    history=observed_background(history,ledger,opts)
+    history=continuation_history(observed_background(history,ledger,opts),state,opts)
     if opts.get("branch_orders") and method!="common":
         branch=discover_branch(ledger,view)
         if branch:
@@ -310,6 +310,11 @@ def select(ledger,view,history,recent,state,opts,method="flexed"):
                             opts["parse_price"],history.get("repeats",{}))
             return branch_decision(branch,history,state,opts,method,price,started,until)
     tail=identify(ledger,view)
+    if (tail and tail.return_only and opts.get("revisit_support",history.get("phase_clock") is True) and
+            any(p.view==tail.target for p in ledger.photos.values())):
+        leg=tail.current+tail.target
+        if leg in history.get("repeats",{}):
+            history={**history,"motions":{**history["motions"],leg:[history["repeats"][leg]]}}
     reason="missing-bound-work"
     result=dict(selected="wait",why=reason,scores={})
     details={}
@@ -339,7 +344,8 @@ def select(ledger,view,history,recent,state,opts,method="flexed"):
                 plan=continuation(tail,mode,prices[sample.key],sample.outcome[0])
                 t=plan.end+opts["parse_price"]
                 failed=float(t>state["remaining"])
-                return Price(min(t,state["remaining"]),min(t,state["remaining"]),failed,failed)
+                estimate=Price(min(t,state["remaining"]),min(t,state["remaining"]),failed,failed)
+                return entry_stress(estimate,history,state["remaining"])
             if method=="without-history":
                 result.update(selected="advance" if "advance" in admitted else "wait",why="earliest-eligible")
             else:
@@ -351,6 +357,7 @@ def select(ledger,view,history,recent,state,opts,method="flexed"):
     if perf_counter()>until:
         result.update(selected="wait",why="budget-expired")
     return dict(**result,proof=details,tail=asdict(tail) if tail else None,
+                entry_stress=history.get("entry_stress"),
                 compute_ms=(perf_counter()-started)*1000)
 def deferred_at_receipt(ledger,view,reply,accepted,history,recent,state,opts,method,now):
     """Only a real record-first reply may replace the next unsent read.
@@ -375,9 +382,9 @@ def deferred_at_receipt(ledger,view,reply,accepted,history,recent,state,opts,met
             or not all(ledger.contract.fields[name].permits("read",ledger.facts)
                        for name in branch.required_fields)):
         return None
-    history=observed_background(history,ledger,opts)
-    motion,shutter=physical_prices(history,recent)
     forecast={**state,"images":2}
+    history=continuation_history(observed_background(history,ledger,opts),forecast,opts)
+    motion,shutter=physical_prices(history,recent)
     times=[x["duration"] for x in history["medium"] if x["ok"] and x["n"]>=2]
     prices=Durations(motion,shutter,median(times) if times else opts["service_limit"],
                      opts["parse_price"],history.get("repeats",{}))

@@ -127,3 +127,42 @@ def choose(incumbent, candidates, groups, evaluate, *, margin=.05, max_risk=0.,
     winners = [m for m in scores if scores[m].get("accepted")]
     winner = min(winners,key=lambda m:(-scores[m]["gain_s"],m)) if winners else incumbent
     return {"selected":winner,"why":"paired-bound" if winners else "preserve","scores":scores}
+def continuation_history(history,state,opts):
+    """A witnessed single-image entry timeout is not a surviving two-image job.
+
+    Only usable after an actual earlier proposal. Never infer the missing return,
+    admit an unclassified outage or hide failure in mission statistics. Require
+    support from matched, completed follow-up jobs before changing the price
+    stratum. A separate adverse scenario charges the observed entry loss.
+    """
+    if not opts.get("phase_support",history.get("phase_clock") is True) or state.get("images",0)<2:
+        return history
+    rows=history.get("medium",[])
+    failed=[r for r in rows if not r["ok"]]
+    if not failed or any(r.get("phase")!="entry" or r["n"]!=1
+                         or r.get("status")!="timeout" for r in failed):
+        return history
+    same=[r for r in rows if r["ok"] and r.get("phase")=="continuation"
+          and r["n"]==state["images"] and r["duration"]>state.get("elapsed",0.)]
+    if len(same)<opts["min_medium"] or len({r["block"] for r in same})<2:
+        return history
+    starts=[r for r in rows if r.get("phase")=="entry" and r["n"]==1]
+    if len(starts)<opts["min_medium"] or len(starts)==len(failed):
+        return history
+    # Keep the original profile immutable. Timing estimates retain completed
+    # observations; censored attempts are separately charged at the deadline.
+    return {**history,"medium":[r for r in rows if r["ok"]],
+            "entry_stress":dict(failures=len(failed),entries=len(starts),matched=len(same),
+                                fraction=len(failed)/len(starts))}
+
+
+def entry_stress(price,history,deadline):
+    """Additional whole-mission service outage on both arms at the observed
+    entry frequency. This is a stress assumption, not a confidence interval or
+    evidence that service hazards are equal across different request kinds.
+    """
+    p=history.get("entry_stress",{}).get("fraction",0.)
+    if not p:
+        return price
+    return Price((1-p)*price.lower+p*deadline,(1-p)*price.upper+p*deadline,
+                 (1-p)*price.failure_low+p,(1-p)*price.failure_high+p)

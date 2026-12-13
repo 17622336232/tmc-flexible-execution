@@ -16,6 +16,20 @@ from research.flexed_v8.reference import statements,programs
 from research.flexed_v8 import native,baselines
 from research.flexed_v8.referee import read, lines
 
+
+def setUpModule():
+    # The fake model never interprets the system text. A GitHub source
+    # archive lacks the private upstream Git blob. Keep the actual loop,
+    # ledger and motion code in these tests, replacing *only* that string
+    # when the file is absent. A mismatched digest is still an error.
+    from unittest.mock import patch
+    try:
+        native.upstream()
+    except FileNotFoundError:
+        placeholder=patch.object(native,"upstream",return_value=SimpleNamespace(SYSTEM="Offline scripted test."))
+        placeholder.start()
+        unittest.addModuleCleanup(placeholder.stop)
+
 CFG=read("config/flexed_v8_matched_01.json")
 TASK=CFG["cases"][0]["instruction"]
 OPTS=CFG["policy"]

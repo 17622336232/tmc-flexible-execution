@@ -296,9 +296,49 @@ def sanity():
     return dict(unique_histories=len({str(x) for x in simultaneous}),dispatch_before_reply=simultaneous[0])
 
 
-def run(out,roots):
+def phase_regression(path):
+    """Controlled software regression with a closed historical profile.
+    It is never used to change any prior decision, score or delivery.
+    The synthetic proposal covers all fields to isolate the cost filter.
+    """
+    history=read(path)
+    trials=[]
+    for config in ("matched_01","competing","mirrored"):
+        cfg=read("config/flexed_v8_"+config+".json")
+        for case in cfg["cases"]:
+            c=inspect_contract(case["instruction"])
+            ledger=Ledger(c,"simulation")
+            ledger.offers=set(c.work)
+            ledger.facts={c.work[0].name:False}
+            def decision(model,enabled=True,elapsed=0.):
+                state=dict(remaining=295-elapsed,images=2,sends=5,elapsed=elapsed)
+                r=select(ledger,c.work[1].view,model,{},state,
+                         dict(cfg["policy"],phase_support=enabled),"flexed")
+                return dict(selected=r.get("branch_order",r["selected"]),reason=r["why"],
+                            stress=r.get("entry_stress"),compute_ms=r["compute_ms"],scores=r["scores"])
+            def negative(**update):
+                rows=[dict(x,**update) if not x["ok"] else x for x in history["medium"]]
+                return decision({**history,"medium":rows})
+            results=dict(before=decision(history,False),after=decision(history),
+                         compatible_timeout=negative(phase="continuation",n=2),
+                         account=negative(status="rate_limit_exceeded"),
+                         no_phase=negative(phase="unclassified"),
+                         long_wait=decision(history,elapsed=90.))
+            trials.append(dict(task=config+"/"+case["id"],results=results))
+    summary={}
+    for label in trials[0]["results"]:
+        summary[label]=dict(Counter(row["results"][label]["selected"] for row in trials))
+    return dict(scope="Synthetic complete work proposals; software support check only",
+        history=digest(path),statuses=dict(Counter(r.get("status") for r in history["medium"])),
+        trials=trials,actions=summary)
+
+
+def run(out,roots,phase_profile=None):
     report={"role":"offline mechanism and decision-level ablations only","new_model_requests":0,
             "controlled":controlled(),"invariance":sanity()}
+    if phase_profile:
+        report["post_development_regression"]=phase_regression(phase_profile)
+        print("Support stress",report["post_development_regression"]["actions"])
     if roots:
         report["prefix_reselection"]={r.name:ablate_observed(r) for r in roots}
         report["receipt_reselection"]={r.name:proposal_at_receipt(r) for r in roots}
@@ -317,5 +357,6 @@ if __name__=="__main__":
     a=argparse.ArgumentParser()
     a.add_argument("--out",type=Path,required=True)
     a.add_argument("roots",type=Path,nargs="*")
+    a.add_argument("--phase-profile",type=Path)
     args=a.parse_args()
-    run(args.out,args.roots)
+    run(args.out,args.roots,args.phase_profile)

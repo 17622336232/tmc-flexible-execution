@@ -18,6 +18,20 @@ from research.flexed_v8.proof import common_prefix
 from research.flexed_v8.referee import lines,read
 from research.flexed_v8.room_policy import select,observed_background
 
+
+def setUpModule():
+    # The fake model never interprets the system text. A GitHub source
+    # archive lacks the private upstream Git blob. Keep the actual loop,
+    # ledger and motion code in these tests, replacing *only* that string
+    # when the file is absent. A mismatched digest is still an error.
+    from unittest.mock import patch
+    try:
+        native.upstream()
+    except FileNotFoundError:
+        placeholder=patch.object(native,"upstream",return_value=SimpleNamespace(SYSTEM="Offline scripted test."))
+        placeholder.start()
+        unittest.addModuleCleanup(placeholder.stop)
+
 CFG=read("config/flexed_v8_competing.json")
 OPTS=CFG["policy"]
 STATE=dict(remaining=290,sends=5,images=2,elapsed=0.)
