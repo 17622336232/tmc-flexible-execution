@@ -602,6 +602,13 @@ def _perform(request, deadline, control, token):
                     consistency.observe(event)
                     return result
                 consistency.observe(event)
+                # Optional simulation-only statement preview. Never expose
+                # reasoning, metadata, tools or credentials. This is not an
+                # accepted answer: callers must still validate the final JSON.
+                preview = control.get("simulation_deltas")
+                if (preview is not None and kind == "response.output_text.delta"
+                        and not control["cancelled"].is_set()):
+                    preview.put_nowait(event["delta"])
     except urllib.error.HTTPError as error:
         rejected = _admission_error(error, token)
         rejected.retry_after = _retry_after(error.headers)
@@ -626,12 +633,12 @@ def request_response(model, instructions, text, image_bytes, access_token, timeo
 
 def request_labeled_image_response(model, instructions, text, image_bytes, access_token,
                                    current_image_label, timeout=20, reasoning_effort=None,
-                                   context_images=None, *, before_dispatch=None):
+                                   context_images=None, *, before_dispatch=None, simulation_deltas=None):
     """Explicit camera provenance for non-photography RGB callers."""
     return _request_response(model, instructions, text, access_token, timeout,
                              image_bytes=image_bytes, with_image=True, reasoning_effort=reasoning_effort,
                              context_images=context_images, current_image_label=current_image_label,
-                             before_dispatch=before_dispatch)
+                             before_dispatch=before_dispatch, simulation_deltas=simulation_deltas)
 
 
 def request_text_response(model, instructions, text, access_token, timeout=20, reasoning_effort=None, *,
@@ -642,7 +649,8 @@ def request_text_response(model, instructions, text, access_token, timeout=20, r
 
 
 def _request_response(model, instructions, text, access_token, timeout, image_bytes=None, with_image=False,
-                      reasoning_effort=None, context_images=None, current_image_label=None, before_dispatch=None):
+                      reasoning_effort=None, context_images=None, current_image_label=None, before_dispatch=None,
+                      simulation_deltas=None):
     """Common fixed-endpoint transport; modality never changes error handling.
 
     The caller supplies an already-authorized OAuth access token and a model
@@ -712,6 +720,8 @@ def _request_response(model, instructions, text, access_token, timeout, image_by
         "Authorization": "Bearer " + access_token, "Content-Type": "application/json", "Accept": "text/event-stream",
     })
     control = {"cancelled": threading.Event()}
+    if simulation_deltas is not None:
+        control["simulation_deltas"] = simulation_deltas
     finished = threading.Event()
     outcome = {}
     def worker():

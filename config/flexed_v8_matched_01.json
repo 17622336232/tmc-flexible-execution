@@ -1,0 +1,18 @@
+{
+  "id":"matched-v8-01",
+  "study":"development",
+  "purpose":"First end-to-end paired smoke. Exposed three-view house with two independent inspections and free acquisition order. Compare dispatched actions, actual exposure, adoption, time and strict acceptance. One round per method, no inference of a population time gain. A previous timing-only calibration used different field requirements.",
+  "model":"gpt-6.1-terra","effort":"medium",
+  "history":"outputs/flexed-v8/profile-01.json",
+  "deadline":300,"per_request":60,"per_arm":6,"max_sends":30,
+  "policy":{"min_medium":3,"min_pair":2,"min_trigger":4,"service_limit":63,"shutter_limit":2,"check_limit":0.25,"turn_limit":6,"compute_ms":25,"resamples":12,"parse_price":0.05,"pair_inflation":1.2,"margin":0.2,"risk":0.0},
+  "cases":[
+    {
+      "id":"three-views",
+      "house":56,
+      "instruction":"正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。也看看左侧照片里有没有窗户。也看看右侧照片里有没有电视。可以在等待时提前拍摄左侧照片。可以在等待时提前拍摄右侧照片。最后停在右侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "order":["typefly","original","flexed","srdrone","common"],
+      "referee":{"finish":"右侧","fields":[["椅子","Chair","正面"],["窗户","Window","左侧"],["电视","Television","右侧"]]}
+    }
+  ]
+}

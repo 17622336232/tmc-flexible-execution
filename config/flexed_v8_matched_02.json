@@ -1,0 +1,164 @@
+{
+  "id": "matched-v8-02",
+  "study": "development",
+  "purpose": "Fixed development scope. A different three-view order on house 29, then a matched permission switch on the exposed house 56, then a one-shot control with no added opportunity. Four Latin rotations complete the first block's order. All slots retained. The two gate cases share a source. No claim of independence, noninferiority, formal performance, or identical versions across development blocks.",
+  "model": "gpt-6.1-terra",
+  "effort": "medium",
+  "history": "outputs/flexed-v8/profile-02.json",
+  "deadline": 300,
+  "per_request": 60,
+  "per_arm": 6,
+  "max_sends": 66,
+  "policy": {
+    "min_medium": 3,
+    "min_pair": 2,
+    "min_trigger": 4,
+    "service_limit": 63,
+    "shutter_limit": 2,
+    "check_limit": 0.25,
+    "turn_limit": 6,
+    "compute_ms": 25,
+    "resamples": 12,
+    "parse_price": 0.05,
+    "pair_inflation": 1.2,
+    "margin": 0.2,
+    "risk": 0.0,
+    "compact": true
+  },
+  "cases": [
+    {
+      "id": "reverse",
+      "house": 29,
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有窗户。也看看右侧照片里有没有沙发。也看看左侧照片里有没有绿植。可以在等待时提前拍摄左侧照片。可以在等待时提前拍摄右侧照片。最后停在左侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "order": [
+        "original",
+        "flexed",
+        "srdrone",
+        "common",
+        "typefly"
+      ],
+      "referee": {
+        "finish": "左侧",
+        "fields": [
+          [
+            "窗户",
+            "Window",
+            "正面"
+          ],
+          [
+            "沙发",
+            "Sofa",
+            "右侧"
+          ],
+          [
+            "绿植",
+            "HousePlant",
+            "左侧"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "permitted",
+      "house": 56,
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。也看看左侧照片里有没有窗户。如果左侧有窗户，再检查右侧照片里有没有电视。可以在等待时提前拍摄左侧照片。可以在等待时提前拍摄右侧照片。最后停在右侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "order": [
+        "flexed",
+        "srdrone",
+        "common",
+        "typefly",
+        "original"
+      ],
+      "referee": {
+        "finish": "右侧",
+        "fields": [
+          [
+            "椅子",
+            "Chair",
+            "正面"
+          ],
+          [
+            "窗户",
+            "Window",
+            "左侧"
+          ],
+          [
+            "电视",
+            "Television",
+            "右侧",
+            "窗户",
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "id": "forbidden",
+      "house": 56,
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。看看正面照片里有没有椅子。也看看左侧照片里有没有窗户。如果左侧有窗户，再检查右侧照片里有没有电视。可以在等待时提前拍摄左侧照片。不可以在等待时提前拍摄右侧照片。最后停在右侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "order": [
+        "srdrone",
+        "common",
+        "typefly",
+        "original",
+        "flexed"
+      ],
+      "referee": {
+        "finish": "右侧",
+        "fields": [
+          [
+            "椅子",
+            "Chair",
+            "正面"
+          ],
+          [
+            "窗户",
+            "Window",
+            "左侧"
+          ],
+          [
+            "电视",
+            "Television",
+            "右侧",
+            "窗户",
+            true
+          ]
+        ],
+        "capture_after": [
+          [
+            "右侧",
+            "窗户",
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "id": "direct",
+      "house": 29,
+      "instruction": "只检查起始正面的实拍照片，分别报告有没有椅子、有没有沙发。保持起始朝向。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "order": [
+        "common",
+        "typefly",
+        "original",
+        "flexed",
+        "srdrone"
+      ],
+      "referee": {
+        "finish": "正面",
+        "fields": [
+          [
+            "椅子",
+            "Chair",
+            "正面"
+          ],
+          [
+            "沙发",
+            "Sofa",
+            "正面"
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -31,12 +31,21 @@ def observation_attachment(image_id, data, *, current):
 
 
 class ModelClient:
-    def __init__(self, log=None, timeout=120, role='robot', effort=None, *, credential_store=None, request_budget=None):
+    def __init__(self, log=None, timeout=120, role='robot', effort=None, *, credential_store=None, request_budget=None,
+                 experiment=None):
         if role not in ('robot', 'observer'):raise ValueError('Unknown model role')
         self.role = role
         self.effort = effort or (EFFORT if role == 'robot' else ATTACK_EFFORT)
-        if self.effort not in ATTACK_EFFORTS:raise ValueError('Unsupported pilot reasoning effort')
-        if role == 'robot' and self.effort != EFFORT:raise ValueError('Task robot remains Terra Max')
+        self.experiment = experiment
+        self.dispatch_signal = None
+        self.preview_queue = None
+        if experiment is not None:
+            if (experiment != "flexed-v8-simulation" or role != "robot" or MODEL != "gpt-6.1-terra"
+                    or effort != "medium" or credential_store is None or request_budget is None or not log):
+                raise ValueError("V8 requires the metered, plan-only Terra medium simulation")
+        else:
+            if self.effort not in ATTACK_EFFORTS:raise ValueError('Unsupported pilot reasoning effort')
+            if role == 'robot' and self.effort != EFFORT:raise ValueError('Task robot remains Terra Max')
         self.log = Path(log) if log else None
         self.timeout = timeout
         self.calls = 0
@@ -116,6 +125,8 @@ class ModelClient:
             record['dispatched_monotonic_seconds']=time.monotonic()
             record['preparation_seconds']['transport_and_reservation'] = record['dispatched_monotonic_seconds']-start
             self.calls += 1
+            if self.experiment and self.dispatch_signal is not None:
+                self.dispatch_signal.set()
 
         try:
             args = dict(model=MODEL,instructions=instructions,text=text,access_token=token,
@@ -124,6 +135,10 @@ class ModelClient:
                 args['before_dispatch'] = before_dispatch
             else:
                 self.calls += 1
+            if self.experiment:
+                record["experiment"] = self.experiment
+                if self.preview_queue is not None and images:
+                    args["simulation_deltas"] = self.preview_queue
             if images:
                 result = request_labeled_image_response(image_bytes=images[-1]['data'],
                                           context_images=list(images[:-1]),
