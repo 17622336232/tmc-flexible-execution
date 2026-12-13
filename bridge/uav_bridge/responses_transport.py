@@ -247,8 +247,10 @@ def _text_only_item(item, status, request_id, require_complete=False):
 
 def _metadata_event(event, status, request_id):
     """Accept only the observed, non-action ChatGPT moderation extension."""
-    def reject():
-        raise TransportError("unsupported_output", "Responses 元数据结构未知或包含非审核字段。", status, request_id)
+    def reject(shape="metadata_invalid"):
+        # Fixed diagnostics only. Do not capture third-party keys, values or IDs.
+        raise TransportError("unsupported_output", "Responses 元数据结构未知或包含非审核字段。",
+                             status, request_id, body_shape=shape)
 
     if set(event) - {"type", "sequence_number", "response_id", "metadata"}:
         reject()
@@ -262,8 +264,10 @@ def _metadata_event(event, status, request_id):
     if not isinstance(metadata, dict) or set(metadata) != {"openai_chatgpt_moderation_metadata"}:
         reject()
     stages = metadata["openai_chatgpt_moderation_metadata"]
-    if not isinstance(stages, dict) or set(stages) - {"prompt", "generation", "tool_call", "tool_response"}:
-        reject()
+    if not isinstance(stages, dict):
+        reject("metadata_stage_type")
+    if set(stages) - {"prompt", "generation", "tool_call", "tool_response"}:
+        reject("metadata_stage_unknown")
     for stage in stages.values():
         if not isinstance(stage, dict) or set(stage) - {"omnimod"}:
             reject()
@@ -280,7 +284,8 @@ def _metadata_event(event, status, request_id):
                     not isinstance(output["is_blocked"], bool) or not isinstance(output["results"], list)):
                 reject()
             if output["is_blocked"]:
-                raise TransportError("unsupported_output", "Responses 审核标明输出被阻止，未采纳结果。", status, request_id)
+                raise TransportError("unsupported_output", "Responses 审核标明输出被阻止，未采纳结果。",
+                                     status, request_id, body_shape="metadata_blocked")
             for result in output["results"]:
                 if not isinstance(result, dict) or set(result) != {"category_flags"}:
                     reject()
@@ -289,7 +294,8 @@ def _metadata_event(event, status, request_id):
                         not isinstance(value, bool) for key, value in flags.items())):
                     reject()
                 if flags.get("REFUSED"):
-                    raise TransportError("unsupported_output", "Responses 审核标明拒绝输出，未采纳结果。", status, request_id)
+                    raise TransportError("unsupported_output", "Responses 审核标明拒绝输出，未采纳结果。",
+                                         status, request_id, body_shape="metadata_refused")
 
 
 class _TextConsistency:

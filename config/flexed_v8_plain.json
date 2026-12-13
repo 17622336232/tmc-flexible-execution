@@ -1,0 +1,102 @@
+{
+  "id": "matched-v8-09",
+  "study": "development",
+  "purpose": "Mechanism development only. Same original system text and full autonomous controller output schema in both arms. Both mirror directions of study 08 with ordinary wording changed in parallel. The incremental arm may ground pending mentions in the first real answer. Preserve missing proposals, self-initiated moves, failures and finishes. Compare two methods, reverse order, no repeated positions or prompt optimization.",
+  "model": "gpt-6.1-terra",
+  "effort": "medium",
+  "history": "outputs/flexed-v8/profile-09-workload.json",
+  "deadline": 300,
+  "per_request": 60,
+  "per_arm": 6,
+  "max_sends": 24,
+  "policy": {
+    "min_medium": 3,
+    "min_pair": 2,
+    "min_trigger": 4,
+    "service_limit": 63,
+    "shutter_limit": 2,
+    "check_limit": 0.25,
+    "turn_limit": 6,
+    "compute_ms": 25,
+    "resamples": 12,
+    "parse_price": 0.05,
+    "pair_inflation": 1.2,
+    "margin": 0.2,
+    "risk": 0.0,
+    "compact": false,
+    "register_early": false,
+    "receipt_activation": true,
+    "pending_review": true,
+    "branch_orders": true,
+    "context_costs": true,
+    "min_motion": 3,
+    "max_tours": 16,
+    "mixed_at_receipt": true,
+    "final_pair": true,
+    "native_memory": true
+  },
+  "cases": [
+    {
+      "id": "plain-left",
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。请确认正面照片中有无沙发。如果正面没有沙发，再看看正面照片中有无椅子。也确认左侧照片里有没有窗户。允许在等待结果时拍摄左侧照片。结束时停在左侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "house": 56,
+      "order": [
+        "flexed",
+        "original"
+      ],
+      "referee": {
+        "finish": "左侧",
+        "fields": [
+          [
+            "沙发",
+            "Sofa",
+            "正面"
+          ],
+          [
+            "椅子",
+            "Chair",
+            "正面",
+            "沙发",
+            false
+          ],
+          [
+            "窗户",
+            "Window",
+            "左侧"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "plain-right",
+      "instruction": "正面是起始朝向。原地从起始朝向向左转90度为左侧。原地从起始朝向向右转90度为右侧。请确认正面照片中有无沙发。如果正面没有沙发，再看看正面照片中有无椅子。也确认右侧照片里有没有电视。允许在等待结果时拍摄右侧照片。结束时停在右侧。分别报告各项结果。每项附实拍照片。用物品名称作记录标识，布尔字段用 visible。",
+      "house": 56,
+      "order": [
+        "original",
+        "flexed"
+      ],
+      "referee": {
+        "finish": "右侧",
+        "fields": [
+          [
+            "沙发",
+            "Sofa",
+            "正面"
+          ],
+          [
+            "椅子",
+            "Chair",
+            "正面",
+            "沙发",
+            false
+          ],
+          [
+            "电视",
+            "Television",
+            "右侧"
+          ]
+        ]
+      }
+    }
+  ]
+}

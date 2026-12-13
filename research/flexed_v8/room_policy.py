@@ -15,6 +15,7 @@ from .proof import Load,Segment,Limits,certify
 from .schedule import Clock
 from .history import percentile
 from .branches import discover_branch,Durations,decide as branch_decision
+from .final_pair import select_pair
 
 
 @dataclass(frozen=True)
@@ -300,7 +301,17 @@ def next_check(option,history,settings):
 def select(ledger,view,history,recent,state,opts,method="flexed"):
     started=perf_counter()
     until=started+opts["compute_ms"]/1000
+    # Never let a caller substitute a phase flag for an actual receipt.
+    entry=ledger.receipts[0] if ledger and ledger.receipts else {}
+    confirmed=bool(entry.get("accepted") and entry.get("epoch")==ledger.epoch
+                   and set(entry["accepted"])&ledger.facts.keys() and not ledger.unbound and not ledger.conflict)
+    state={**state,"accepted_entry":confirmed}
     history=continuation_history(observed_background(history,ledger,opts),state,opts)
+    physical_only=history.get("entry_stress",{}).get("physical_only",False)
+    # A selection ablation may omit prices, never service-availability guards.
+    if (method=="without-history" and any(not r["ok"] for r in history.get("medium",[]))):
+        return dict(selected="wait",why="unresolved-service",proof={},scores={},tail=None,
+                    compute_ms=(perf_counter()-started)*1000)
     if opts.get("branch_orders") and method!="common":
         branch=discover_branch(ledger,view)
         if branch:
@@ -322,9 +333,11 @@ def select(ledger,view,history,recent,state,opts,method="flexed"):
         result["why"]="schedule-disabled"
     if tail and method!="common":
         candidates=["wait"]
-        if method!="without-early" and (tail.may_collect or tail.return_only):
+        neutral=(not tail.trigger and not tail.return_only and tail.target==tail.finish)
+        if (method!="without-early" and (tail.may_collect or tail.return_only)
+                and (not physical_only or neutral)):
             candidates.append("advance")
-        if method!="without-defer" and tail.may_pair and not state.get("elapsed"):
+        if not physical_only and method!="without-defer" and tail.may_pair and not state.get("elapsed"):
             candidates.append("defer")
         for m in candidates:
             proof=certificate(tail,m,state,opts,until)
@@ -359,6 +372,8 @@ def select(ledger,view,history,recent,state,opts,method="flexed"):
     return dict(**result,proof=details,tail=asdict(tail) if tail else None,
                 entry_stress=history.get("entry_stress"),
                 compute_ms=(perf_counter()-started)*1000)
+
+
 def deferred_at_receipt(ledger,view,reply,accepted,history,recent,state,opts,method,now):
     """Only a real record-first reply may replace the next unsent read.
     Reuse an already taken, pinned first frame. The normal GPT agent always
@@ -371,24 +386,34 @@ def deferred_at_receipt(ledger,view,reply,accepted,history,recent,state,opts,met
             or state.get("elapsed") or len(ledger.photos)!=1 or len(ledger.receipts)!=1):
         return None
     branch=discover_branch(ledger,view)
-    if not branch or not branch.allow_required:
+    tail=identify(ledger,view) if opts.get("final_pair") and not branch else None
+    if branch and branch.allow_required:
+        trigger,required=branch.trigger,branch.required_fields
+    elif tail and tail.may_pair:
+        trigger,required=tail.pending[0],tail.subsequent
+    else:
         return None
-    gate=ledger.contract.fields[branch.trigger]
+    gate=ledger.contract.fields[trigger]
     source=next(iter(ledger.photos.values()))
     if (not gate.gate or gate.gate[0] not in accepted
             or not gate.permits("read",ledger.facts)
             or not source.usable(gate.name,view,ledger.epoch,now,gate.fresh_after)
             or source.expires<now+state["remaining"]
             or not all(ledger.contract.fields[name].permits("read",ledger.facts)
-                       for name in branch.required_fields)):
+                       for name in required)):
         return None
-    forecast={**state,"images":2}
+    # No new co-read form while the timing profile contains a discarded
+    # metadata event. Current confirmed entries can restore overlap only.
+    forecast={**state,"images":2,"accepted_entry":False}
     history=continuation_history(observed_background(history,ledger,opts),forecast,opts)
     motion,shutter=physical_prices(history,recent)
     times=[x["duration"] for x in history["medium"] if x["ok"] and x["n"]>=2]
     prices=Durations(motion,shutter,median(times) if times else opts["service_limit"],
                      opts["parse_price"],history.get("repeats",{}))
-    decision=branch_decision(branch,history,forecast,opts,method,prices,started,
-                             started+opts["compute_ms"]/1000,mixed=True)
-    return dict(**decision,source=source.name,source_hash=source.digest,gate=branch.trigger,
-                allowed_pair=[branch.trigger,*branch.required_fields])
+    if tail:
+        decision=select_pair(tail,history,forecast,opts,prices,started,method=method)
+    else:
+        decision=branch_decision(branch,history,forecast,opts,method,prices,started,
+                                 started+opts["compute_ms"]/1000,mixed=True)
+    return dict(**decision,source=source.name,source_hash=source.digest,gate=trigger,
+                allowed_pair=[trigger,*required])

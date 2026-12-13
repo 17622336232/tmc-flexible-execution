@@ -84,3 +84,56 @@ class AuditSignals(unittest.TestCase):
         self.assertFalse(z["strict_pair"])
         self.assertEqual(z["capped_delta"],-285.)
         self.assertNotIn("elapsed_delta",z)
+class MetadataFailure(unittest.TestCase):
+    def test_public_classification_remains_fail_closed(self):
+        from bridge.uav_bridge.responses_transport import TransportError,_metadata_event
+        def check(payload):
+            return {"type":"response.metadata",
+                    "metadata":{"openai_chatgpt_moderation_metadata":payload}}
+        def moderation(block,refusal):
+            output=dict(results=[dict(category_flags=dict(REFUSED=refusal))],is_blocked=block)
+            return dict(generation=dict(omnimod=dict(protection_type="fixture",outputs=[output])))
+        for sample,kind in [
+                (None,"metadata_stage_type"),
+                ({"untrusted-field":{}},"metadata_stage_unknown"),
+                ({"prompt":False},"metadata_invalid"),
+                (moderation(True,False),"metadata_blocked"),
+                (moderation(False,True),"metadata_refused")]:
+            with self.subTest(kind=kind),self.assertRaises(TransportError) as e:
+                _metadata_event(check(sample),200,None)
+            self.assertEqual(e.exception.code,"unsupported_output")
+            self.assertEqual(e.exception.body_shape,kind)
+            self.assertNotIn("untrusted-field",str(vars(e.exception)))
+        _metadata_event(check(moderation(False,False)),200,None)
+
+    def test_no_retry_or_free_form_transport_detail_in_logs(self):
+        from experiments.task_attack.model import ModelClient
+        from experiments.flexible_execution.request_budget import RequestBudget
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import sys
+        with patch.object(sys,"path",[str(Path("bridge").resolve()),*sys.path]):
+            from uav_bridge.responses_transport import TransportError
+            store=SimpleNamespace(is_model_available=lambda _:True,get_access_token=lambda:"not-a-credential")
+            for kind in ("metadata_stage_type","metadata_stage_unknown","metadata_refused",
+                         "metadata_invalid","metadata_blocked","untrusted-field"):
+                with self.subTest(kind=kind),TemporaryDirectory() as d:
+                    root=Path(d)
+                    log=root/"calls.jsonl"
+                    mock_budget=RequestBudget(root/"sends.jsonl",3)
+                    model=ModelClient(log,effort="medium",credential_store=store,
+                                      request_budget=mock_budget,experiment="flexed-v8-simulation")
+                    def fixture(**kw):
+                        kw["before_dispatch"]()
+                        raise TransportError("unsupported_output","untrusted-field",200,body_shape=kind)
+                    with patch("uav_bridge.responses_transport.request_text_response",side_effect=fixture) as fn:
+                        with self.assertRaises(TransportError):
+                            model.request("inspect",{})
+                        self.assertEqual(fn.call_count,1)
+                    raw=log.read_text()
+                    self.assertNotIn("untrusted-field",raw)
+                    self.assertNotIn("not-a-credential",raw)
+                    line=json.loads(raw)
+                    self.assertEqual(line["error"].get("diagnostic"),None if kind=="untrusted-field" else kind)
+                    self.assertNotIn("output",line)
+                    self.assertEqual(model.calls,1)

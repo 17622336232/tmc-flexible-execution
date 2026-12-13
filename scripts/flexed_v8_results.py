@@ -19,6 +19,41 @@ def aggregate(rows):
                 **{k:mean(r[k] for r in rows) for k in COLS})
 
 
+def native_identity(folder,cases):
+    """First input is identical up to measured clocks. Every subsequent call
+    must retain the upstream system text, even after a schedule change.
+    """
+    from experiments.flexible_execution.adapters.original_controller import upstream
+    expected=sha256(upstream().SYSTEM.encode()).hexdigest()
+    report={}
+    for case in cases:
+        item=case["id"]
+        controls={}
+        for method in case["order"]:
+            path=folder/item/method/"private/robot/model_calls.jsonl"
+            if not path.is_file() or not (folder/item/method/"grade.json").is_file():
+                continue
+            records=lines(path)
+            if not records or any(x["instructions_sha256"]!=expected or
+                    x["input"]["authorized_task"]!=case["instruction"] for x in records):
+                raise ValueError("Mismatched native system or task")
+            first=records[0]
+            inputs=dict(first["input"])
+            inputs.pop("execution_clock",None)
+            inputs["view_history"]=[{k:v for k,v in meta.items() if k!="capture_ros"}
+                                    for meta in inputs["view_history"]]
+            controls[method]=(inputs,first["image_sha256"],len(records))
+        if len(controls)!=2:
+            report[item]={"paired":False,"count":len(controls)}
+            continue
+        left,right=controls["original"],controls["flexed"]
+        if left[:2]!=right[:2]:
+            raise ValueError("Different first input beyond measured clocks")
+        report[item]=dict(paired=True,system_equal=True,source_equal=True,
+            same_initial_input_excluding_clocks=True,requests={k:v[2] for k,v in controls.items()})
+    return report
+
+
 def extract(root):
     reg=read(root/"registration.json")
     cfg=reg["config"]
@@ -91,7 +126,10 @@ def extract(root):
                           discordant_losses=sum(lhs[g]["strict"] and not rhs[g]["strict"] for g in good),
                           both_passed=sum(rhs[g]["strict"] and lhs[g]["strict"] for g in good),
                           descriptive_reduction=reduced)
-    return dict(id=cfg["id"],role="development",dispatches=calls,model=dict(model_spec),
+    extra={}
+    if cfg.get("policy",{}).get("native_memory"):
+        extra["plain_prompt_audit"]=native_identity(root,cfg["cases"])
+    return dict(id=cfg["id"],role="development",dispatches=calls,model=dict(model_spec),**extra,
                 planned=len(reg["arm_order"]),sealed=len(results),missing=missing,all_observed=all_methods,
                 complete_blocks=matched,contrasts=contrasts,decisions_ms=stats(reference),rows=results),evidence
 

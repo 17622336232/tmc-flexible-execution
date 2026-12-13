@@ -37,7 +37,7 @@ class FixedServiceFloor(TestCase):
         from scripts.flexed_v8_report import critical_pairs
         with Path("docs/FLEXED_V8_METRICS.csv").open() as stream:
             q=critical_pairs(csv.DictReader(stream))
-        self.assertEqual(len(q),7)
+        self.assertEqual(len(q),9)
         self.assertEqual(q["matched-v8-02"]["srdrone"]["paired"],3)
         self.assertNotIn("original",q["warehouse-v8-04"])
         f=q["matched-v8-06"]["original"]

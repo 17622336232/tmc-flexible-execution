@@ -244,3 +244,38 @@ class Ledger:
                 return False
             seen.add(name)
         return seen==expected
+def pending_mentions(contract,facts,reply,accepted,view):
+    """Proposals from the unmodified controller's own short task memory.
+
+    Ground mentions, never facts or permissions. Only a record that has just
+    released a second read of the held source can open this two-work-item
+    scope. Require exact unique subject mentions for *all* remaining work,
+    and a single explicit off-source destination consistent with the task.
+    A summary never establishes a field, a gate or completion on its own.
+    """
+    if (not contract or not accepted or view not in HEADINGS or not isinstance(reply,dict)
+            or not isinstance(reply.get("action"),dict) or reply["action"].get("type")!="record"
+            or reply.get("report") or "work" in reply):
+        return ()
+    memo=reply.get("memory")
+    if (not isinstance(memo,str) or not 0<len(memo)<=1500
+            or not any(x in memo for x in ("待","尚未","剩余","还需","仍需","接下来","下一步"))
+            or any(x in memo for x in ("取消","跳过","放弃","不用","无需","不得","禁止","不再",
+                                              "拒绝","不允许","已完成","查完"))):
+        return ()
+    tasks=contract.remaining(facts)
+    if (len(tasks)!=2 or not all(t.name in memo and t.gate==t.report_gate and not t.fresh_after
+                                 and t.permits("read",facts) for t in tasks)
+            or any(a.name in b.name for a in tasks for b in contract.work if a!=b)):
+        return ()
+    source=[w for w in tasks if w.view==view]
+    other=[w for w in tasks if w.view!=view]
+    if len(source)!=1 or len(other)!=1:
+        return ()
+    gate=source[0].gate
+    destination=other[0]
+    if (not gate or gate[0] not in accepted or destination.view!=contract.finish
+            or destination.gate or not destination.allow_early
+            or {direction for direction in HEADINGS if direction!=view and direction in memo}!={destination.view}):
+        return ()
+    return tuple(tasks)

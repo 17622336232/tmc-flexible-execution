@@ -257,6 +257,19 @@ def decide(branch,history,state,opts,method,prices,start,until,*,mixed=False):
         modes.append("D")
     valid={m:witness(branch,m,({**state,"remaining":state["remaining"]-opts["shutter_limit"]}
                                 if mixed and m!="D" else state),opts,until) for m in modes}
+    if history.get("entry_stress",{}).get("physical_only"):
+        # Verify service exposure in each possible branch, before any
+        # history-based ranking. G can need another final reporting call.
+        # D changes the content and timing of the imminent dispatch.
+        for mode in modes[1:]:
+            if not valid[mode]["admitted"]:
+                continue
+            extra=(mode=="D" or any(
+                sum(k=="model" for _,_,k,_ in simulate(branch,mode,y,d,prices)[0].spans)>
+                sum(k=="model" for _,_,k,_ in simulate(branch,"W",y,d,prices)[0].spans)
+                for y,d in product(("N","Y","?N","?Y"),(0.,opts["service_limit"]))))
+            if extra:
+                valid[mode].update(admitted=False,reason="unverified-additional-service")
     admitted=[m for m in modes if valid[m]["admitted"]]
     result=dict(selected="W",why="unverified-handoff",scores={})
     support={}

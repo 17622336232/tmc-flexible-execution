@@ -8,7 +8,7 @@ from time import perf_counter,process_time
 from pathlib import Path
 import resource
 
-from research.flexed_v8.evidence import inspect_contract,Ledger,Photo,heading,proposals
+from research.flexed_v8.evidence import inspect_contract,Ledger,Photo,heading,proposals,pending_mentions
 from research.flexed_v8.experience import Sample,choose,windows,survival,Price
 from research.flexed_v8.history import stats,digest
 from research.flexed_v8.schedule import Route,Scenario,route_options,itinerary,metrics
@@ -86,12 +86,14 @@ def ablate_observed(root):
             if len(prior)!=len(traces):
                 raise ValueError("Prior service history mismatch")
             ledger=Ledger(contract,event["epoch"])
-            for j,seen in zip(prior,traces):
+            for i,(j,seen) in enumerate(zip(prior,traces)):
                 output=j["output"]
                 ledger.offers.update(proposals(output,contract))
                 for row in output.get("records",[]):
                     if row.get("object_id") in seen["accepted"]:
                         ledger.facts[row["object_id"]]=row["facts"]["visible"]
+                if i==0 and cfg["policy"].get("native_memory"):
+                    ledger.offers.update(pending_mentions(contract,ledger.facts,output,seen["accepted"],seen["origin"]))
             if sorted(ledger.facts)!=event["available"] or sorted(r.name for r in ledger.offers)!=event["offered"]:
                 raise ValueError("Could not reconstruct the contemporaneous proposal")
             # Recreate only the observation history already acquired by the
@@ -195,7 +197,7 @@ def branch_sensitivity(root,attempts):
                 "No fabricated subsequent answers, mission-level effect or closed-loop speed.",rows=rows,means=by_mode)
 
 
-def proposal_at_receipt(root):
+def proposal_at_receipt(root,*,native_probe=False):
     """Only the first normal reply and already available observations.
     No counterfactual model output is fabricated when no actual offer exists.
     """
@@ -237,6 +239,10 @@ def proposal_at_receipt(root):
             bound=ledger.bind([frame],first["dispatched_monotonic_seconds"],"archived")
             t=first["return_monotonic_seconds"]
             accepted=ledger.accept(bound,answer,t,"archived")
+            if native_probe or cfg["policy"].get("native_memory"):
+                mentioned=pending_mentions(contract,ledger.facts,answer,accepted,view)
+                ledger.offers.update(mentioned)
+                result["from_native_memory"]=len(mentioned)
             if not ledger.offers:
                 result.update(support="no-confirmed-offer")
                 continue
@@ -252,9 +258,9 @@ def proposal_at_receipt(root):
                 if a is None:
                     return None
                 return dict(order=a["branch_order"],admitted=a["proof"].get("D",{}).get("admitted"),
-                            scores=a["scores"],reason=a["why"])
+                            scores=a["scores"],reference=a.get("against_reference"),reason=a["why"])
             selected=attempt(ledger,history)
-            alternatives=dict(full=selected,missing_support=attempt(ledger,{**history,"joint_history":[]}),
+            alternatives=dict(full=selected,missing_support=attempt(ledger,{**history,"joint_history":[],"receipt_workloads":[]}),
                               without_defer=attempt(ledger,history,"without-defer"))
             ledger.offers.clear()
             alternatives["proposal_off"]=attempt(ledger,history)
@@ -310,20 +316,35 @@ def phase_regression(path):
             ledger=Ledger(c,"simulation")
             ledger.offers=set(c.work)
             ledger.facts={c.work[0].name:False}
-            def decision(model,enabled=True,elapsed=0.):
+            def decision(model,enabled=True,elapsed=0.,bound=False):
+                current=ledger
+                if bound:
+                    # Simulate a successful *new* first return using the same
+                    # proposal. No old outage is turned into an answer.
+                    current=Ledger(c,"simulation")
+                    first=c.work[0]
+                    receipt=current.bind([Photo("image",first.view,"fixture",1.,"simulation")],2.,"simulation")
+                    reply=dict(action=dict(type="record"),
+                        work=[[w.name,w.view,*w.gate] for w in c.work],
+                        records=[dict(object_id=first.name,facts=dict(visible=False),evidence_image_id="image")])
+                    if current.accept(receipt,reply,3.,"simulation")!=[first.name]:
+                        raise ValueError("Invalid simulated entry")
                 state=dict(remaining=295-elapsed,images=2,sends=5,elapsed=elapsed)
-                r=select(ledger,c.work[1].view,model,{},state,
+                r=select(current,c.work[1].view,model,{},state,
                          dict(cfg["policy"],phase_support=enabled),"flexed")
                 return dict(selected=r.get("branch_order",r["selected"]),reason=r["why"],
-                            stress=r.get("entry_stress"),compute_ms=r["compute_ms"],scores=r["scores"])
+                            stress=r.get("entry_stress"),compute_ms=r["compute_ms"],scores=r["scores"],
+                            exclusions={k:v["reason"] for k,v in r["proof"].items() if not v["admitted"]})
             def negative(**update):
                 rows=[dict(x,**update) if not x["ok"] else x for x in history["medium"]]
-                return decision({**history,"medium":rows})
+                return decision({**history,"medium":rows},bound=True)
             results=dict(before=decision(history,False),after=decision(history),
                          compatible_timeout=negative(phase="continuation",n=2),
                          account=negative(status="rate_limit_exceeded"),
                          no_phase=negative(phase="unclassified"),
-                         long_wait=decision(history,elapsed=90.))
+                         rejected=negative(status="metadata_refused"),unknown=negative(status="unresolved"),
+                         long_wait=decision(history,elapsed=90.,bound=True),
+                         with_fresh_bound_answer=decision(history,bound=True))
             trials.append(dict(task=config+"/"+case["id"],results=results))
     summary={}
     for label in trials[0]["results"]:
@@ -342,6 +363,12 @@ def run(out,roots,phase_profile=None):
     if roots:
         report["prefix_reselection"]={r.name:ablate_observed(r) for r in roots}
         report["receipt_reselection"]={r.name:proposal_at_receipt(r) for r in roots}
+        # The ordinary-memory adapter postdates the original terminal study.
+        # Probe only already-sealed first answers. Do not substitute this
+        # later policy's decisions for the interventions actually dispatched.
+        report["projected_original_first_receipts"]={
+            r.name:[v for v in proposal_at_receipt(r,native_probe=True) if v["method"]=="original"]
+            for r in roots if read(r/"registration.json")["config"].get("policy",{}).get("final_pair")}
         report["branch_sensitivity"]={r.name:branch_sensitivity(r,report["prefix_reselection"][r.name]) for r in roots}
         cfg=read(roots[-1]/"registration.json")["config"]
         profile=read(cfg["history"])

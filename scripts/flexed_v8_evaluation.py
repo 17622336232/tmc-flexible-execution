@@ -11,6 +11,7 @@ from statistics import median
 from math import isclose
 from research.flexed_v8.referee import read,lines,score,where
 from research.flexed_v8.history import stats,digest
+from research.flexed_v8.evidence import inspect_contract,Ledger,Photo,pending_mentions
 from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_attribution import fixed_order
 
@@ -36,8 +37,29 @@ def local_events(folder,grade):
     # which the current execution claims to have changed an actual decision.
     def prior(t):
         return [r for r in replies if r.get("return_monotonic_seconds",float("inf"))<=t]
+    memory={}
+    for event in events("memory-proposal"):
+        if memory or event["step"]!=1 or len(prior(event["t"]))!=1:
+            raise ValueError("Invalid memory proposal order")
+        r=replies[0]
+        data=r["input"]
+        reply=r["output"]
+        name=data["current_image_id"]
+        meta=read(robot/(name+".json"))
+        view=where(meta,read(folder/"result.json")["anchor"])
+        sig=digest(robot/(name+".jpg"))
+        if ([sig]!=r["image_sha256"] or meta["sha256"]!=sig or event["source"]!=name or event["origin"]!=view):
+            raise ValueError("Unverified memory source")
+        ledger=Ledger(inspect_contract(data["authorized_task"]),"audit")
+        frame=Photo(name,view,sig,meta["ros_stamp"],"audit")
+        receipt=ledger.bind([frame],r["dispatched_monotonic_seconds"],"audit")
+        returned=ledger.accept(receipt,reply,r["return_monotonic_seconds"],"audit")
+        items=pending_mentions(ledger.contract,ledger.facts,reply,returned,view)
+        if not items or sorted(q.name for q in items)!=event["fields"]:
+            raise ValueError("Memory was not a confirmed proposal")
+        memory={q.name:event["t"] for q in items}
     def offers(t):
-        return {q[0] for r in prior(t) for q in (r.get("output") or {}).get("work",[]) or []
+        return {name for name,since in memory.items() if since<=t}|{q[0] for r in prior(t) for q in (r.get("output") or {}).get("work",[]) or []
                 if isinstance(q,list) and q and isinstance(q[0],str)}
     actions=[]
     for e in actual:

@@ -127,6 +127,8 @@ def choose(incumbent, candidates, groups, evaluate, *, margin=.05, max_risk=0.,
     winners = [m for m in scores if scores[m].get("accepted")]
     winner = min(winners,key=lambda m:(-scores[m]["gain_s"],m)) if winners else incumbent
     return {"selected":winner,"why":"paired-bound" if winners else "preserve","scores":scores}
+
+
 def continuation_history(history,state,opts):
     """A witnessed single-image entry timeout is not a surviving two-image job.
 
@@ -139,8 +141,15 @@ def continuation_history(history,state,opts):
         return history
     rows=history.get("medium",[])
     failed=[r for r in rows if not r["ok"]]
+    structural=sum(r.get("status")=="invalid_metadata" for r in failed)
+    # An invalid first response ends that task. In a *different* episode,
+    # allow only same-request physical work after a genuine, evidence-bound
+    # first answer has already arrived. An unknown/unusable status, a later
+    # failure or an account condition never qualifies.
+    if structural and not state.get("accepted_entry"):
+        return history
     if not failed or any(r.get("phase")!="entry" or r["n"]!=1
-                         or r.get("status")!="timeout" for r in failed):
+                         or r.get("status") not in ("timeout","invalid_metadata") for r in failed):
         return history
     same=[r for r in rows if r["ok"] and r.get("phase")=="continuation"
           and r["n"]==state["images"] and r["duration"]>state.get("elapsed",0.)]
@@ -151,9 +160,11 @@ def continuation_history(history,state,opts):
         return history
     # Keep the original profile immutable. Timing estimates retain completed
     # observations; censored attempts are separately charged at the deadline.
-    return {**history,"medium":[r for r in rows if r["ok"]],
-            "entry_stress":dict(failures=len(failed),entries=len(starts),matched=len(same),
-                                fraction=len(failed)/len(starts))}
+    stress=dict(failures=len(failed),entries=len(starts),matched=len(same),
+                fraction=len(failed)/len(starts))
+    if structural:
+        stress.update(invalid_metadata=structural,physical_only=True)
+    return {**history,"medium":[r for r in rows if r["ok"]],"entry_stress":stress}
 
 
 def entry_stress(price,history,deadline):

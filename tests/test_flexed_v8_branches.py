@@ -308,3 +308,231 @@ class ReceiptDeferral(unittest.TestCase):
                 if kind=="model" and name==b.optional:
                     self.assertTrue(outcome.endswith("Y"))
                     self.assertGreaterEqual(start,events[-1][0])
+FINAL_CFG=read("config/flexed_v8_terminal.json")
+
+def pair_history():
+    h=history()
+    h["medium"].extend(dict(key="next%d"%i,block=str(i),n=3,duration=4.5,
+                        phase="continuation",ok=True) for i in range(4))
+    h["receipt_workloads"]=[dict(first=["正面","椅子"],second=target,
+            seconds=4.8 if not target else 5.1,block=str(i),complete=True)
+            for target in (None,["左侧","窗户"],["右侧","电视"]) for i in range(4)]
+    h["motions"]={"正面左侧":[.8],"正面右侧":[4.6]}
+    return h
+
+
+def terminal_trial(case,h,kind="record",*,licensed=True,complete=True,
+                   expiry=500.,fresh=False,mode="flexed",sends=5,seconds=290.,value=False,
+                   shown=True):
+    from research.flexed_v8.room_policy import deferred_at_receipt
+    c=inspect_contract(case["instruction"])
+    if not licensed:
+        c=replace(c,work=c.work[:-1]+(replace(c.work[-1],allow_early=False),))
+    if fresh:
+        c=replace(c,work=(c.work[0],replace(c.work[1],fresh_after=2.5),c.work[2]))
+    ledger=Ledger(c,"v")
+    bound=ledger.bind([Photo("first","正面","sig",1.,"v",expires=expiry)],2.,"v")
+    reply={"action":{"type":kind},
+           "records":[dict(object_id=c.work[0].name,evidence_image_id="first",
+                           facts=dict(visible=value))] if shown else [],
+           "work":[[w.name,w.view,*w.gate] for w in c.work[:3 if complete else 2]]}
+    accepted=ledger.accept(bound,reply,3.,"v")
+    return deferred_at_receipt(ledger,"正面",reply,accepted,h,{},
+            dict(images=1,elapsed=0.,remaining=seconds,sends=sends),
+            FINAL_CFG["policy"],mode,3.)
+
+
+class TerminalContrast(unittest.TestCase):
+    def test_uses_held_source_and_keeps_strong_alternative(self):
+        left,right=FINAL_CFG["cases"]
+        h=pair_history()
+        l=terminal_trial(left,h)
+        r=terminal_trial(right,h)
+        self.assertEqual(l["branch_order"],"D")
+        self.assertTrue(l["against_reference"]["accepted"])
+        self.assertEqual(r["branch_order"],"W")
+        self.assertTrue(r["scores"]["D"]["accepted"])
+        self.assertFalse(r["against_reference"]["accepted"])
+        self.assertEqual(terminal_trial(right,h,mode="without-early")["branch_order"],"D")
+        self.assertEqual(terminal_trial(left,h,mode="without-history")["branch_order"],"W")
+        for params in [dict(sends=2),dict(seconds=212.)]:
+            self.assertFalse(terminal_trial(left,h,**params)["proof"]["D"]["admitted"])
+
+    def test_unavailable_and_permission_controls(self):
+        left=FINAL_CFG["cases"][0]
+        h=pair_history()
+        for params in [dict(licensed=False),dict(kind="move"),dict(complete=False),
+                       dict(shown=False),dict(expiry=3.5),dict(fresh=True),dict(value=True),
+                       dict(mode="common"),dict(mode="without-defer")]:
+            with self.subTest(params=params):
+                self.assertIsNone(terminal_trial(left,h,**params))
+        h["receipt_workloads"][4]["complete"]=False
+        self.assertEqual(terminal_trial(left,h)["why"],"insufficient-receipt-support")
+        h=pair_history()
+        h["receipt_workloads"]=[]
+        self.assertEqual(terminal_trial(left,h)["why"],"insufficient-receipt-support")
+
+    def test_declined_or_incomplete_answer_stays_in_cohort(self):
+        from scripts.flexed_v8_refresh import record_observed
+        from hashlib import sha256
+        anchor=dict(position=dict(x=0.,y=0.,z=0.),yaw=0.)
+        with TemporaryDirectory() as d:
+            folder=Path(d)
+            for n,angle in (("a",0.),("b",pi/2)):
+                (folder/(n+".jpg")).write_bytes(n.encode())
+                (folder/(n+".json")).write_text(json.dumps(dict(anchor,yaw=angle,ros_stamp=1.,
+                                             sha256=sha256(n.encode()).hexdigest())))
+            def call(ids,t,answer):
+                return dict(input=dict(current_image_id=ids[-1],recent_images=[dict(image_id=i) for i in ids[:-1]]),
+                         dispatched_monotonic_seconds=t,return_monotonic_seconds=t+1,
+                         image_sha256=[sha256(i.encode()).hexdigest() for i in ids],output=answer)
+            first=call("a",2,dict(records=[dict(object_id="沙发",evidence_image_id="a",facts=dict(visible=False))]))
+            for ans in (None,dict(records=[]),dict(records=[dict(object_id="椅子",evidence_image_id="a",facts=dict(visible=True))])):
+                model=dict(receipt_workloads=[])
+                record_observed(model,FINAL_CFG["cases"][0]["instruction"],[first,call("ab",4,ans)],anchor,
+                                "trace","common",folder,False)
+                self.assertEqual(len(model["receipt_workloads"]),1)
+                self.assertFalse(model["receipt_workloads"][0]["complete"])
+
+    def test_terminal_controller_and_recovery(self):
+        class Paired(Script):
+            def request(self,system,data,images):
+                self.calls+=1
+                if self.calls>4:
+                    raise AssertionError("too many repair calls")
+                img=data["current_image_id"]
+                pose=heading(data["view_history"][-1]["yaw"],0.)
+                def rec(name,source=img):
+                    return dict(object_id=name,evidence_image_id=source,facts=dict(visible=name=="窗户"))
+                def finish(items):
+                    return dict(action=dict(type="submit"),records=items,report=dict(outcome="accepted",include_verified=True))
+                if self.calls==1:
+                    return dict(action=dict(type="record"),records=[rec("沙发")],
+                                work=[["椅子","正面","沙发",False],["窗户","左侧"]])
+                if self.calls==2:
+                    assert pose=="左侧" and len(images)==2
+                    rows=[rec("椅子","onboard_0001"),rec("窗户")]
+                    return finish([r for r in rows if r["object_id"] not in self.missing])
+                if pose=="正面":
+                    return dict(action=dict(type="move",goal=dict(x=0.,y=0.,z=0.,yaw=pi/2)),records=[rec("椅子")])
+                return finish([rec("窗户")] if "窗户" in self.missing else [])
+        for gap,n in (((),2),(("椅子",),4),(("窗户",),3),(("窗户","椅子"),4)):
+            with self.subTest(gap=gap),TemporaryDirectory() as d:
+                cam=Stand()
+                model=Paired(cam,True,False,gap)
+                p=Path(d)
+                result,_=native.run(cam,FINAL_CFG["cases"][0]["instruction"],p,lambda *a,**kw:None,300,
+                    model=model,trace=Timeline(p/"timeline.jsonl"),history=pair_history(),
+                    method="flexed",settings=FINAL_CFG["policy"])
+                trace=lines(p/"flex.jsonl")
+                self.assertEqual(model.calls,n)
+                self.assertEqual([x["complete"] for x in trace if x["event"]=="mixed-return"],[not gap])
+                self.assertEqual(result["outcome"],"accepted")
+                self.assertEqual({r["object_id"] for r in result["records"]},{"沙发","椅子","窗户"})
+                self.assertEqual(heading(cam.yaw,0.),"左侧")
+                self.assertFalse([e for e in trace if e["event"]=="during-service"])
+PLAIN=read("config/flexed_v8_plain.json")
+
+class NativeMemory(unittest.TestCase):
+    def test_closed_scope_mentions_never_supply_an_answer(self):
+        from research.flexed_v8.evidence import pending_mentions
+        c=inspect_contract(PLAIN["cases"][0]["instruction"])
+        facts={"沙发":False}
+        def get(text,*,action="record",accepted=("沙发",),view="正面"):
+            reply=dict(memory=text,action=dict(type=action))
+            return pending_mentions(c,facts,reply,accepted,view)
+        words="还需检查椅子和左侧窗户"
+        self.assertEqual(set(get(words)),set(c.work[1:]))
+        for text in ["还需检查椅子","椅子和右侧窗户待检查","椅子和左侧窗户不用再检查",
+                     "核实左侧窗户","暂不允许检查椅子和左侧窗户，待确认",None]:
+            self.assertEqual(get(text),())
+        self.assertFalse(get(words,accepted=()))
+        self.assertFalse(get(words,view="左侧"))
+        self.assertFalse(get(words,action="move"))
+        facts["沙发"]=True
+        self.assertFalse(get(words))
+        self.assertEqual(facts,{"沙发":True})
+
+    def test_full_original_system_with_each_direction(self):
+        class Model(Script):
+            def request(self,system,data,images):
+                self.calls+=1
+                assert system==self.text
+                if self.dispatch_signal:
+                    self.dispatch_signal.set()
+                current=data["current_image_id"]
+                def rec(name,source):
+                    return dict(object_id=name,evidence_image_id=source,facts=dict(visible=name==self.goal.name))
+                if self.calls==1:
+                    return dict(records=[rec("沙发",current)],action=dict(type="record"),
+                                memory=f"待检查椅子、{self.goal.view}{self.goal.name}")
+                if self.calls==2 and self.goal.view=="右侧":
+                    assert self.stand.exposed.wait(2.)
+                    return dict(records=[rec("椅子",current)],
+                                action=dict(type="move",goal=dict(x=0.,y=0.,z=0.,yaw=-pi/2)))
+                assert heading(data["view_history"][-1]["yaw"],0.)==self.goal.view
+                pending=[rec(self.goal.name,current)]
+                if self.calls==2:
+                    pending.append(rec("椅子","onboard_0001"))
+                return dict(records=pending,action=dict(type="submit"),
+                            report=dict(outcome="accepted",records=data["records"]+pending))
+        for i,c in enumerate(PLAIN["cases"]):
+            with self.subTest(task=c["id"]),TemporaryDirectory() as d:
+                cam=Stand()
+                model=Model(cam,True,False)
+                model.text=native.upstream().SYSTEM
+                contract=inspect_contract(c["instruction"])
+                self.assertEqual(contract,inspect_contract(FINAL_CFG["cases"][i]["instruction"]))
+                model.goal=contract.work[-1]
+                p=Path(d)
+                result,_=native.run(cam,c["instruction"],p,lambda *a,**kw:None,300,model=model,
+                    trace=Timeline(p/"timeline.jsonl"),history=pair_history(),
+                    method="flexed",settings=PLAIN["policy"])
+                trace=lines(p/"flex.jsonl")
+                self.assertEqual(result["outcome"],"accepted")
+                self.assertEqual(len(result["records"]),3)
+                self.assertEqual(sum(t["event"]=="memory-proposal" for t in trace),1)
+                self.assertEqual(sum(t["event"]=="mixed-move" for t in trace),1-i)
+                self.assertEqual(sum(t["event"]=="during-service" for t in trace),i)
+                self.assertEqual(model.calls,2+i)
+class PhaseAwareEligibility(unittest.TestCase):
+    def test_structural_entry_error_only_after_fresh_evidence(self):
+        h=history()
+        for rec in h["medium"]:
+            rec.update(phase="continuation",status="complete")
+        h.update(phase_clock=True)
+        h["medium"].extend(dict(key="open-%d"%i,n=1,phase="entry",ok=i!=0,
+                status="complete" if i else "invalid_metadata",duration=5.,block=str(i)) for i in range(8))
+        raw=prefix(False)
+        self.assertEqual(select(raw,"正面",h,{},dict(STATE,accepted_entry=True),OPTS)["selected"],"wait")
+        self.assertEqual(select(raw,"正面",h,{},STATE,OPTS,"without-history")["selected"],"wait")
+        first=raw.contract.work[0]
+        real=Ledger(raw.contract,"s")
+        attachment=real.bind([Photo("p","正面","x",1.,"s")],2.,"s")
+        answer=dict(action=dict(type="record"),work=[[w.name,w.view,*w.gate] for w in real.contract.work],
+                    records=[dict(object_id=first.name,facts=dict(visible=False),evidence_image_id="p")])
+        self.assertEqual(real.accept(attachment,answer,3.,"s"),[first.name])
+        policy=select(real,"正面",h,{},STATE,OPTS)
+        self.assertEqual(policy["branch_order"],"P")
+        self.assertTrue(policy["entry_stress"]["physical_only"])
+        self.assertEqual(policy["entry_stress"]["fraction"],.125)
+        self.assertEqual(policy["proof"]["G"]["reason"],"unverified-additional-service")
+        self.assertFalse(h["medium"][8]["ok"])
+        for status in ("unresolved","metadata_blocked","metadata_refused","rate_limit_exceeded"):
+            with self.subTest(status=status):
+                h["medium"][8]["status"]=status
+                self.assertEqual(select(real,"正面",h,{},STATE,OPTS)["selected"],"wait")
+        h["medium"][8].update(phase="continuation",n=2,status="invalid_metadata")
+        self.assertEqual(select(real,"正面",h,{},STATE,OPTS)["selected"],"wait")
+
+    def test_metadata_classification_does_not_hide_a_refusal(self):
+        from scripts.flexed_v8_refresh import dropped_metadata
+        err=dict(type="TransportError",code="unsupported_output",status=200)
+        result=dict(error=dict(err,trace=[["responses_transport.py",266,"_metadata_event"],
+                                           ["responses_transport.py",251,"reject"]]))
+        self.assertFalse(dropped_metadata(dict(error=err),result,dict(files={})))
+        for value in ("metadata_invalid","metadata_refused","metadata_blocked","unknown"):
+            self.assertFalse(dropped_metadata(dict(error=dict(err,diagnostic=value)),result,dict(files={})))
+        self.assertTrue(dropped_metadata(dict(error=dict(err,diagnostic="metadata_stage_unknown")),result,dict(files={})))
+        self.assertFalse(dropped_metadata(dict(error=dict(err,diagnostic="metadata_stage_unknown")),
+                                         dict(result,external="rate_limit_exceeded"),dict(files={})))

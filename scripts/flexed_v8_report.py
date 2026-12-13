@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from research.flexed_v8.referee import read,lines,score
 from scripts.flexed_v8_attribution import fixed_order
+from scripts.flexed_v8_evaluation import local_events, multi_source_count
 
 DESCRIPTION={
     "01":("三视角","房屋 56 · 看椅子、窗户和电视","依次检查三个方向，最终停在右侧。FlexED 的第三张照片在等待中取得，最终交付。"),
@@ -16,13 +17,16 @@ DESCRIPTION={
     "04":("仓库修复","仿真仓库 · 三个修改项","首次记录时允许登记尚未触发的任务。FlexED 省去了一次只决定移动的请求。SRDrone 修正前后使用同一评分。"),
     "05":("反向终点","两间房屋 · 相反终点","保留原来的困难图。右侧结束的任务中，五个方法都没能正确交付沙发判断。"),
     "06":("条件与必查","房屋 56 · 必查右侧、按需查左侧","两条任务仅调换触发条件。FlexED 一次先查必做项，另一次先取得条件材料。两次都严格通过。共同优化自然合问，少了一次请求。"),
-    "07":("交换必查侧","房屋 56 · 必查左侧、按需查右侧","第一项里 FlexED 等首个回答时超时，失败计入总成绩。第二项里 GPT 自己提出先去左侧，调度器保留了这个选择。")}
+    "07":("交换必查侧","房屋 56 · 必查左侧、按需查右侧","第一项里 FlexED 等首个回答时超时，失败计入总成绩。第二项里 GPT 自己提出先去左侧，调度器保留了这个选择。"),
+    "08":("两项合问","房屋 56 · 最后两项","两个方向均通过。模型自己提出移动后合问。两项都没有额外改序，时间差不能归因于调度器。"),
+    "09":("相同原版提示","房屋 56 · 原版与增强调度","两边使用相同的原版系统提示。左侧均由模型先决定移动。右侧 FlexED 第一次回包未通过结构校验，受限用时记为 300 秒。")}
 TASK={"three-views":"三项独立检查","reverse":"反向三视角","permitted":"可以提前拍","forbidden":"禁止提前拍","direct":"单图交付",
-    "chain":"两次条件放行","end-left":"停在左侧","end-right":"停在右侧","if-present":"有椅子时加查","if-absent":"没椅子时加查"}
+    "chain":"两次条件放行","end-left":"停在左侧","end-right":"停在右侧","if-present":"有椅子时加查","if-absent":"没椅子时加查",
+    "pair-left":"左侧窗户","pair-right":"右侧电视","plain-left":"左侧窗户","plain-right":"右侧电视"}
 METHODS={"original":"原版 GPT","common":"共同优化","typefly":"TypeFly","srdrone":"SRDrone","flexed":"FlexED"}
-# These seven studies are versioned. A partial export must not silently
+# The studies are versioned. A partial export must not silently
 # present itself as the whole series.
-BLOCKS=tuple(("warehouse" if i in (3,4) else "matched")+"-v8-%02d"%i for i in range(1,8))
+BLOCKS=tuple(("warehouse" if i in (3,4) else "matched")+"-v8-%02d"%i for i in range(1,10))
 CALIBRATIONS=("medium-calibration-01","medium-pair-01","medium-joint-02")
 
 
@@ -120,7 +124,7 @@ def critical_pairs(table):
             if r["same_route_6s"] or actual!=300.:
                 raise ValueError("Failed position must retain its cap")
             fixed=floor=actual
-        if not (0<=n and 0<=floor<=fixed+.0001 and fixed<=300 and 0<=actual<=300):
+        if not (0<=n and 0<=floor<=fixed+.0001 and 0<fixed<=300 and 0<actual<=300):
             raise ValueError("Impossible single-slot time")
         groups[b][c,m]=(actual,fixed,floor)
     results={}
@@ -150,7 +154,11 @@ def public_check(table):
     with table.open(encoding="utf-8") as fp:
         rows=list(csv.DictReader(fp))
     summary=critical_pairs(rows)
-    if set(summary)!=set(BLOCKS) or len(rows)!=63:
+    configs=[read(p) for p in Path("config").glob("flexed_v8_*.json")]
+    expected={(r["id"],c["id"],m) for r in configs if r["id"] in BLOCKS
+              for c in r["cases"] for m in c["order"]}
+    present={(r["block"],r["case"],r["method"]) for r in rows}
+    if set(summary)!=set(BLOCKS) or expected!=present:
         raise ValueError("Missing registered comparisons")
     print("block         comparator n  observed%  repriced%  ceiling%    ref_s  FlexED_s   floor_s")
     for b,report in summary.items():
@@ -199,16 +207,29 @@ def dataset(csv_file,root):
             robot=path/"private/robot"
             def span(a,b,k):
                 return [round(a-start,4),round(b-start,4),k]
+            calls=lines(robot/"model_calls.jsonl")
             events=[span(r["dispatched_monotonic_seconds"],r["return_monotonic_seconds"],
-                         "timeout" if r.get("error") else "request") for r in lines(robot/"model_calls.jsonl")]
+                         "service-error" if r.get("error") else "request") for r in calls]
             events.extend(span(r["start"],r["end"],r["kind"]) for r in lines(robot/"physical.jsonl"))
             if any(a<-.01 or b<a or b>g["elapsed_s"]+.1 for a,b,k in events):
                 raise ValueError("Out-of-range service or physical action")
             alt={str(n):fixed_order(path,float(n)) for n in (3,6,12,30)} if g["strict"] else {}
             error=row["error_categories"]
+            if (error!="|".join(sorted({e.partition(":")[0] for e in g["errors"]}))
+                    or int(row["multi_source_calls"])!=multi_source_count(calls)
+                    or int(row["early_cited"])!=len(g["early_delivered"])
+                    or (alt and not abs(alt["6"]-float(row["same_route_6s"]))<=1e-4)):
+                raise ValueError("Changed delivery or timing claim")
+            if method=="flexed":
+                trace=local_events(path,g)
+                if (("|".join(trace["actions"]) or "none")!=row["intervention"]
+                        or "|".join(trace["orders"])!=row["joint_order"]):
+                    raise ValueError("Changed intervention")
             note=("通过" if g["strict"] else
-                  "请求超时" if "timeout" in error else "判断错误" if "wrong" in error else "未完整交付")
+                  "请求超时" if "timeout" in error else "判断错误" if "wrong" in error else
+                  "回包校验未通过" if "unsupported_output" in error else "未完整交付")
             dest[method]=dict(ok=g["strict"],note=note,events=events,alt=alt,
+                   change=row["intervention"],route=row["joint_order"],
                    time=g["elapsed_s"],cap=g["capped_s"],
                    wait=g["wait_s"],overlap=g["overlap_s"],
                    calls=g["calls"],early=len(g["early_delivered"]),multi=int(row["multi_source_calls"]))
@@ -236,6 +257,16 @@ select:focus-visible,button:focus-visible{outline:3px solid #3585c1}
 nav{display:flex;flex-wrap:wrap;gap:6px}nav button{font-size:14px;border-color:transparent;background:#e5ebf2;padding:8px 12px}
 button.on{background:#173651;color:white}button:hover:not(.on){background:#d6e2ef}
 .description{min-height:2.5em;color:#36516c}
+#studies th,#studies td{padding:7px 10px}
+#studies tbody tr.current{background:#eef5fc}
+#studies td:nth-child(6),#studies th:nth-child(6){background:#e3f5f1;color:#045752;font-weight:660}
+#studies small{margin-right:7px}
+#studies td:not(:first-child){font-size:14px}
+#studies td:nth-last-child(1){text-align:center}
+#studies th:last-child{text-align:center}
+#studies{margin:0 0 20px}
+#studies h2{margin-bottom:6px}
+#studies table{margin-top:7px}
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;min-width:620px}
 td,th{padding:9px 10px;text-align:right;border-bottom:1px solid #e5ebf3}th{color:#52667d;font-size:13px;font-weight:550}td:first-child,th:first-child{text-align:left}
 tr.ours{background:#e3f5f1;color:#045752;font-weight:650}
@@ -244,7 +275,7 @@ tr.ours{background:#e3f5f1;color:#045752;font-weight:650}
 .chart{min-width:650px}.lane{display:grid;grid-template-columns:104px 1fr 108px;gap:10px;border-top:1px solid #edf1f5;align-items:center;padding:10px 0}
 .lane.active{color:#035f59;font-weight:650}.track{height:34px;position:relative;background:repeating-linear-gradient(to right,#dde4ee 0,#dde4ee 1px,transparent 1px,transparent 20%)}
 .ev{position:absolute;top:0;height:15px;border-radius:3px;min-width:2px;background:#4172b8;border-right:1px solid white}
-.ev.move,.ev.photo{top:18px;background:#148573;height:13px}.ev.photo{background:#d98b24}.ev.timeout{background:#c8553e}
+.ev.move,.ev.photo{top:18px;background:#148573;height:13px}.ev.photo{background:#d98b24}.ev.service-error{background:#c8553e}
 .ticks{display:flex;justify-content:space-between;font-size:11px;color:#60748b}.axis{padding:0;border:0}.status{text-align:right;font-size:13px}
 .footnote{margin-top:12px;color:#53647b;font-size:13px}footer{margin-top:18px;padding:0 4px}
 #contrast{padding:12px 14px;background:#eff5fc;color:#294362;border-radius:8px;margin-top:13px}
@@ -253,8 +284,14 @@ tr.ours{background:#e3f5f1;color:#045752;font-weight:650}
 <main>
 <header><div class="tag">FLEXED &nbsp; / &nbsp; V8 &nbsp; · &nbsp; 2026-12-14</div>
 <h1>机器人把等待时间用在了哪里？</h1>
-<p>真实 GPT-6.1 Terra medium 与软件仿真。第六组里机器人根据条件换了顺序。第七组里一次首问超时直接导致任务失败。现有数据还不能证明整项用时能稳定减少 20%，也不能排除成功率下降。</p>
+<p>真实 GPT-6.1 Terra medium 与软件仿真。第六组展示了根据条件主动改序。第八组用时短，但合问由 GPT 自己提出。第七组和第九组各有一次首问失效。现有数据还不能证明整项用时能稳定减少 20%，也不能排除成功率下降。</p>
 <div class="summary" id="overview"></div></header>
+<section id="studies">
+<h2>九组开发结果</h2>
+<p class="muted">每格显示通过数 / 实跑数和平均受限秒数。失败计 300 秒。最后一列只统计 FlexED 真正改变的回合。横线表示该组未设置此对照。</p>
+<div class="scroll"><table><thead><tr><th>任务</th><th>原版 GPT</th><th>共同优化</th><th>TypeFly</th><th>SRDrone</th><th>FlexED</th><th>实际改序</th></tr></thead><tbody id="matrix"></tbody></table></div>
+<p class="footnote" id="use"></p>
+</section>
 <nav id="groups" aria-label="选择开发实验"></nav>
 <section>
 <div class="actions"><h2 id="scope"></h2><label>用时口径<select id="measure"><option value="cap">失败计 300 秒</option><option value="time">实际用时</option><option value="3">每问 3 秒 · 模拟</option><option value="6">每问 6 秒 · 模拟</option><option value="12">每问 12 秒 · 模拟</option><option value="30">每问 30 秒 · 模拟</option></select></label></div>
@@ -263,26 +300,44 @@ tr.ours{background:#e3f5f1;color:#045752;font-weight:650}
 <p id="contrast" aria-live="polite"></p><div class="footnote" id="basis"></div>
 </section>
 <section><div class="actions"><h2>单项实测时间线</h2><label>任务<select id="task"></select></label></div>
+<p id="contribution" class="description"></p>
 <div class="legend"><span style="--c:#4172b8">模型请求</span><span style="--c:#148573">移动</span><span style="--c:#d98b24">拍照</span><span style="--c:#c8553e">服务异常</span></div>
 <div class="scroll"><div class="chart" id="graph"></div></div>
 <p class="footnote">上排是服务时间，下排是实际动作。上下对齐的时段表示同时进行。留白包括请求准备和本地执行。指向色块可看起止时间，极短动作保留最小可见宽度。横轴单位为秒。</p>
 <div class="scroll"><table><thead><tr><th>方法</th><th>交付</th><th>实际秒</th><th>受限秒</th><th>阻塞秒</th><th>请求数</th><th>多图合答次数</th></tr></thead><tbody id="detail"></tbody></table></div></section>
-<footer>七组是开发过程中不同的实现版本，保留全部失败，不能直接合并排名。共同优化使用和 FlexED 相同的扩展回复格式，关闭调度。TypeFly 和 SRDrone 适配了相同相机与 GPT 视觉接口。多图合答表示一次回复中至少两项新记录绑定不同照片。所有统计均在本地生成，无网络请求。</footer>
+<footer>九组采用开发过程中不同的实现版本，保留全部失败，不能直接合并排名。共同优化与对应组的 FlexED 共用扩展回复格式，关闭调度。第九组两边均使用 GPT 原版提示。TypeFly 和 SRDrone 适配了相同相机与 GPT 视觉接口。多图合答表示一次回复中至少两项新记录绑定不同照片。所有统计均在本地生成，无网络请求。</footer>
 </main>
 <script>
 const data=__DATA__;
 const by=id=>document.getElementById(id), methods=Object.keys(data.names);
-const labels={move:"移动",photo:"拍照",request:"模型请求",timeout:"服务异常"};
+const labels={move:"移动",photo:"拍照",request:"模型请求","service-error":"回包异常"};
 const num=x=>Number(x).toFixed(2);
 const mean=(rs,fn)=>rs.reduce((s,r)=>s+fn(r),0)/rs.length;
 const keys=Object.keys(data.groups).sort();
-let selected="07";
+let selected="09";
 let all=keys.flatMap(k=>Object.values(data.groups[k].tasks).flatMap(t=>Object.values(t.rows)));
 let closed=all.filter(Boolean);
 by("overview").innerHTML=[[keys.length,"组开发对照"],[closed.length,"个封存回合"],[all.length-closed.length,"个未启动"],[data.accounting.development,"次对照请求"],[data.accounting.calibration,"次标定请求"],[data.accounting.service_errors,"次服务异常"]].map(r=>"<span><b>"+r[0]+"</b>"+r[1]+"</span>").join("");
 const row=(m,cells)=>'<tr class="'+(m==="flexed"?"ours":"")+'"><td>'+data.names[m]+"</td>"+cells.map(v=>"<td>"+v+"</td>").join("")+"</tr>";
+function indexTable(){
+ const flex=keys.flatMap(k=>Object.values(data.groups[k].tasks).map(t=>t.rows.flexed)).filter(Boolean);
+ const changed=flex.filter(r=>r.change!=="none");
+ by("use").textContent=flex.length+" 个 FlexED 回合中，"+changed.length+" 个改序，其中 "+changed.filter(r=>r.ok).length+" 个成功。"+flex.filter(r=>r.early).length+" 个成功回合采用了共 "+flex.reduce((s,r)=>s+r.early,0)+" 张提前取得的照片。第 02 组 SRDrone 少一个未启动位置。选择下方组别可查原始用时和时间线。";
+ by("matrix").innerHTML=keys.map(k=>{
+   const g=data.groups[k], tasks=Object.values(g.tasks);
+   const same=tasks.filter(t=>t.rows.flexed?.change&&t.rows.flexed.change!=="none").length;
+   const cells=methods.map(m=>{
+     const rows=tasks.map(t=>t.rows[m]).filter(Boolean);
+     if(!rows.length)return "<td>—</td>";
+     const n=rows.filter(r=>r.ok).length;
+     return '<td><small class="'+(n===rows.length?"":"fail")+'">'+n+"/"+rows.length+"</small>"+num(mean(rows,r=>r.cap))+"</td>";
+   }).join("");
+   return '<tr class="'+(selected===k?"current":"")+'"><td>'+k+" "+g.title+"</td>"+cells+"<td>"+same+"/"+tasks.length+"</td></tr>";
+ }).join("");
+}
 function choose(k){
  selected=k;
+ indexTable();
  const group=data.groups[k];
  by("scope").textContent=k+" · "+group.scope;
  by("note").textContent=group.note;
@@ -306,11 +361,17 @@ function aggregate(){
   return row(m,[wins===rs.length?ratio:'<span class="fail">'+ratio+'</span>',num(cost),num(mean(rs,x=>x.wait)),String(+mean(rs,x=>x.calls).toFixed(2)),num(mean(rs,x=>x.overlap)),rs.reduce((s,x)=>s+x.early,0)]);
  }).join("");
  const m=values.original?"original":"common",v=values[m]-values.flexed;
- by("contrast").textContent="按所选口径，FlexED 比"+data.names[m]+(v>0?"少用":"多用")+num(Math.abs(v))+" 秒（"+num(Math.abs(v)*100/values[m])+"%）。"+(selected==="06"?"这组实际时差中，平均约 8.48 秒来自服务总时长不同。":selected==="07"?"超时发生在任务首次提案之前，保留在该组结果内。":"");
+ by("contrast").textContent="按所选口径，FlexED 比"+data.names[m]+(v>0?"少用":"多用")+num(Math.abs(v))+" 秒（"+num(Math.abs(v)*100/values[m])+"%）。"+(selected==="06"?"这组实际时差中，平均约 8.48 秒来自服务总时长不同。":selected==="07"?"超时发生在任务首次提案之前，保留在该组结果内。":selected==="08"?"两项均由 GPT 自行发起移动，没有调度器干预。":selected==="09"?"实际秒数较短包含一次提前失败，必须同时查看成功率和受限时间。":"");
  by("basis").textContent=(simulated?"模拟只更改第三列。成功任务沿原有动作顺序替换服务时长，失败仍计 300 秒，不能推断另一条路线的实际结果。":mode==="cap"?"受限用时保留全部失败，每次失败按 300 秒计。":"实际用时包含失败前花费的时间，快速失败也可能拉低均值。")+" 阻塞、请求和重叠取实测均值，采用数为总数。分母不同时不能直接排名。";
 }
 function chart(){
  const task=data.groups[selected].tasks[by("task").value];
+ const r=task.rows.flexed;
+ const meanings={"advance":"等待判断时开始转向","early-turn":"提前回到规定终点","defer":"推迟尚未发送的判读，再用两张照片合问","release":"收到许可后直接执行已有提案，跳过一次移动决策","joint-after-move":"收到许可后带着原图到终点，再合问两项","joint-unfulfilled":"尝试合问，两项未全部得到答复","none":"未额外改序"};
+ const changes=r?[...new Set(r.change.split("|").map(k=>meanings[k]||"未归因"))].join("，"):"未启动";
+ const branch=r&&r.route==="G"?"先去必查侧，条件成立时再回访。":r&&r.route==="P"?"先取条件侧材料，获准后再判读。":"";
+ const use=r&&r.early?"最终报告采用 "+r.early+" 张等待期间拍摄的照片。":r&&r.change==="none"&&r.multi?"合问出自 GPT 自己的决定。":r&&!r.ok?"该项没有通过完整验收。":"";
+ by("contribution").textContent="FlexED "+changes+"。"+branch+use;
  const max=Math.max(...Object.values(task.rows).filter(Boolean).map(x=>x.time));
  const axis=Math.max(5,Math.ceil(max/5)*5);
  let html='<div class="lane axis"><span></span><div class="ticks">'+Array.from({length:6},(_,i)=>"<span>"+i*axis/5+"</span>").join("")+"</div><span></span></div>";

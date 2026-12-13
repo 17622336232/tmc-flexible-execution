@@ -14,7 +14,7 @@ from time import monotonic
 from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json,write_json
 from experiments.flexible_execution.adapters.original_controller import upstream
-from .evidence import Ledger,Photo,HEADINGS,heading,inspect_contract
+from .evidence import Ledger,Photo,HEADINGS,heading,inspect_contract,pending_mentions
 from .room_policy import select,next_check,deferred_at_receipt
 from .release import propose as after_receipt,price_offer
 from .prompts import ADDENDUM
@@ -52,6 +52,10 @@ class Increment:
 "action":{"type":"submit"},"records":[本次新记录],"report":{"outcome":"accepted","include_verified":true}。
 此写法只对已完整解决的要求有效。终态未到仍须移动，允许给出到位才提交的上述报告。发现疑问请保留普通检查能力。
 """)
+        if settings.get("native_memory"):
+            if settings.get("compact") or settings.get("register_early"):
+                raise ValueError("Native memory contrast requires the unmodified system text")
+            self.prompt=self.original_prompt
         self.held=None
         self.prices=defaultdict(list)
         self.signature=sha256(task.encode()).hexdigest()
@@ -278,6 +282,13 @@ class Increment:
         self.log("service-return",step=step,accepted=accepted,origin=view,actual=actual,
                  conflicts=sorted(ledger.conflict),receipt_clock=arrive,
                  remaining=[q.name for q in self.contract.remaining(ledger.facts)])
+        if (self.settings.get("native_memory") and step==1 and len(ledger.receipts)==1
+                and len(ledger.photos)==1 and actual==view and not ledger.unbound and not ledger.conflict):
+            mentioned=pending_mentions(self.contract,ledger.facts,decision,set(accepted)-before,view)
+            if mentioned:
+                ledger.offers.update(mentioned)
+                self.log("memory-proposal",step=step,fields=sorted(w.name for w in mentioned),
+                         origin=view,source=payload["current_image_id"])
         if joint:
             sources=[joint["source"],payload["current_image_id"]]
             obtained=[key for key,source in zip(joint["items"],sources)
@@ -291,7 +302,15 @@ class Increment:
                 if (joint["items"][0] not in obtained and actual==view and not ledger.unbound
                         and self.version()==epoch and not ledger.conflict):
                     self.log("mixed-recover",step=step,origin=joint["origin"])
+                    self.receipt_overhead.append(monotonic()-arrive)
                     return {**decision,"action":{"type":"move","goal":self.goal(joint["origin"])}},None
+                if (joint.get("terminal_pair") and actual==view and not ledger.unbound
+                        and self.version()==epoch and not ledger.conflict):
+                    self.log("mixed-recover",step=step,origin=view)
+                    # Only the destination field is missing. Keep the verified
+                    # source and require a fresh destination frame.
+                    self.receipt_overhead.append(monotonic()-arrive)
+                    return {**decision,"action":{"type":"observe"}},None
         action=decision.get("action") or {}
         report=decision.get("report")
         kind=action.get("type")
@@ -323,6 +342,8 @@ class Increment:
                     dest=candidate["tail"]["target"]
                     self.joint_intent=dict(items=candidate["allowed_pair"],origin=view,destination=dest,
                                            source=candidate["source"],digest=candidate["source_hash"])
+                    if candidate.get("terminal_pair"):
+                        self.joint_intent["terminal_pair"]=True
                     self.receipt_overhead.append(duration)
                     self.log("mixed-move",step=step,**self.joint_intent)
                     return {**decision,"action":{"type":"move","goal":self.goal(dest)}},None

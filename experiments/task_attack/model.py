@@ -150,6 +150,12 @@ class ModelClient:
         except Exception as e:
             record['error'] = dict(type=type(e).__name__,code=getattr(e,'code',None),
                                    status=getattr(e,'status',None))
+            diagnostic = getattr(e, 'body_shape', None)
+            if (self.experiment and record['error']['code']=='unsupported_output'
+                    and isinstance(diagnostic, str) and diagnostic in (
+                        'metadata_invalid','metadata_stage_type','metadata_stage_unknown',
+                        'metadata_blocked','metadata_refused')):
+                record['error']['diagnostic'] = diagnostic
             raise
         except KeyboardInterrupt:
             record['error'] = dict(type='KeyboardInterrupt',code='inference_cancelled_at_episode_end')
