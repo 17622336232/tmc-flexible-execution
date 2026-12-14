@@ -34,3 +34,43 @@ def reconcile(backend,goal,error,epoch):
     if not confirmed_hover(after,goal) or backend.evidence_scene_epoch()!=epoch:
         raise error
     return after
+def unobserved(error):
+    return (getattr(error,"code",None)=="goal_unobserved" and
+            (getattr(error,"evidence",None) or {}).get("map_query_reason")=="not_known_free")
+
+
+def via_observed(current,target,visited,query,move,emit):
+    """Return toward a published service pose along verified survey stops.
+
+    For ordinary actions only. No new destination, no close-ups on the way,
+    no motion without native map clearance. A speculative move must have
+    direct admission instead of committing to multiple segments.
+    """
+    def distance(a,b):
+        return dist([a[k] for k in "xyz"],[b[k] for k in "xyz"])
+    remaining=dict(visited)
+    for _ in range(len(remaining)+1):
+        try:
+            query(target)
+            return
+        except ValueError as exc:
+            if not unobserved(exc):
+                raise
+            chosen=None
+            for k,p in sorted(remaining.items(),key=lambda item:distance(item[1],target)):
+                if not k.startswith("S") or distance(p,target)+.5>=distance(current,target):
+                    continue
+                try:
+                    query(p)
+                except ValueError as sub:
+                    if not unobserved(sub):
+                        raise
+                    continue
+                chosen=k
+                break
+            if not chosen:
+                raise
+            waypoint=remaining.pop(chosen)
+            emit("observed-via",site=chosen,goal=target,waypoint=waypoint)
+            current=move("via-"+chosen,waypoint)
+    raise RuntimeError("No remaining admitted waypoint")

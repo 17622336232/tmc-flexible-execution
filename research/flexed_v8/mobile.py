@@ -27,15 +27,20 @@ def field(site):
     return "cracked" if site.startswith("S") else "asset_id"
 
 
-def proposal(work, sites):
+def proposal(work, sites, released=()):
     """Only accept a closed list from a real reply that covers the published scope."""
     if not isinstance(work,dict) or work.get("detail_if")!="cracked" or work.get("finish")!="H":
         return ()
     sweep=work.get("sweep")
-    if (not isinstance(sweep,list) or len(sweep)!=len(sites) or
-            not all(type(k) is str for k in sweep) or set(sweep)!=set(sites)):
+    if (not isinstance(sweep,list) or not all(type(k) is str for k in sweep)
+            or len(sweep)!=len(set(sweep))):
         return ()
-    return tuple(sweep)
+    # A controller may restate an already released detail in a later
+    # proposal. D does not replace S and this field never creates release.
+    extras=set(sweep)-set(sites)
+    if extras-set(released) or set(sweep)-extras!=set(sites):
+        return ()
+    return tuple(k for k in sweep if k in sites)
 
 
 def fields_in(row, sites):
@@ -106,7 +111,8 @@ class Ledger:
         """shown maps only image ids attached to this request to measured metadata."""
         work=reply.get("work") if isinstance(reply,dict) else None
         if work is not None:
-            self.offer=proposal(work,self.sites)
+            allowed=[detail(k) for k in self.sites if self.permits(detail(k))]
+            self.offer=proposal(work,self.sites,allowed)
         old=self.facts
         accepted=[]
         for row in claims(reply):
@@ -170,6 +176,7 @@ class Costs:
         self.feedback=[]
         self.prior=history
         self.cache={}
+        self.read_cache={}
 
     def update(self,a,b,seconds,photo=None):
         if a!=b and seconds>0:
@@ -186,15 +193,31 @@ class Costs:
             support=self.home if b=="H" else self.legs
             # Median intercept after a unit-slope local distance correction.
             near=sorted(support,key=lambda pair:abs(meters-pair[0]))[:3]
-            self.cache[a,b]=max(0.,median(t+meters-d for d,t in near))
+            price=max(0.,median(t+meters-d for d,t in near))
+            if self.prior.get("leg_span") and "H" not in (a,b):
+                # A distant recheck can require several stops. Price the
+                # transfer as a sequence of calibrated, shorter legs.
+                from math import ceil
+                steps=max(1,ceil(meters/self.prior["leg_span"]))
+                if steps>1:
+                    piece=meters/steps
+                    local=sorted(self.legs,key=lambda v:abs(v[0]-piece))[:3]
+                    price=max(price,steps*median(t+piece-d for d,t in local))
+            self.cache[a,b]=price
         return self.cache[a,b]
 
     def estimate(self,k,images):
+        # One branch expansion prices the same skill many times. Feedback
+        # is append-only, so a new receipt invalidates all earlier prices.
+        tag=k[0],images,len(self.feedback)
+        if tag in self.read_cache:
+            return self.read_cache[tag]
         rows=[r["duration"] for r in self.prior["service"] if r["ok"] and r["n"]==images]
         if not rows:
             rows=[r["duration"] for r in self.prior["service"] if r["ok"]]
         live=[t for source,t in self.feedback if source.startswith(k[0])]
-        return median(rows) if not live else (median(rows)*3+sum(live))/(3+len(live))
+        self.read_cache[tag]=median(rows) if not live else (median(rows)*3+sum(live))/(3+len(live))
+        return self.read_cache[tag]
 
 
 def certificate(s, next_site, costs, options):
@@ -205,6 +228,9 @@ def certificate(s, next_site, costs, options):
     reserved recapture and read. A service outage or repeated unreadability
     remains a failure, never a promised successful reply.
     """
+    if options.get("inbound_recourse"):
+        from .inbound import capacity
+        return capacity(s,next_site,options)
     remaining=s.work()
     if (not s.order or s.at not in remaining or next_site not in remaining or
             next_site==s.at or next_site=="H" or min(s.motion_left,s.sends,s.remaining)<0):
@@ -284,7 +310,25 @@ def histories(s,costs,options):
     # Older missed replies expand a probability interval. The duration rank
     # used in sensitivity is a scenario, not a label for the current request.
     live=[(t,v) for k,t,v in past.get("row_returns",[]) if k==s.at[0] and t>s.age]
+    rows_here=[r for r in past.get("mobile",[]) if r["role"]==s.at[0] and r["duration"]>s.age]
+    if any(r["status"] not in ("complete","timeout") for r in rows_here):
+        return {}
+    # The first mobile scene confounds image count with position. Keep
+    # the observed joint reply/clock as an additional role-level stress
+    # only. Do not infer a site's label from the number of attachments.
+    if rows_here:
+        live=[(r["duration"],r["outcome"]) for r in rows_here if r["status"]=="complete"]
     groups=windows(alive,n=options["resamples"],minimum=options["min_rows"])
+    if options.get("observed_speed"):
+        times=[d for k,d in costs.feedback if k[0]==s.at[0]]
+        if times:
+            # Only earlier completed readings enter the clock update. A
+            # change in current conditions creates an *extra* stress group.
+            med=median(v["duration"] for v in matched)
+            factor=(3*med+sum(times))/((3+len(times))*med)
+            scaled=[Sample(r.key+"-local",r.block,r.duration*factor,()) for r in rows if r.duration*factor>s.age]
+            if len(scaled)>=options["min_rows"]:
+                groups["local-speed"]=scaled
     estimates={}
     for group,samples in groups.items():
         if not s.at.startswith("S"):
@@ -297,20 +341,33 @@ def histories(s,costs,options):
     if s.at.startswith("S"):
         for label,direction in (("slow-positive",True),("fast-positive",False)):
             ordered=sorted(alive,key=lambda r:r.duration,reverse=direction)
-            estimates[label]=[Sample(r.key+label,r.block,r.duration,(i<hi*len(ordered),))
-                              for i,r in enumerate(ordered)]
+            if options.get("fractional_mass"):
+                # A split atom is required whenever p*n is not integral.
+                # Rounding 73/143 upward in a group of four assigned 3/4
+                # of its mass to positives and exceeded the stress bound.
+                coupled=[]
+                for i,r in enumerate(ordered):
+                    fraction=min(1.,max(0.,hi*len(ordered)-i))
+                    for v,weight in ((True,fraction),(False,1-fraction)):
+                        if weight>0:
+                            coupled.append(Sample(r.key+label+str(v),r.block,r.duration,(v,),weight=weight))
+                estimates[label]=coupled
+            else:
+                estimates[label]=[Sample(r.key+label,r.block,r.duration,(i<hi*len(ordered),))
+                                  for i,r in enumerate(ordered)]
     if len(live)>=options["min_rows"]:
         estimates["mobile-observed"]=[Sample("row"+str(i),"row",t,(v,)) for i,(t,v) in enumerate(live)]
     return estimates
 
 
-def future(s,costs,target,mode,duration,positive,future_faults=()):
+def future(s,costs,target,mode,duration,positive,future_faults=(),options=None):
     """Cost to delivery. All later reads are sequential in this local comparison.
 
     The next cabinet is obligatory. If the pending gate turns positive, recover
     now (backtrack) or serve the released close-up on the inbound sweep (defer).
     All later surveys, outstanding details and the home leg are charged.
     """
+    options=options or {}
     photo=median(costs.shots)
     wait=max(0.,duration-s.age)
     todo=[k for k in s.work() if k!=s.at]
@@ -334,11 +391,26 @@ def future(s,costs,target,mode,duration,positive,future_faults=()):
         if k in future_faults:
             route.append(detail(k))
     if debt and late:
-        route.append(debt)
+        if options.get("suffix_consistent"):
+            # The just-released detail is newer than earlier deferred work.
+            # Keep the committed visit first, then apply State.work's order.
+            older={k for k in todo if k.startswith("D")}
+            pos=next((i for i,k in enumerate(route) if i>0 and k in older),len(route))
+            route.insert(pos,debt)
+        else:
+            route.append(debt)
+    last_read=0.
     for k in route:
         step=costs.travel(at,k)
         motion+=step
-        t+=step+(0 if k==prepared else photo)+costs.estimate(k,s.images)
+        physical=step+(0 if k==prepared else photo)
+        read=costs.estimate(k,s.images)
+        t+=physical+read
+        if options.get("overlap_known") and at.startswith("D") and last_read:
+            # D's result is a reading, not the permission for the next job.
+            # Credit overlap only for the already released portion of this suffix.
+            t-=min(physical,max(0.,last_read-options["compute_ms"]/1000))
+        last_read=read
         at=k
     t+=costs.travel(at,"H")+photo+costs.estimate("H",s.images)
     motion+=costs.travel(at,"H")
@@ -374,6 +446,12 @@ def select(s,costs,options,method="flexed"):
     tail=tuple(k for k in targets if k.startswith("S"))
     deltas={}
     base={}
+    local=[v for v in costs.prior.get("mobile",[]) if v["role"]==s.at[0]
+           and v["n"]==s.images and v["duration"]>s.age]
+    # Timing out *this same already sent job* fails both policies. A timeout
+    # is not a cheap usable reply, nor does it reveal any missing outcome.
+    outage=max(costs.prior["entry_outage"],sum(v["status"]=="timeout" for v in local)/max(1,len(local)))
+    answer.update(mobile_timing_support=len(local),shared_failure_stress=outage)
     def price(mode,r):
         positive=bool(r.outcome and r.outcome[0])
         key=mode,positive
@@ -384,8 +462,8 @@ def select(s,costs,options,method="flexed"):
             anchors=[]
             for truth in product((False,True),repeat=len(tail)):
                 active=tuple(k for k,v in zip(tail,truth) if v)
-                a=future(s,costs,target,"wait",s.age,positive,active)
-                b=future(s,costs,target,mode,s.age,positive,active)
+                a=future(s,costs,target,"wait",s.age,positive,active,options)
+                b=future(s,costs,target,mode,s.age,positive,active,options)
                 anchors.append(a[0])
                 dt.append((b[0]-a[0],max(a[0],b[0]),max(a[1],b[1])))
             base[positive]=max(anchors)
@@ -398,7 +476,6 @@ def select(s,costs,options,method="flexed"):
         # cancels only under the explicitly checked time and motion limits.
         overlap=0 if mode=="wait" else min(remaining,costs.travel(s.at,target)+median(costs.shots))
         t=base[positive]+remaining+diff-overlap
-        outage=costs.prior["entry_outage"]
         amount=(1-outage)*t+outage*s.remaining
         return Price(amount,amount,outage,outage)
     result=choose("wait",modes,groups,price,margin=options["margin"],max_risk=0.,

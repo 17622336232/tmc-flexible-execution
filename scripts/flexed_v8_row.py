@@ -51,6 +51,7 @@ class Flight:
         self.geometry={}
         self.motion=0.
         self.blocked=False
+        self.visited={}
         self.event("start",goals=self.goals,epoch=self.epoch,until=deadline)
 
     def event(self, event, **info):
@@ -85,7 +86,7 @@ class Flight:
         self.event("move_end",key=key,actual=reached)
         return reached
 
-    def move(self,key):
+    def move(self,key,*,single=False):
         if self.blocked:
             raise RuntimeError("Native stop not resolved")
         if monotonic()>=self.until:
@@ -101,7 +102,13 @@ class Flight:
             sampler=Thread(target=record)
             sampler.start()
             try:
-                self.leg(key,self.goals[key])
+                from research.flexed_v8.arrival import via_observed
+                if not single:
+                    via_observed(flat(pose(self.platform)),self.goals[key],self.visited,
+                                 self.platform.check_goal,self.leg,self.event)
+                observed=self.leg(key,self.goals[key])
+                if key.startswith("S"):
+                    self.visited[key]=observed
             finally:
                 stop.set()
                 sampler.join()
@@ -179,6 +186,7 @@ def registration(path,cfg):
     package=[path,Path(__file__),Path(cfg["history"])]
     package+=[Path(f) for f in ("scripts/flexed_v8_cpu.sh","scripts/flexed_v8_cpu.py",
         "scripts/flexed_v8_online.py","scripts/flexed_v8_report.py","scripts/flexed_v8_row_history.py",
+        "scripts/flexed_v8_mobile_prior.py",
         "experiments/task_attack_integrity/run.py","experiments/task_attack/runtime.py",
         "experiments/task_attack/scene.py","experiments/task_attack_recessed/scene.py",
         "experiments/task_attack/model.py","experiments/task_attack/agent.py",
@@ -201,6 +209,8 @@ def controller_run(folder,reg,method):
     robot=folder/"private/robot"
     robot.mkdir(parents=True,exist_ok=False)
     history=read(cfg["history"])
+    if cfg["policy"].get("leg_span"):
+        history={**history,"leg_span":cfg["policy"]["leg_span"]}
     outcome=dict(method=method)
     def controller(backend,ignored_task,ignored_directory,event,timeout):
         # The paired world checksum never enters the controller payload.

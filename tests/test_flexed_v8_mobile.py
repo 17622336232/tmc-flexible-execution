@@ -107,14 +107,14 @@ class Flight:
         self.until=monotonic()+540
         self.frames={}
         self.geometry={}
-        self.platform=SimpleNamespace(adapter=self,evidence_scene_epoch=lambda:"v")
+        self.platform=SimpleNamespace(adapter=self,evidence_scene_epoch=lambda:"v",check_goal=lambda g:True)
         self.route=[]
 
     def snapshot(self):
         v=MAP[self.active]
         return dict(position={k:v[k] for k in "xyz"},yaw=v["yaw"])
 
-    def move(self,k):
+    def move(self,k,*,single=False):
         self.active=k
         self.route.append(k)
 
@@ -236,3 +236,81 @@ class Stop(unittest.TestCase):
         self.assertEqual(log,[])
         self.assertEqual(reconcile(simulator,goal,RuntimeError(NEAR_STOP),"v"),pose)
         self.assertEqual(log,[goal])
+class Retest(unittest.TestCase):
+    def test_released_detail_does_not_erase_a_complete_plan(self):
+        l=Ledger(SITES,"v")
+        extra=dict(WORK,sweep=["S2","S1","D1","S3"])
+        l.accept(dict(work=extra),{},1)
+        self.assertEqual(l.offer,())
+        l.accept(dict(records=[record("S1",True)]),{"onboard_0001":meta("S1",1)},2)
+        l.accept(dict(work=extra),{},3)
+        self.assertEqual(l.offer,("S2","S1","S3"))
+        self.assertIn("D1",[x.name for x in l.outstanding])
+        for sweep in (["S1","S2","D1"],["S1","S2","S3","D2"],["D1","S2","S2","S1","S3"]):
+            l.accept(dict(work=dict(WORK,sweep=sweep)),{},4)
+            self.assertFalse(l.offer)
+
+    def test_small_sample_mass(self):
+        for size in range(4,10):
+            state=State(SITES,{},"S3",.01,510,6,4,130)
+            rows=[dict(key=str(i),n=4,block=str(i//2),ok=True,phase="continuation",duration=i+2.)
+                  for i in range(size)]
+            q=histories(state,Costs(MAP,dict(SOURCE,service=rows)),dict(OPT,fractional_mass=True))
+            for name in ("fast-positive","slow-positive"):
+                mass=sum(r.weight for r in q[name])
+                self.assertAlmostEqual(mass,size)
+                self.assertAlmostEqual(sum(r.weight for r in q[name] if r.outcome[0])/mass,73/143)
+
+    def test_debt_order_matches_after_next_read(self):
+        from research.flexed_v8.mobile import future
+        s=State(SITES,{"S1":True,"S2":True},"S3",0.,500,6,3,135.)
+        path=future(s,Costs(MAP,SOURCE),"D2","defer",5.,True,options=dict(suffix_consistent=True))[2]
+        self.assertEqual(path,["D2","D3","D1"])
+
+    def test_intermediate_never_an_unreleased_detail_or_an_obstacle(self):
+        from research.flexed_v8.arrival import via_observed
+        current=[MAP["S3"]]
+        stops=[]
+        def check(p):
+            if abs(p["x"]-current[0]["x"])>2.1:
+                exc=ValueError("outside")
+                exc.code="goal_unobserved"
+                exc.evidence={"map_query_reason":"not_known_free"}
+                raise exc
+        def step(k,p):
+            stops.append(k)
+            current[0]=p
+            return p
+        via_observed(current[0],MAP["D1"],MAP,check,step,lambda *a,**kw:None)
+        self.assertEqual(stops,["via-S2"])
+        def obstacle(p):
+            raise ValueError("not free")
+        self.assertRaises(ValueError,via_observed,MAP["S3"],MAP["D1"],MAP,obstacle,step,print)
+        self.assertEqual(stops,["via-S2"])
+class RecordReplies(Replies):
+    def request(self,prompt,data,images):
+        r=super().request(prompt,data,images)
+        if self.calls==2:
+            r["action"]=dict(type="record")
+        return r
+
+
+class Capture(unittest.TestCase):
+    def test_only_record_retains_held_first_exposure(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            flight=Flight(root/"raw")
+            robot=control.RowRobot(flight,SOURCE,CFG,root)
+            flags=dict(OPT,fractional_mass=True,suffix_consistent=True,overlap_known=True)
+            with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="Scripted test")):
+                output,stats=control.run(robot,CFG["instruction"],root,lambda *a,**k:None,540,
+                    model=RecordReplies("flexed"),trace=Timeline(root/"timeline.jsonl"),method="flexed",
+                    settings=dict(CFG,policy=flags),started=monotonic())
+            self.assertEqual(output["outcome"],"accepted")
+            s2=[row for row in output["records"] if row["object_id"]=="S2"][0]
+            self.assertEqual([v["key"] for v in flight.frames.values()].count("S2"),1)
+            photo=read(root/(s2["evidence_image_id"]+".json"))
+            held=next(v for v in lines(root/"scheduler.jsonl") if v["event"]=="retain-on-record")
+            self.assertEqual(photo["exposure"],held["exposure"])
+            self.assertLess(photo["received"],held["t"])
+            self.assertEqual(stats["calls"],5)

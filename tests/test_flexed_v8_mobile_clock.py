@@ -40,3 +40,43 @@ class Timing(unittest.TestCase):
         table=Path("docs/FLEXED_V8_ROW_METRICS.csv")
         if table.exists():
             self.assertTrue(check_csv(table))
+class LongRow(unittest.TestCase):
+    def test_all_joint_assignments_and_clock_edges(self):
+        from scripts.flexed_v8_mobile_limits import limits,CFG
+        audit=limits(read(CFG)["policy"])
+        self.assertEqual(audit["decisions"],612)
+        self.assertEqual(audit["lost"]+audit["unsafe"],0)
+        self.assertEqual(audit["individual_false_positive"],75)
+
+    def test_handoff_has_to_check_a_late_positive(self):
+        from research.flexed_v8.inbound import capacity,tail_order
+        from research.flexed_v8.mobile import State
+        o=tuple("S%d"%i for i in range(1,7))
+        opt=read("config/flexed_v8_mobile_04.json")["policy"]
+        s=State(o,{},"S1",0.,708.,12,2,210.)
+        self.assertFalse(capacity(s,"S2",opt)["ok"])
+        self.assertFalse(capacity(s,"D1",opt)["ok"])
+        self.assertRaises(ValueError,tail_order,s,{"S1":True},())
+        # One negative receipt and one less outstanding shell can free
+        # enough time. Unknowns are never counted as negatives.
+        n=State(o,{"S1":False},"S2",0.,692.,11,3,210.)
+        self.assertTrue(capacity(n,"S3",opt)["ok"])
+        b=State(o,{"S1":True},"S2",0.,692.,11,3,210.)
+        self.assertFalse(capacity(b,"S3",opt)["ok"])
+        self.assertEqual(tail_order(s,{k:True for k in o},()),tuple("D%d"%i for i in range(6,0,-1)))
+
+    def test_post_positive_action_needs_actual_reply(self):
+        from research.flexed_v8.mobile import Ledger
+        from research.flexed_v8.mobile_execution import unique_closeup
+        ledger=Ledger(("S1","S2"),"v")
+        before={}
+        ledger.offer=("S1","S2")
+        reply=dict(action={"type":"record"})
+        self.assertIsNone(unique_closeup(ledger,ledger.offer,before,"S1","a",reply))
+        ledger.rows={"S1":dict(object_id="S1",facts={"cracked":True},evidence_image_id="a")}
+        self.assertIsNone(unique_closeup(ledger,ledger.offer,before,"S1","a",reply))
+        ledger.rows["S2"]=dict(object_id="S2",facts={"cracked":False},evidence_image_id="b")
+        self.assertEqual(unique_closeup(ledger,ledger.offer,before,"S1","a",reply),"D1")
+        self.assertIsNone(unique_closeup(ledger,(),before,"S1","a",reply))
+        self.assertIsNone(unique_closeup(ledger,ledger.offer,before,"S1","b",reply))
+        self.assertIsNone(unique_closeup(ledger,ledger.offer,before,"S1","a",dict(action=dict(type="observe"))))

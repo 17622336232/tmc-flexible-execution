@@ -1,0 +1,96 @@
+"""Add completed mobile observations to an earlier prior, never open a referee file."""
+from argparse import ArgumentParser
+from collections import Counter
+from pathlib import Path
+from statistics import median
+
+from research.flexed_v8.history import digest
+from research.flexed_v8.referee import read,lines
+from scripts.flexed_v8_row_history import BASE,flight_history
+from scripts.flexed_v8_diagnostics import write
+from scripts.flexed_v8_report import check_attempts
+
+
+def prior(groups,calibrations):
+    path=BASE/"row-history-01.json"
+    h=read(path)
+    h["sources"][str(path)]=digest(path)
+    mobile=[]
+    seen=set()
+    clock_files=[BASE/c/"simulation/private/robot/flight.jsonl" for c in calibrations]
+    for group in groups:
+        directory=BASE/group
+        cfg=read(directory/"registration.json")["config"]
+        for method in cfg["order"]:
+            f=directory/method
+            if not f.exists():
+                continue
+            if not (f/"digests.json").is_file():
+                raise ValueError("No unfinished trials in the historical profile")
+            robot=f/"private/robot"
+            flight=f/"private/flight/flight.jsonl"
+            clock_files.append(flight)
+            receipts=lines(robot/"model_calls.jsonl")
+            sends=lines(robot/"sends.jsonl")
+            check_attempts(sends,receipts,cfg["per_arm"])
+            for file in (robot/"sends.jsonl",robot/"model_calls.jsonl",robot/"scheduler.jsonl"):
+                if digest(file)!=read(f/"digests.json")[str(file.relative_to(f))]:
+                    raise ValueError("Historical dispatch changed")
+                h["sources"][str(file)]=digest(file)
+            # Use only observations on ordinary controller turns for a
+            # forecast of its own next response. No site index enters the sample.
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed"):
+                continue
+            seen_keys=set()
+            for call in receipts:
+                if call.get("error") and call["error"].get("code")!="timeout":
+                    raise ValueError("Unresolved service error in mobile history")
+                num=call["logical_job_attempt"]
+                token=(group,method,num)
+                if token in seen:
+                    raise ValueError("Duplicate observation")
+                seen.add(token)
+                data=call["input"]
+                key=data["geometry"]["station"]
+                if not key or key[0] not in ("S","D") or key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                attached=data["current_image_id"]
+                meta=read(robot/(attached+".json"))
+                if meta["key"]!=key or meta["sha256"]!=call["image_sha256"][-1]:
+                    raise ValueError("Historical attachment mismatch")
+                duration=call["return_monotonic_seconds"]-call["dispatched_monotonic_seconds"]
+                rows=(call.get("output") or {}).get("records") or []
+                # Non-report and repeated mentions do not create new triggers.
+                outcome=None
+                for row in rows:
+                    if row.get("evidence_image_id")!=attached or row.get("object_id")!="S"+key[1:]:
+                        continue
+                    facts=row.get("facts") or {}
+                    if key[0]=="S" and type(facts.get("cracked")) is bool:
+                        outcome=facts["cracked"]
+                    if key[0]=="D" and isinstance(facts.get("asset_id"),str) and facts["asset_id"].strip():
+                        outcome=True
+                mobile.append(dict(block=group+"/"+method,role=key[0],n=len(call["image_sha256"]),
+                              duration=duration,outcome=outcome,
+                              status="timeout" if call.get("error") else "complete" if outcome is not None else "incomplete"))
+    legs,photos,failures=flight_history(clock_files)
+    h["sources"].update({str(p):digest(p) for p in clock_files})
+    h["legs"].extend(legs)
+    h["photos"].extend(photos)
+    h["failures"].extend(failures)
+    h["mobile"]=mobile
+    h["scope"]+=" Additional raw ordinary mobile returns keep phase, attachment count and joint trigger/duration. Repeated cabinet mentions are not additional independent samples. No scores or expected fields read."
+    return h
+
+
+if __name__=="__main__":
+    parser=ArgumentParser()
+    parser.add_argument("groups",nargs="+")
+    parser.add_argument("--calibration",nargs="*",default=[])
+    parser.add_argument("--out",type=Path,required=True)
+    args=parser.parse_args()
+    data=prior(args.groups,args.calibration)
+    write(args.out,data)
+    print("Clocks",len(data["legs"]),len(data["photos"]),len(data["failures"]))
+    print(Counter((r["role"],r["n"],r["status"]) for r in data["mobile"]))

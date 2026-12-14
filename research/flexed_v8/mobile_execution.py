@@ -79,7 +79,17 @@ class RowRobot:
                 return matches[0]
         return None
 
-    def move(self,goal):
+    def single_leg(self,k):
+        if not self.ledger.permits(k) or k=="H" or not self.fresh():
+            return False
+        try:
+            self.flight.platform.check_goal(self.flight.goals[k])
+        except (ValueError,RuntimeError) as exc:
+            self.log("not-directly-admitted",site=k,code=getattr(exc,"code",None))
+            return False
+        return True
+
+    def move(self,goal,*,single=False):
         k=self.resolve(goal)
         if not k:
             raise ValueError("Only registered service poses are available. Use the site name as goal.")
@@ -91,7 +101,7 @@ class RowRobot:
         before=self.active()
         start=monotonic()
         if k!=before:
-            self.flight.move(k)
+            self.flight.move(k,single=single)
             self.costs.update(before,k,monotonic()-start)
         if not self.fresh():
             raise RuntimeError("Motion time, scene or episode limit")
@@ -148,6 +158,19 @@ class RowRobot:
         model.request=witnessed
 
 
+def unique_closeup(ledger,offer,facts,at,current_image,reply):
+    """Consume a nominated conditional continuation only after its real release."""
+    if (not offer or ledger.offer!=offer or at not in offer or at in facts or
+            ledger.conflict or ledger.violations or ledger.facts.get(at) is not True
+            or not isinstance(reply.get("action"),dict) or reply["action"].get("type")!="record"
+            or reply.get("report") or ledger.rows[at]["evidence_image_id"]!=current_image):
+        return None
+    k=detail(at)
+    if ledger.permits(k) and [x.name for x in ledger.outstanding]==[k]:
+        return k
+    return None
+
+
 class Loop:
     def __init__(self,robot,root,method,settings):
         self.robot=robot
@@ -156,6 +179,10 @@ class Loop:
         self.options=settings["policy"]
         self.ledger=robot.ledger
         self.system=upstream().SYSTEM+"\n"+ADD
+        if self.options.get("unique_closeup"):
+            self.system+=("\n仅在你已提出条件计划、确认裂纹并选择 record、且唯一欠项就是本台近拍时，"
+                          "工具会在记录后直接按该计划前往它的 D 位。如果需要重查请明确用 observe。"
+                          "已有 work 无变化时可省略。")
         self.held=None
         self.releases=[]
         self.step=0
@@ -223,11 +250,12 @@ class Loop:
                             k=selection["target"]
                             # Recheck the release from the pre-dispatch state. A
                             # receipt arriving during travel cannot predate it.
-                            if k.startswith("S") or facts.get(shell(k)) is True:
+                            if ((k.startswith("S") or facts.get(shell(k)) is True)
+                                    and self.robot.single_leg(k) and not f.done()):
                                 self.robot.log("advance",step=step,site=k,origin=at,
                                           selected=selection["selected"],sent=signal.sent_at)
                                 try:
-                                    self.robot.move(k)
+                                    self.robot.move(k,single=True)
                                     self.held=self.robot.observe()
                                     early=selection
                                 except (ValueError,RuntimeError,TimeoutError) as exc:
@@ -245,6 +273,14 @@ class Loop:
             if goal==now:
                 fb=dict(ok=True,**self.robot.snapshot())
                 self.robot.log("same-destination",step=step,site=now)
+            elif (action.get("type")=="record" and at in self.ledger.facts
+                  and not self.ledger.conflict and self.held and self.robot.fresh()
+                  and self.held[0]["key"]==now and self.held[0]["epoch"]==self.robot.epoch):
+                # record updates memory only. The arrival produced the next
+                # observation already. An explicit observe still gets a new frame.
+                fb=dict(ok=True,note="Recorded. The next RGB is the existing post-arrival exposure taken while waiting.",
+                        **self.robot.snapshot())
+                self.robot.log("retain-on-record",step=step,site=now,exposure=self.held[0]["exposure"])
             elif (goal==detail(at) and at.startswith("S") and self.ledger.permits(goal)
                   and early["selected"]=="defer" and self.robot.fresh() and not self.ledger.conflict
                   and self.ledger.offer==offer):
@@ -257,6 +293,15 @@ class Loop:
                 if action.get("type") in ("observe","record"):
                     fb=dict(ok=False,note="Pose changed while waiting. New location measured. Replan from the image.",
                             **self.robot.snapshot())
+        if (self.options.get("unique_closeup") and not early and at==self.robot.active()
+                and self.robot.fresh() and model.calls<model.request_budget.limit):
+            k=unique_closeup(self.ledger,offer,facts,at,data["current_image_id"],reply)
+            if k and self.robot.single_leg(k):
+                self.robot.log("single-release",step=step,site=k,source=data["current_image_id"],
+                               pending_before=at,returned=True)
+                # Preserve all facts and the original raw response. The normal
+                # actuator still checks admission and acquires a new exposure.
+                reply={**reply,"action":dict(type="move",goal=k)}
         rep=reply.get("report")
         if (isinstance(rep,dict) and rep.get("include_verified") is True and rep.get("outcome")=="accepted"
                 and self.ledger.permits("H") and not self.ledger.violations and
