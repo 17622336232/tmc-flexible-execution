@@ -113,7 +113,7 @@ def adjust(state,costs,opt,proofs):
     # including triples, enter the following common and excess terms.
     c=copy(costs)
     c.prior=dict(clocks,entry_outage=common)
-    old=valuation(state,c,dict(opt,symmetric_packets=False),proofs)
+    old=valuation(state,c,opt,proofs,screened=True)
     results=[]
     for prior in old:
         stats=stress(prior["widths"],samples,minimum=minimum)

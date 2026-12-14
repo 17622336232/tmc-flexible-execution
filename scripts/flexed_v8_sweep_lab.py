@@ -25,7 +25,8 @@ DEVELOPMENT=Path("config/flexed_v8_pressure_02.json")
 class Respond(Answers):
     def __init__(self,bits,omitted,behavior,delay):
         super().__init__(bits,0,delay)
-        self.scope.update(on_owed="on_return")
+        self.sites=SITES[:len(bits)]
+        self.scope.update(sweep=list(self.sites),on_owed="on_return")
         self.missing=Counter(omitted)
         self.issued=[]
         self.tried=set()
@@ -81,9 +82,9 @@ class Respond(Answers):
             self.done[k]=self.labels[k] if k.startswith("S") else "ID-4"+k[1:]
             rows.append(record(k,self.done[k],src))
         result=dict(records=rows)
-        unvisited=[v for v in SITES if v not in self.tried]
-        open_s=[v for v in SITES if v not in self.done]
-        released=["D"+v[1:] for v in reversed(SITES) if self.done.get(v) is True and "D"+v[1:] not in self.done]
+        unvisited=[v for v in self.sites if v not in self.tried]
+        open_s=[v for v in self.sites if v not in self.done]
+        released=["D"+v[1:] for v in reversed(self.sites) if self.done.get(v) is True and "D"+v[1:] not in self.done]
         if self.calls==2 and self.behavior in ("cancel","immediate","request-id") and released:
             if self.behavior=="cancel":
                 result["work"]=dict(self.scope,on_owed="cancel")
@@ -104,6 +105,11 @@ class Respond(Answers):
 
 def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",delay=0.,enabled=True,flight_type=Row,actor_type=None,**options):
     cfg=read(DEVELOPMENT)
+    if len(bits) not in (3,4,5,6):
+        raise ValueError("Unsupported row size")
+    sites=SITES[:len(bits)]
+    if sites!=SITES:
+        cfg["instruction"]=cfg["instruction"].replace("六个工位",str(len(bits))+"个工位")
     policy=dict(cfg["policy"],sweep_pipeline=enabled,count_deadlines=True)
     policy.update(options)
     # Only the public capability parameters reach the ordinary controller.
@@ -113,13 +119,20 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
         root=Path(tmp)
         actor.directory=root
         flight=flight_type(root/"photos")
+        if sites!=SITES:
+            from scripts.flexed_v8_row import stops
+            flight.goals=dict(stops(len(bits)),H=flight.goals["H"])
+            def snapshot():
+                v=flight.goals[flight.active]
+                return dict(position={k:v[k] for k in "xyz"},yaw=v["yaw"])
+            flight.snapshot=snapshot
         flight.visited={}
         r=control.RowRobot(flight,dict(history,leg_span=policy["leg_span"]),public,root)
         r.costs.update=lambda *a,**k:None
         result,stats=control.run(r,cfg["instruction"],root,lambda *args,**kw:None,cfg["deadline"],
                model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=public,started=monotonic())
         log=lines(root/"scheduler.jsonl")
-        needed=set(SITES)|{"D"+s[1:] for s,b in zip(SITES,bits) if b}
+        needed=set(sites)|{"D"+s[1:] for s,b in zip(sites,bits) if b}
         records=result["records"]
         done=(result["outcome"]=="accepted" and len(records)==len(needed)
               and set(r.ledger.facts)==needed and r.ledger.facts==actor.done
@@ -150,6 +163,9 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
                 "sweep-local-repair","sweep-repair-revoked","postponed","packet-repair-ready","selection")]
                 if policy.get("packet_stage") else [],
             opened=[v["group"] for v in log if v["event"]=="sweep-ready"],
+            initial=[(v["event"],v.get("decision",v).get("why"))
+                     for v in log if v.get("step")==2 and v["event"] in
+                     ("front-schedule-declined","survey-choice")],
             renewed=[(v["packet"],v["carried"],v["proof"]["ok"]) for v in log if v["event"]=="sweep-renew"],
             priced=[v["proof"]["packets"] for v in log if v["event"]=="survey-choice"
                 and v["selected"]=="combine" and v["proof"].get("mode")=="variable-fronts"],
@@ -190,7 +206,20 @@ def width_matrix(history,forms=((1,2,3),(1,3,2),(3,3),(2,2,2))):
                 yield single(missed=hidden,delay=.06)
 
 
+def short_rows(history,options):
+    """Exhaust the unseen fabricated labels, never disclose them to the scheduler."""
+    for n in (3,4,5):
+        for method in ("flexed","without-history"):
+            for bits in product((False,True),repeat=n):
+                yield trial(history,bits,method=method,**options)
+
+
 def matrix(history,plan,renew=False):
+    if plan in ("short","short-original"):
+        options=read("config/flexed_v8_pressure_08.json")["policy"]
+        options.update(transfer_ordered_clocks=plan=="short")
+        yield from short_rows(history,options)
+        return
     if plan=="pair-control":
         yield from width_matrix(history,((2,2,2),))
         return
@@ -217,7 +246,7 @@ def matrix(history,plan,renew=False):
 
 if __name__=="__main__":
     p=ArgumentParser()
-    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control"])
+    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control","short","short-original"])
     p.add_argument("--prior",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--renew",action="store_true")
@@ -234,7 +263,10 @@ if __name__=="__main__":
         raise
     finally:
         write(args.out,dict(scope="Scripted observations and feedback. No measured flight or model time.",
-                script=digest(Path(__file__)),renew=args.renew,inputs={str(p):digest(p) for p in [
+                script=digest(Path(__file__)),renew=args.renew,plan=args.plan,inputs={str(p):digest(p) for p in [
                     args.prior,DEVELOPMENT,Path(control.__file__),Path("research/flexed_v8/sweep.py"),
+                    Path("config/flexed_v8_pressure_08.json"),Path("scripts/flexed_v8_mobile_repair_loop.py"),
+                    Path("research/flexed_v8/role_timing.py"),Path("research/flexed_v8/survey_reserve.py"),
+                    Path("research/flexed_v8/packet_risk.py"),
                     Path("research/flexed_v8/sweep_runtime.py"),Path("research/flexed_v8/frontier_batches.py")]},rows=data,errors=errors))
         print(len(data),"complete",sum(r["complete"] for r in data),"exhausted",sum(r["exhausted"] for r in data))

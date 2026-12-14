@@ -35,7 +35,7 @@ class Answers(Ordinary):
         self.delay=delay
         self.answers={}
         self.bursts=[]
-        self.queue=["D"+k[1:] for k in reversed(SITES) if self.labels[k]]
+        self.queue=["D"+k[1:] for k in reversed(tuple(self.labels)) if self.labels[k]]
         self.scope={k:v for k,v in SURVEY.items() if k!="on_finish"}
 
     def request(self,prompt,data,images):

@@ -88,6 +88,51 @@ def load(s,opt,forward,sent,bits,missing,unanswered=(),*,buffered=False,separate
             travel+r+(0 if buffered else 4*extra*m)+h,calls+n+extra+1)
 
 
+def compile_load(s,opt,forward,sent,unanswered,buffered,commits):
+    """Local table for this call only, without reusing any branch outcome.
+
+    A reverse movement's cost depends on endpoints, the first-leg flag
+    and the number of remaining spare shots. Every assignment still pays
+    for its own visits, order, service times, recovery and return.
+    """
+    m,p,a,h,c=(opt[k+"_bound"] for k in ("move","photo","service","home","check"))
+    seconds,travel,calls=prefix(commits,opt,sent,s.age)
+    repair=p+a+2*c if buffered else 2*(m+c)+p+c+max(a,2*(m+c)+p)
+    order=tuple((k,detail(k)) for k in sorted(s.order,key=lambda k:int(k[1:]),reverse=True))
+    ready=unanswered+forward
+    table={}
+    def evaluate(bits):
+        known={**s.facts,**dict(zip(ready,bits))}
+        walk=[(site,d if known[site] is True and d not in known else None) for site,d in order]
+        def price(missing):
+            more=3-len(missing)
+            spares=more if buffered else 0
+            at=forward[-1]
+            t=f=0.
+            n=0
+            for site,visit in walk:
+                for goal in (site if site in missing else None,visit):
+                    if goal is None:
+                        continue
+                    key=at,goal,n==0,spares
+                    if key not in table:
+                        legs=hops(at,goal)
+                        step=legs*(m+c)+p
+                        if n and legs<=2 and at.startswith("D") and abs(int(at[1:])-int(goal[1:]))<=1:
+                            step=max(0.,spares*(p+c)+step-a)
+                        table[key]=step,legs*m
+                    step,motion=table[key]
+                    t+=step
+                    t+=a+c
+                    f+=motion
+                    n+=1
+                    at=goal
+            return (seconds+t+more*repair+h+p+a+2*c,
+                    travel+f+(0 if buffered else 4*more*m)+h,calls+n+more+1)
+        return price
+    return evaluate
+
+
 def reserve(s,opt,*,sent=False,unanswered=(),committed=False,separate=False):
     """Finite alternative under the same missing-field, return and request cap."""
     started=perf_counter()
@@ -122,17 +167,19 @@ def reserve(s,opt,*,sent=False,unanswered=(),committed=False,separate=False):
     # All positives is a legal branch, not an assertion about this row.
     # One infeasible branch suffices to reject a fixed witness. Admission
     # still requires every assignment and every missing-field subset.
+    price=compile_load(s,opt,forward,sent,unanswered,buffered,commits)
+    m,p,a,c=(opt[k+"_bound"] for k in ("move","photo","service","check"))
+    diff=2*(m+c)+p+c+max(a,2*(m+c)+p)-(p+a+2*c)
     for bits in product((True,False),repeat=len(pending)):
         if perf_counter()-started>opt["compute_ms"]/1000:
             return dict(ok=False,why="calculation-limit")
+        charge=price(bits)
         for missing in unavailable:
-            t,f,n=load(s,opt,forward,sent,bits,missing,unanswered,buffered=buffered,separate=separate)
+            t,f,n=charge(missing)
             if buffered:
                 more=3-len(missing)
-                m,p,a,c=(opt[k+"_bound"] for k in ("move","photo","service","check"))
                 # All extra frames are paid in t. Ignoring that possible
                 # free space yields an upper bound on the return policy.
-                diff=2*(m+c)+p+c+max(a,2*(m+c)+p)-(p+a+2*c)
                 unbuffered[0]=max(unbuffered[0],t+more*diff)
                 unbuffered[1]=max(unbuffered[1],f+more*4*m)
             seconds=max(seconds,t)

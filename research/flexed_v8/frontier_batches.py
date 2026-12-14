@@ -181,7 +181,7 @@ def forecast(pattern,arrivals,exposures,service,*,fixed_setup=0.):
     wait+=max(0.,end-t)
     return dict(seconds=max(end,t),blocking=wait,service=sum(durations),
                 overlap=sum(durations)-wait,extra_exposure=sum(exposures),sends=len(pattern))
-def valuation(s,costs,opt,rows):
+def valuation(s,costs,opt,rows,*,screened=False):
     """Price only the re-scheduled prefix. Same reverse tour is conditional.
 
     Compare against a legal single reader with all adjacent overlap except
@@ -193,7 +193,7 @@ def valuation(s,costs,opt,rows):
     from statistics import median,mean
     from .mobile import certificate,distance
     from .sweep import observed_prices
-    if opt.get("symmetric_packets"):
+    if opt.get("symmetric_packets") and not screened:
         from .packet_risk import adjust
         return adjust(s,costs,opt,rows)
     history=costs.prior
@@ -222,8 +222,10 @@ def valuation(s,costs,opt,rows):
     if len(fixed)<minimum:
         return []
     credit=defaultdict(list)
+    from .role_timing import clock_source
+    width_source=clock_source(s,costs,opt)
     for q in history.get("last_front_overlap",()):
-        if q["count"]!=len(s.order):
+        if q["count"]!=width_source:
             continue
         if not 0<=q["overlap_s"]<=q["duration"] or not isfinite(q["duration"]):
             return []
