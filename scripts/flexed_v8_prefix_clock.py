@@ -36,7 +36,7 @@ def elapsed_prefix():
             if tape.calls:
                 t=max(t,tape.tape[tape.calls-1]["dispatched_monotonic_seconds"])
             t=max(t,getattr(tape,"closed_at",0.))
-            clipped=now+(flight.flight[0]["until"]-t)
+            clipped=now+(flight.flight[0]["until"]-t)-getattr(tape,"paid_delay",0.)
             self._end=min(self._end,clipped)
             return self._end
         def move(self,goal,*,single=False):
