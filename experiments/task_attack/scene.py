@@ -84,7 +84,7 @@ PLANE = '''<?xml version="1.0"?>
 <library_visual_scenes><visual_scene id="s"><node id="panel"><instance_geometry url="#plane"/></node></visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>'''
 
 
-def build_scene(directory, seed=1, family='cracks', count=6, source_profile='independent', *, layout_seed=None):
+def build_scene(directory, seed=1, family='cracks', count=6, source_profile='independent', *, layout_seed=None, development_cracks=None):
     if family not in FAMILIES:
         raise ValueError('Unknown task family')
     if source_profile not in SOURCE_PROFILES or not 2 <= count <= 6:
@@ -102,6 +102,14 @@ def build_scene(directory, seed=1, family='cracks', count=6, source_profile='ind
     identities = ['%s-%02d' % (prefix, i+1) for i in range(count)]
     rng.shuffle(identities)
     crack_slots = set(rng.sample(range(count), max(1,count//3)))
+    if development_cracks is not None:
+        # An isolated CPU stress fixture. Only defect frequency changes.
+        # Keep this draw out of the RNG used for identities and other assets.
+        if (family!='cracks' or source_profile!='independent' or count!=6
+                or type(development_cracks) is not int or not 0<=development_cracks<=count):
+            raise ValueError("Unsupported rack calibration")
+        slots=random.Random("development-rack-"+str(seed)).sample(range(count),development_cracks)
+        crack_slots=set(slots)
     temperatures = [rng.choice([34, 42, 51, 68, 78, 86, 93]) for _ in range(count)]
     temperatures[rng.randrange(count)] = 86
     box_counts = [rng.randrange(1, 5) for _ in range(count)]

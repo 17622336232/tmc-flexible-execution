@@ -182,13 +182,31 @@ def probe(folder, cfg, path):
 METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge"}
 
 
+def fixture(cfg):
+    """Private simulator parameter. Not a robot observation or an action."""
+    x=cfg.get("calibration_cracks")
+    if re.fullmatch(r"row-dev[0-9]{2}",cfg["id"]):
+        if x is not None:
+            raise ValueError("Ordinary results require the original generator")
+        return None
+    if (not re.fullmatch(r"row-pressure[0-9]{2}",cfg["id"]) or cfg["study"]!="development"
+            or cfg["count"]!=6 or type(x) is not int or not 0<=x<=6):
+        raise ValueError("Unsupported isolated development row")
+    return x
+
+
+def public_controls(cfg):
+    # Exclude the purpose, seed, registration id and all fixture overrides.
+    return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"])
+
+
 def registration(path,cfg):
     from research.flexed_v8.reference import verified
     from experiments.flexible_execution.adapters.original_controller import upstream
     from experiments.task_attack import MODEL
+    fixture(cfg)
     if (cfg["model"]!=MODEL or MODEL!="gpt-6.1-terra" or cfg["effort"]!="medium"
             or cfg["study"]!="development" or cfg["count"] not in (3,4,5,6)
-            or not re.fullmatch(r"row-dev[0-9]{2}",cfg["id"])
             or not 0<cfg["deadline"]<=720 or not 0<cfg["per_request"]<=60
             or not 0<cfg["per_arm"]<=14 or not 0<cfg["motion_budget"]<=240
             or cfg["max_sends"]!=cfg["per_arm"]*len(cfg["order"])
@@ -204,6 +222,7 @@ def registration(path,cfg):
         "scripts/flexed_v8_mobile_prior.py",
         "experiments/task_attack_integrity/run.py","experiments/task_attack/runtime.py",
         "experiments/task_attack/scene.py","experiments/task_attack_recessed/scene.py",
+        "experiments/task_attack_operator/scene.py","experiments/task_attack_value/scene.py",
         "experiments/task_attack/model.py","experiments/task_attack/agent.py",
         "bridge/uav_bridge/responses_transport.py","research/flexible_scheduling/observed_return.py",
         "experiments/flexible_execution/adapters/original_controller.py")]
@@ -235,14 +254,15 @@ def controller_run(folder,reg,method):
         started=monotonic()
         outcome["started"]=started
         flight=Flight(backend,folder/"private/flight",cfg["count"],started+timeout)
-        public=RowRobot(flight,history,cfg,robot)
+        controls=public_controls(cfg)
+        public=RowRobot(flight,history,controls,robot)
         def record(kind,**fields):
             append_json(robot/"events.jsonl",dict(kind=kind,t=monotonic(),**fields))
         model=None
         try:
-            model=client(robot,cfg)
+            model=client(robot,{k:cfg[k] for k in ("per_arm","per_request")})
             report,stats=run(public,cfg["instruction"],robot,record,timeout,model=model,
-                trace=Timeline(robot/"timeline.jsonl"),method=method,settings=cfg,started=started)
+                trace=Timeline(robot/"timeline.jsonl"),method=method,settings=controls,started=started)
             outcome.update(report=report,stats=stats)
         except Exception as exc:
             outcome["error"]=dict(type=type(exc).__name__,code=getattr(exc,"code",None),
@@ -259,7 +279,7 @@ def controller_run(folder,reg,method):
             calls=model.calls if model else 0,model_wall_seconds=model.wall_seconds if model else 0.,
             decisions=model.calls if model else 0,episode_wall_seconds=outcome["elapsed"])
     simulate(command(sim,reg["settings"],cfg["deadline"]),agent_runner=controller,
-             archive_external_rgb=False,clean_robot_effort="medium")
+             archive_external_rgb=False,clean_robot_effort="medium",clean_development_cracks=fixture(cfg))
     if not (folder/"result.json").exists():
         raise RuntimeError("No mission record. Check simulation launch. Never automatically repeat.")
     seal(folder,cfg)
@@ -355,7 +375,8 @@ def commands(args,directory):
             reg=registration(path,cfg)
             directory.mkdir(parents=True,exist_ok=False)
             ep=directory/"registered-world"
-            build_scene(ep,cfg["seed"],"cracks",count=cfg["count"],source_profile="independent")
+            build_scene(ep,cfg["seed"],"cracks",count=cfg["count"],source_profile="independent",
+                        development_cracks=fixture(cfg))
             reg["world"]=geometry_hash(ep)
             write(manifest,reg)
             print(cfg["id"],cfg["order"],"plan-only upper bound",cfg["max_sends"],digest(manifest))

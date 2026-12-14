@@ -97,7 +97,13 @@ class Check(TestCase):
         cost=Costs(POSES,history)
         self.assertEqual(select(near,cost,OPT,"flexed")["selected"],"combine")
         self.assertEqual(select(far,cost,OPT,"flexed")["selected"],"single")
-        self.assertEqual(select(far,cost,OPT,"without-history")["selected"],"combine")
+        # Three omitted fields can require three separate switches if the
+        # controller asks to recheck the first, then the second, then the first.
+        self.assertEqual(witness(far,(("D6","D1"),),OPT)["motion"],238)
+        self.assertEqual(select(far,cost,OPT,"without-history")["selected"],"single")
+        ample=replace(far,motion_left=239.)
+        self.assertEqual(select(ample,cost,OPT,"without-history")["selected"],"combine")
+        self.assertEqual(select(ample,cost,OPT,"flexed")["selected"],"single")
         self.assertEqual(select(near,cost,OPT,"prefetch")["selected"],"single")
         self.assertEqual(select(released([1,2,3]),cost,OPT,"flexed")["why"],"no-nonterminal-price")
         for state in (replace(near,sends=4),replace(near,at="D1"),replace(near,shutter=False),

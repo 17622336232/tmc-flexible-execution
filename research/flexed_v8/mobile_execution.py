@@ -33,6 +33,34 @@ def shown_ids(data):
     return prior+([data["current_image_id"]] if data.get("current_image_id") else [])
 
 
+def bound_pair_images(robot,data,images,amended):
+    """Attach the original departure view even if seeded evidence filled memory."""
+    from experiments.task_attack.model import observation_attachment
+    import json
+    names=shown_ids(data)
+    if len(images)!=len(names) or len(set(names))!=len(names):
+        raise ValueError("Ambiguous attachment list")
+    available=dict(zip(names,images))
+    anchor=amended["recent_images"][0]
+    name=anchor["image_id"]
+    if name not in available:
+        if (not isinstance(name,str) or not name.startswith("onboard_") or not name[8:].isalnum()
+                or not data["view_history"] or anchor!=data["view_history"][0]):
+            raise ValueError("Departure image is not in prior observation history")
+        frame=json.loads((robot.root/(name+".json")).read_text())
+        raw=(robot.root/(name+".jpg")).read_bytes()
+        source=robot.flight.frames.get(frame.get("exposure"))
+        if (not source or frame["image_id"]!=name or frame["key"]!="H" or source["key"]!="H"
+                or frame.get("epoch")!=robot.epoch or source.get("epoch")!=robot.epoch
+                or source["sha256"]!=frame["sha256"] or source["sha256"]!=sha256(raw).hexdigest()
+                or source["ros_stamp"]!=anchor["capture_ros"] or frame["ros_stamp"]!=anchor["capture_ros"]
+                or source["position"]!=anchor["position"] or source["yaw"]!=anchor["yaw"]
+                or not robot.fresh()):
+            raise ValueError("Unbound departure image")
+        available[name]=observation_attachment(name,raw,current=False)
+    return [available[key] for key in shown_ids(amended)]
+
+
 class RowRobot:
     """Public capability adapter shared by all arms. No hidden assets available."""
     def __init__(self,flight,history,settings,root):
@@ -199,6 +227,8 @@ class Loop:
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
         self.model=None
         self.pair=None
+        self.arrival_pair=None
+        self.single_arrival=None
         self.standby=None
         self.cover=None
         from .detail_pair import DetailContinuation
@@ -241,6 +271,31 @@ class Loop:
         self.step=0
 
     def release(self):
+        if self.arrival_pair:
+            # Already collected the second source on the controller's last
+            # decision. Do not reprice or abandon half of that decision.
+            saved=self.arrival_pair
+            self.arrival_pair=None
+            if (not self.pair or not self.held or len(self.releases)!=1
+                    or self.standby or self.retained or self.ask_held
+                    or self.ledger.conflict or self.ledger.violations
+                    or self.ledger.facts!=saved["facts"] or self.robot.intent!=saved["intent"]
+                    or self.model.calls!=saved["calls"] or not self.robot.fresh()
+                    or self.robot.active()!=self.pair[2]["key"]
+                    or self.held[0]["exposure"]!=self.pair[2]["exposure"]
+                    or self.releases[0]["image_id"]!=self.pair[0]["image_id"]):
+                raise RuntimeError("Changed after committing a released survey pair")
+            items,self.releases=self.releases,[]
+            return items
+        if self.single_arrival is not None:
+            # The joint comparison may prefer the current one-photo question.
+            # The decision remains valid only on that exact exposure.
+            saved,self.single_arrival=self.single_arrival,None
+            self.pair=self.cover=None
+            if (self.held and self.held[0]["exposure"]==saved and not self.releases
+                    and self.robot.active()==self.held[0]["key"] and self.robot.fresh()):
+                return []
+            raise RuntimeError("Changed after scheduling an individual survey")
         # The previous ordinary reply is complete. The first measured
         # picture exists, but has not been sent for its initial judgment.
         self.pair=None
@@ -306,6 +361,9 @@ class Loop:
                 or choice["proof"]["seconds"]>=self.robot.execution_deadline_monotonic-monotonic()
                 or choice["proof"]["motion"]>=self.robot.motion_limit-self.robot.flight.motion):
             return
+        self.collect_pair(choice,one,geometry,here)
+
+    def collect_pair(self,choice,one,geometry,here):
         # Archive the first source before moving. The native loop registers
         # it as actual history and issues the second frame as current.
         self.archive()
@@ -327,11 +385,10 @@ class Loop:
         new=dict(second,image_id=data["current_image_id"])
         previous=dict(data,geometry=prior_geometry,current_image_id=first["image_id"],
                       view_history=data["view_history"][:-1])
-        lookup=dict(zip(shown_ids(data),images))
         anchor=data["view_history"][0]
         amended=bundle(previous,first,new,data["geometry"],self.ledger.offer,
                        [r.name for r in self.ledger.outstanding],0.,anchor)
-        chosen=[lookup[name] for name in shown_ids(amended)]
+        chosen=bound_pair_images(self.robot,data,images,amended)
         if any(meta["sha256"]!=sha256(blob["data"]).hexdigest()
                for meta,blob in zip((first,new),chosen[1:])):
             raise ValueError("Changed survey material")
@@ -401,7 +458,47 @@ class Loop:
         state=State(intent.order,self.ledger.facts,current,0.,
                     self.robot.execution_deadline_monotonic-monotonic(),available,n,
                     self.robot.motion_limit-self.robot.flight.motion,verified_finish=intent.on_finish)
+        started=monotonic()
+        coordinated=None
+        if (self.options.get("joint_return") and self.combine and self.policy_method=="flexed"
+                and not self.releases and not self.standby and not self.retained and not self.ask_held
+                and not self.ids.debt and not self.recovery_due and prior.order==intent.order
+                and self.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False):
+            from .return_pair import decide as coordinate
+            coordinated=coordinate(state,goal,self.robot.costs,self.options)
+        if coordinated and coordinated["selected"]=="pair-later":
+            return self.commit_return_pair(coordinated,state,intent,model,started,permitted)
+        if coordinated and coordinated["selected"]=="single-later":
+            proof=coordinated["single_proof"]
+            ok=(self.robot.fresh() and state.order==self.ledger.offer and intent==self.robot.intent
+                and state.facts==self.ledger.facts and self.robot.active()==current and intent.on_owed
+                and not self.ledger.conflict and not self.ledger.violations
+                and self.robot.ledger.permits(goal)
+                and proof["seconds"]<self.robot.execution_deadline_monotonic-monotonic()
+                and proof["motion"]<self.robot.motion_limit-self.robot.flight.motion
+                and available==model.request_budget.limit-model.calls)
+            decision=dict(coordinated,proof=proof,compute_s=monotonic()-started)
+            if not ok or decision["compute_s"]>self.options["compute_ms"]/1000.:
+                decision.update(selected="follow",why="not-admitted")
+            self.robot.log("arrival-choice",step=self.step,method=self.method,
+                           exposure=self.held[0]["exposure"],pending=state.work(),from_packet=bool(permitted),**decision)
+            if decision["selected"]=="single-later":
+                self.single_arrival=self.held[0]["exposure"]
+                return True
+            return False
+        if coordinated and coordinated["why"] in ("preserve","calculation-limit","unpriced-time","unpriced-reference"):
+            # A completed comparison covers both delayed orders already.
+            # Do not re-open it under a more favorable clock.
+            self.robot.log("arrival-choice",step=self.step,method=self.method,exposure=self.held[0]["exposure"],
+                           pending=state.work(),from_packet=bool(permitted),**coordinated)
+            return False
+        # If a bundle is outside the recorded scope, keep the older single
+        # comparison. Both computations share a single local time budget.
         choice=decide(state,goal,self.robot.costs,self.options,self.policy_method)
+        if coordinated is not None:
+            choice.update(combined=coordinated,compute_s=monotonic()-started)
+            if choice["compute_s"]>self.options["compute_ms"]/1000.:
+                choice.update(selected="follow",why="calculation-limit")
         self.robot.log("arrival-choice",step=self.step,method=self.method,
                        exposure=self.held[0]["exposure"],pending=state.work(),
                        from_packet=bool(permitted),**choice)
@@ -409,6 +506,41 @@ class Loop:
                 and self.ledger.facts==state.facts and intent==self.robot.intent
                 and choice["proof"]["seconds"]<self.robot.execution_deadline_monotonic-monotonic()
                 and available==model.request_budget.limit-model.calls)
+
+    def commit_return_pair(self,decision,state,intent,model,started,from_packet):
+        """Commit both changes now, or leave the requested visit intact."""
+        r=self.robot
+        one,geometry=self.held
+        proof=decision["proof"]
+        choice=dict(decision)
+        target=decision["target"]
+        ok=(proof["ok"] and r.single_leg(target) and r.fresh()
+             and state.order==self.ledger.offer==intent.order and r.intent==intent and intent.on_owed
+             and state.facts==self.ledger.facts and r.active()==state.at==one["key"]
+             and r.epoch==one["epoch"] and sha256(one["data"]).hexdigest()==one["sha256"]
+             and not self.ledger.conflict and not self.ledger.violations
+             and r.ledger.permits(decision["goal"]) and decision["goal"] not in r.ledger.facts
+             and target not in state.facts and state.at not in state.facts
+             and state.sends==model.request_budget.limit-model.calls
+             and proof["seconds"]<r.execution_deadline_monotonic-monotonic()
+             and proof["motion"]<r.motion_limit-r.flight.motion)
+        choice["compute_s"]=monotonic()-started
+        if not ok or choice["compute_s"]>self.options["compute_ms"]/1000.:
+            choice.update(selected="follow",why="not-admitted" if not ok else "calculation-limit")
+        r.log("arrival-choice",step=self.step,method=self.method,exposure=one["exposure"],
+              pending=state.work(),from_packet=from_packet,**choice)
+        if choice["selected"]!="pair-later":
+            return False
+        # Timing charged once above. Reuse the same photo pair handling as
+        # the normal release path. No unasked answer is entered in the ledger.
+        self.cover=None
+        admitted=dict(selected="combine",at=state.at,target=target,next_site=choice["next_site"],
+                      proof=proof,why="whole-return",compute_s=0.)
+        r.log("survey-choice",step=self.step+1,first=one["exposure"],method=self.method,
+              pending=state.work(),charged_in_arrival=self.step,**admitted)
+        self.collect_pair(admitted,one,geometry,state.at)
+        self.arrival_pair=dict(facts=state.facts,intent=intent,calls=model.calls)
+        return True
 
     def consider_transit(self,state,target,signal,task):
         """Start only the route segment the ordinary action already needs."""
@@ -759,8 +891,9 @@ class Loop:
                         "请先判读当前实拍，所有近拍必须在回 H 之前完成。",
                         pending=[r.name for r in self.ledger.outstanding],**self.robot.snapshot())
                 self.robot.log("postponed",step=step,site=goal,now=now,
-                               reason="newly-released-packet" if paired and shell(goal) in paired[:2] else "older-released-detail",
-                               exposure=self.held[0]["exposure"])
+                               reason="whole-return" if self.arrival_pair else
+                                   "newly-released-packet" if paired and shell(goal) in paired[:2] else "older-released-detail",
+                               exposure=(self.pair[0] if self.arrival_pair else self.held[0])["exposure"])
             else:
                 # Do not turn a request for a new view into a false result.
                 self.archive()

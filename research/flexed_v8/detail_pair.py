@@ -80,11 +80,11 @@ def layouts(stops):
 
 
 def witness(s,groups,opt,misses=3):
-    """All released. Omitted second member first, then any omitted first member.
+    """Joint reserve for one to three missed fields, in either repair order.
 
-    Recheck at the *actual* pose, stay for repeated omissions. An unobserved
-    omission cannot change any earlier movement. A later departure is from
-    the true post-repair pose, which can be the first cabinet of the pair.
+    The vehicle has reached the second member. Each omission can cost a
+    leg back to its partner. Preserve the actual final pose, including a
+    controller's choice to repair the first member when both are absent.
     """
     from itertools import product
     from .inbound import hops
@@ -100,7 +100,7 @@ def witness(s,groups,opt,misses=3):
     frames=len(valid)-1+misses+1
     legs=[]
     pairs=[i for i,group in enumerate(groups) if len(group)==2]
-    for pattern in product((False,True),repeat=len(pairs)):
+    for pattern in product(range(misses+1),repeat=len(pairs)):
         if sum(pattern)>misses:
             continue
         returns=dict(zip(pairs,pattern))
@@ -110,9 +110,12 @@ def witness(s,groups,opt,misses=3):
             for site in group:
                 count+=hops(where,site)
                 where=site
-            if returns.get(i):
-                count+=hops(where,group[0])
-                where=group[0]
+            # Alternating members maximizes the moves for this many
+            # omitted fields. Zero moves covers repeated local repairs.
+            for j in range(returns.get(i,0)):
+                target=group[j%2]
+                count+=hops(where,target)
+                where=target
         legs.append(count)
     t=max(legs)*(m+c)+frames*(p+c)+n*(a+c)+h+2*c
     motion=max(legs)*m+h
@@ -295,15 +298,14 @@ class DetailContinuation:
 
     def inputs(self,loop,data,images):
         from hashlib import sha256
-        from .mobile_execution import shown_ids
+        from .mobile_execution import bound_pair_images
         first,geometry,second=self.active
         new=dict(second,image_id=data["current_image_id"])
         before=dict(data,geometry=geometry,current_image_id=first["image_id"],view_history=data["view_history"][:-1])
         anchor=data["view_history"][0]
         amended=bundle(before,first,new,data["geometry"],loop.ledger.offer,
                     [r.name for r in loop.ledger.outstanding],loop.ledger.released,0.,anchor)
-        mapping=dict(zip(shown_ids(data),images))
-        attached=[mapping[name] for name in shown_ids(amended)]
+        attached=bound_pair_images(loop.robot,data,images,amended)
         if any(meta["sha256"]!=sha256(raw["data"]).hexdigest()
                for meta,raw in zip((first,new),attached[1:])):
             raise ValueError("Mismatched close-up images")
@@ -338,7 +340,15 @@ class DetailContinuation:
             if at!=due and loop.ledger.permits(due) and loop.model.calls<loop.model.request_budget.limit:
                 loop.robot.log("detail-repair",step=loop.step,origin=at,target=due)
                 return dict(reply,action=dict(type="move",goal=due))
-        if self.debt and action.get("type")=="move" and loop.robot.resolve(action.get("goal"))!=self.debt[0]:
-            # Explicit new control takes precedence over a conditional booking.
-            self.clear()
+        if self.debt and action.get("type")=="move":
+            goal=loop.robot.resolve(action.get("goal"))
+            if goal not in self.debt:
+                # A new task or unrelated pose overrides the conditional booking.
+                self.clear()
+            elif goal!=self.debt[0]:
+                # Both items were omitted. The controller still chooses which
+                # one to recheck first. Do not discard unrelated later pairs.
+                self.debt=(goal,)+tuple(k for k in self.debt if k!=goal)
+                loop.robot.log("detail-repair-order",step=loop.step,origin=at,
+                               debt=self.debt,booked=self.book,remaining_repairs=self.misses)
         return reply

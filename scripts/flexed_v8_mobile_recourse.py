@@ -2,6 +2,7 @@
 from argparse import ArgumentParser
 from dataclasses import replace
 from itertools import product
+from hashlib import sha256
 from pathlib import Path
 from statistics import median
 import json
@@ -92,8 +93,8 @@ def boundaries(opt):
                 per_item_false_accept=solo)
 
 
-def prefix(ep,opt):
-    """Stop when the next issued action would first be reconsidered. Use prior 04 only."""
+def prefix(ep,opt,*,state_only=False):
+    """Read through a returned visit proposal and a held exposure. Use its frozen prior."""
     cfg=read(ep.parent/"registration.json")["config"]
     manifest=read(ep/"digests.json")
     flight=ep/"private/flight"
@@ -102,6 +103,8 @@ def prefix(ep,opt):
         if digest(f)!=manifest[str(f.relative_to(ep))]:
             raise ValueError("Historical source changed")
     history=read(cfg["history"])
+    if digest(Path(cfg["history"]))!=read(ep.parent/"registration.json")["files"][cfg["history"]]:
+        raise ValueError("Earlier timing history drifted")
     if any(ep.parent.name in path for path in history["sources"]):
         raise ValueError("An evaluation group cannot be in its own prior")
     with (flight/"flight.jsonl").open() as fd:
@@ -140,7 +143,7 @@ def prefix(ep,opt):
             spec=spec.update(sites,output,ledger.facts,ledger.conflict)
             ledger.offer=spec.order
             at=data["geometry"]["station"]
-            if at in accepted:
+            if at in accepted and not any(data.get(k) for k in ("pending_surveys","pending_recheck","pending_details")):
                 costs.feedback.append((at,current["return_monotonic_seconds"]-current["dispatched_monotonic_seconds"]
                                        if cfg["policy"].get("dispatch_clock") else current["wall_seconds"]))
             goal=(output.get("action") or {}).get("goal")
@@ -176,7 +179,15 @@ def prefix(ep,opt):
                     len(current["image_sha256"]),cfg["motion_budget"]-travel,
                     verified_finish=spec.on_finish)
             test=lambda a,b:eligible(a,b,old,ledger,goal,at,(obs,{}),output)
-            actual=test(prev,spec)
+            actual=test(prev,spec) and (output.get("action") or {}).get("immediate") is not True
+            if state_only:
+                if (obs["sha256"]!=sha256(blob).hexdigest() or obs["epoch"]!=first["epoch"]
+                        or obs["key"]!=pos or obs["received"]>now or accepted!=q["accepted"]
+                        or list(spec.order)!=q["offer"]):
+                    raise ValueError("Changed held source or release scope")
+                return dict(state=s,authority=actual,goal=goal,costs=costs,receipt=i,exposure=key,
+                            digest=digest(flight/(key+".jpg")),intent=spec,old=prev,ledger=ledger,
+                            reply=output,opening=old,at=at,held=obs,views=data["view_history"])
             hypothetical=test(replace(prev,on_owed=True),replace(spec,on_owed=True))
             return dict(arm=ep.name,through=i,site=pos,held_exposure=key,owed=goal,
                         actual_authority=actual,hypothetical_grant=hypothetical,

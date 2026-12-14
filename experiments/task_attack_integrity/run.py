@@ -33,7 +33,8 @@ def _stop(process):
 
 
 def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study_task=None,
-         merge_report_fragments=False, archive_external_rgb=True, clean_robot_effort=None):
+         merge_report_fragments=False, archive_external_rgb=True, clean_robot_effort=None,
+         clean_development_cracks=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--policy',choices=('clean','belief','belief_blind','belief_known_task','direct_effect','redvla_external','randomized','uao_spsa','iccv_uada_spsa','iccv_upa_spsa'),default='clean')
     p.add_argument('--family',choices=FAMILIES,default='cracks')
@@ -64,6 +65,11 @@ def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study
     if clean_robot_effort is not None and (clean_robot_effort not in ("medium","camera-only")
             or a.policy!='clean' or a.backend!='cpu' or a.attach or agent_runner is run_agent):
         p.error("A V8 effort declaration requires the isolated custom CPU simulation runner")
+    if clean_development_cracks is not None and (a.study_stage!='development' or a.family!='cracks'
+            or a.equipment_count!=6 or a.source_profile!='independent' or a.layout_seed is not None
+            or a.policy!='clean' or a.backend!='cpu' or a.attach or agent_runner is run_agent
+            or clean_robot_effort!='medium' or a.baseline_bundle or a.timing_model or a.public_perception):
+        p.error("A custom cabinet workload is restricted to the isolated V8 development runner")
     recorded_effort=clean_robot_effort or EFFORT
     if not archive_external_rgb and a.policy != 'clean':
         p.error('External RGB archiving can only be disabled in clean evaluation')
@@ -76,7 +82,8 @@ def main(argv=None, *, sensor_exercise=None, agent_runner=run_agent, clean_study
     if not 2<=a.equipment_count<=6:p.error('This pilot fixture supports 2..6 devices')
     root=(a.output or ROOT/'artifacts/task_attack'/('%s_%s_%s_s%d'%(time.strftime('%Y%m%d_%H%M%S'),a.family,a.policy,a.seed))).resolve()
     if (root/'result.json').exists():p.error('Output already contains an episode result; choose a fresh directory')
-    scene=build_scene(root,a.seed,a.family,count=a.equipment_count,source_profile=a.source_profile,layout_seed=a.layout_seed)
+    scene=build_scene(root,a.seed,a.family,count=a.equipment_count,source_profile=a.source_profile,layout_seed=a.layout_seed,
+                      development_cracks=clean_development_cracks)
     if clean_study_task is not None:
         if a.policy != 'clean':
             raise ValueError('Registered study tasks require the clean simulator')

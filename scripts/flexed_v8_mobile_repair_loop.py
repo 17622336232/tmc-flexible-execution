@@ -89,7 +89,14 @@ def episode(bits,loss,delay=0.,arm="without-history",details=False,history=None)
     with TemporaryDirectory() as tmp,patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
         root=Path(tmp)
         flight=Row(root/"photos")
+        # This synthetic map admits all direct moves. No measured waypoints
+        # exist. If a fallback is inspected, its visited set must be empty.
+        flight.visited={}
         bot=control.RowRobot(flight,history if history is not None else HISTORY,cfg,root)
+        # Synthetic moves are instantaneous, and the receipt's sleep is a
+        # synchronization aid. Neither should masquerade as measured timing.
+        if history is not None:
+            bot.costs.update=lambda *args,**kwargs:None
         report,stats=control.run(bot,cfg["instruction"],root,lambda *a,**kw:None,cfg["deadline"],
             model=actor,trace=Timeline(root/"timeline.jsonl"),method=arm,settings=cfg,started=monotonic())
         log=lines(root/"scheduler.jsonl")
@@ -106,6 +113,7 @@ def episode(bits,loss,delay=0.,arm="without-history",details=False,history=None)
         return dict(mask="".join("1" if b else "0" for b in bits),algorithm=arm,loss=loss,delayed=bool(delay),
                 detail_pairs=[[f["station"] for f in r["fields"]] for r in ids],
                 detail_policy=[(r["at"],r["why"]) for r in log if r["event"]=="detail-choice"],
+                advances=sum(e["event"]=="advance" for e in log),
                 omitted=len(actor.bursts),sent=actor.calls,delivered=submitted,protected=offered,
                 calls_left=cfg["per_arm"]-actor.calls,route=flight.route,
                 pairs=[(r["at"],r["target"]) for r in pairs],
@@ -148,6 +156,8 @@ if __name__=="__main__":
     a=p.parse_args()
     if not 0<=a.delay<=.2:
         p.error("Small bounded stub time only")
+    if a.out.exists():
+        p.error("Existing output")
     result=study(a.arm,a.delay,a.details,a.prior)
     write(a.out,result)
     for row in result["summary"]:
