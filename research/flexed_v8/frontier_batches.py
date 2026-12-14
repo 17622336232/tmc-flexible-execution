@@ -301,6 +301,9 @@ def valuation(s,costs,opt,rows):
             assumption="No measured additional triple loss, fixed return itinerary. No population guarantee.",
             risk_delta=delta,gain_s=net-delta*s.remaining,shared_width_stress_s=net-pooled*s.remaining,
             cross_width_risk=pooled))
+    if opt.get("ordered_services"):
+        from .role_timing import adjust
+        return adjust(s,costs,opt,result,legs,shot)
     return result
 
 
@@ -315,8 +318,15 @@ def propose(s,costs,opt,method,authorized):
         if feasible and method=="without-history":
             # Strong fixed grouping: minimize requests, then the fully
             # protected time. Do not remove a grouping from this reference.
-            selected=min(feasible,key=lambda x:(x["sends"],x["seconds"],x["initial_s"]))
-            choice["why"]="fewest-front-requests"
+            if opt.get("earliest_group"):
+                # Spend the first request as soon as feasible. Among ties
+                # retain the largest following work window and fewest calls.
+                selected=min(feasible,key=lambda x:(x["initial_s"],x["sends"],x["seconds"],
+                                -len(x["packets"][1]) if len(x["packets"])>1 else 0))
+                choice["why"]="first-ready-group"
+            else:
+                selected=min(feasible,key=lambda x:(x["sends"],x["seconds"],x["initial_s"]))
+                choice["why"]="fewest-front-requests"
         elif feasible:
             values=valuation(s,costs,opt,feasible)
             choice.update(estimates=values,why="insufficient-support" if not values else "preserve")

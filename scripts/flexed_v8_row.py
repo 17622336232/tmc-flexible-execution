@@ -179,7 +179,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order"}
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered"}
 
 
 def fixture(cfg):
@@ -267,6 +267,12 @@ def controller_run(folder,reg,method):
         if method=="marginal-survey":
             run_method="flexed"
             controls["policy"]["marginal_survey"]=True
+        if method=="early-group":
+            run_method="without-history"
+            controls["policy"]["earliest_group"]=True
+        if method=="without-ordered":
+            run_method="flexed"
+            controls["policy"]["ordered_services"]=False
         if method=="without-released-order":
             run_method="flexed"
             controls["policy"]["disable_released_order"]=True
