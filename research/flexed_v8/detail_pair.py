@@ -376,7 +376,7 @@ def select(s,costs,opt,method,*,committed=None,misses=3,via=None):
                 # time/risk benefit is assigned to this decision.
                 result.update(selected="combine",why="joint-continuation",necessity=needed)
             elif (method=="without-history" and opt.get("fixed_separate") and not committed
-                    and len(left)==2 and witness(s,tuple((k,) for k in left),opt,misses)["ok"]):
+                    and witness(s,tuple((k,) for k in left),opt,misses)["ok"]):
                 result.update(selected="single",why="fixed-separate",alternative_proof=proof,
                               proof=witness(s,tuple((k,) for k in left),opt,misses))
             elif committed or method=="without-history":

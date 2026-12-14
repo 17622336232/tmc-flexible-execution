@@ -20,7 +20,39 @@ from scripts.flexed_v8_same_grant import Corridor
 from scripts.flexed_v8_sweep_lab import Respond,trial
 
 
-def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,early=False,bits=(True,)*6):
+def overlapping_update(history,policy):
+    """Deliver a withdrawal while the launch entry is in progress.
+
+    The call has returned but its answer-processing thread stays alive.
+    Require an actual launch reservation before making the reply available.
+    """
+    from threading import Event
+    from scripts import flexed_v8_sweep_lab as model
+    start,reply,finished=Event(),Event(),Event()
+    old=control.RowRobot.log
+    def delayed(delay):
+        if not start.wait(2.):
+            raise RuntimeError("Launch not scheduled")
+    def pause(self,kind,**kw):
+        old(self,kind,**kw)
+        if kind=="id-leg-start" and kw["step"]==8:
+            start.set()
+            if not reply.wait(2.):
+                raise RuntimeError("Answer did not arrive")
+        elif kind=="work-update" and kw["call"]==8:
+            reply.set()
+            if not finished.wait(2.):
+                raise RuntimeError("No movement outcome")
+        elif kind in ("id-leg-end","id-leg-cancelled") and kw["step"]==8:
+            finished.set()
+    with patch.object(control.RowRobot,"log",pause),patch.object(model,"sleep",delayed):
+        result=late(history,policy,delay=.009,leg=True,change="on_pair_leg")
+    if not all(v.is_set() for v in (start,reply,finished)):
+        raise RuntimeError("Timing control not exercised")
+    return result
+
+
+def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,early=False,bits=(True,)*6,leg=False):
     log=[]
     actions=[]
     calls=[]
@@ -30,7 +62,7 @@ def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,
         raise ValueError("Cannot omit an unreleased field")
     begin=monotonic()
     denials=[]
-    if change not in (None,"unrelated","denied","blocked","withdraw","immediate",
+    if change not in (None,"unrelated","denied","blocked","withdraw","immediate","on_pair_leg","restore-via",
                        "on_pair","on_order","on_owed","urgent","new-denial"):
         raise ValueError("Unknown control")
     redirect=change in ("denied","blocked","withdraw","urgent","new-denial")
@@ -43,6 +75,8 @@ def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,
                 r.pop("work")
             if (early and self.calls==1 or not early and data["geometry"]["station"]=="S6"):
                 r.update(work=dict(self.scope,on_order="any_released",on_pair="released_pair"))
+                if leg:
+                    r["work"]["on_pair_leg"]="released_leg"
             if change=="unrelated" and self.calls==9:
                 r.update(work=dict(self.scope,on_pair="released_pair",on_order="any_released",on_record="cancel"))
             if pair and change not in (None,"unrelated","denied","blocked","new-denial") and pair[0]["station"]=="D6":
@@ -50,14 +84,29 @@ def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,
                     r["action"]["immediate"]=True
                 else:
                     r.update(work=dict(self.scope,on_pair="released_pair",on_order="any_released"))
-                    r["work"]["on_pair" if change=="withdraw" else change]="cancel"
+                    key={"withdraw":"on_pair","restore-via":"on_pair_leg"}.get(change,change)
+                    r["work"][key]="cancel"
             calls.append(dict(input=dict(station=data["geometry"]["station"],
                        pending=[v["station"] for v in pair or []]),
                        output=deepcopy(r),return_monotonic_seconds=monotonic()))
             return r
 
+    class Stops(list):
+        def append(self,k):
+            t=monotonic()
+            actions.append((self.at,t,"move",k))
+            self.at=t
+            super().append(k)
+
     class Rig(Corridor):
         def query(self,p):
+            if (change=="restore-via" and self.active=="D4" and p==self.goals["D5"]
+                    and any(x["event"]=="id-leg-restore" for x in log)):
+                denials.append(("D4","D5"))
+                e=ValueError("Direct reverse leg refused by the synthetic map")
+                e.code="goal_unobserved"
+                e.evidence={"map_query_reason":"not_known_free"}
+                raise e
             if (redirect and self.active=="D4" and (p==self.goals["D3"] or
                     p==self.goals["D2"] and (change=="blocked" or change=="new-denial"
                     and any(x["event"]=="detail-partner-change" for x in log)))):
@@ -68,9 +117,10 @@ def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,
                 raise e
             return super().query(p)
         def move(self,k,**kw):
-            t=monotonic()
+            if not isinstance(self.route,Stops):
+                self.route=Stops(self.route)
+            self.route.at=monotonic()
             super().move(k,**kw)
-            actions.append((t,monotonic(),"move",self.route[-1]))
         def photograph(self):
             t=monotonic()
             key=super().photograph()
@@ -137,9 +187,10 @@ def late(history,opt,missing=(),*,method="without-history",delay=0.,change=None,
             if applied[k]<missing.count(k):
                 applied[k]+=1
     return dict(missing=list(missing),experienced=dict(applied),method=method,early=early,
-           change=change,mask=r["mask"],denials=denials,mutations=mutations,
+           change=change,mask=r["mask"],denials=denials,mutations=mutations,leg=leg,
            sent=r["dispatches"],complete=r["complete"],fields=r["records"],reached=r["order"],
-           asks=r["questions"],paired=ids,visits=spent,decisions=selected,transfers=paths,
+           asks=r["questions"],paired=ids,visits=spent,
+           cancelled=[e["step"] for e in log if e["event"]=="id-leg-cancelled"],decisions=selected,transfers=paths,
            decision_ms=sum(r["checks"]),peak_decision_ms=max(r["checks"] or [0.]),
            checks=len(r["checks"]),overruns=sum(a>opt["compute_ms"] for a in r["checks"]),
            remaining=observed[-1]["remaining"],exhausted=r["exhausted"],verified=len(observed),
@@ -173,6 +224,22 @@ def boundaries(h,opt):
     rejected=[late(h,opt,("D3","D3"),method=m,change=k) for m in ("without-history","flexed")
               for k in ("blocked","withdraw","urgent","new-denial")]
     return dict(boundaries=rows,changes=changes,rejected=rejected)
+
+
+def movement(h,opt):
+    """Same six late or early grants, always retaining independent submission."""
+    entries=[]
+    for early in (False,True):
+        for leg in (False,True):
+            for rule in ("experience","fixed-fewest","fixed-separate"):
+                method="flexed" if rule=="experience" else "without-history"
+                q=late(h,dict(opt,fixed_separate=rule=="fixed-separate"),method=method,
+                       delay=.06,leg=leg,early=early)
+                entries.append(dict(q,rule=rule))
+    return dict(ordered=entries,changes=[late(h,opt,delay=.06,leg=True,change=k) for k in
+                       ("on_order","on_owed","on_pair","on_pair_leg","restore-via","immediate")],
+                losses=[late(h,opt,miss,delay=.06,leg=True) for miss in
+                        [("D6",),("D5",),("D5","D6"),("D5","D4","D2")]])
 
 
 def earlier_cuts():
@@ -229,7 +296,9 @@ if __name__=="__main__":
     src.add_argument("--prior",type=Path)
     src.add_argument("--archive-counts",action="store_true")
     ap.add_argument("--out",type=Path,required=True)
-    ap.add_argument("--boundaries",action="store_true")
+    mode=ap.add_mutually_exclusive_group()
+    mode.add_argument("--boundaries",action="store_true")
+    mode.add_argument("--legs",action="store_true")
     args=ap.parse_args()
     if args.archive_counts:
         result=earlier_cuts()
@@ -238,11 +307,11 @@ if __name__=="__main__":
         for label,q in result.items():
             print(label,Counter(x["status"] for x in q),[(x["layout"],x["arm"]) for x in q if x.get("tight")])
         raise SystemExit(0)
-    cfg=Path("config/flexed_v8_mobile_20.json")
+    cfg=Path("config/flexed_v8_pressure_05.json" if args.legs else "config/flexed_v8_mobile_20.json")
     h=read(args.prior)
     if any(digest(Path(p))!=v for p,v in h["sources"].items()):
         raise ValueError("Different sealed experience")
-    results=(boundaries if args.boundaries else grid)(h,read(cfg)["policy"])
+    results=(movement if args.legs else boundaries if args.boundaries else grid)(h,read(cfg)["policy"])
     files=[cfg,args.prior,Path(__file__),Path("scripts/flexed_v8_sweep_lab.py"),
            Path("scripts/flexed_v8_same_grant.py"),*sorted(Path("research/flexed_v8").glob("*.py"))]
     write(args.out,dict(results,files={str(f):digest(f) for f in files},

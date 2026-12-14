@@ -51,11 +51,49 @@ def bound(s,first,second,target,via,book,opt,misses):
                 restore_legs=undo,repair=misses,extra_confirmation=True,branches=full["branches"])
 
 
+def pending(loop,model,ask,signal,order,facts,data):
+    """A transport interruption must not hide an already-started move."""
+    from concurrent.futures import ThreadPoolExecutor
+    model.dispatch_signal=signal
+    moved=reply=None
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            f=pool.submit(ask)
+            while not f.done() and not signal.wait(.005):
+                pass
+            if signal.is_set() and not f.done():
+                moved=candidate(loop,signal,f,order,facts,data)
+            try:
+                reply=f.result()
+            finally:
+                if moved:
+                    settle(loop,moved,reply,data,order)
+        return reply
+    finally:
+        model.dispatch_signal=None
+
+
+def delegated(loop,order):
+    if not loop.options.get("guarded_detail_route"):
+        return True
+    from .detail_route import authorized,same_scope
+    grant=loop.ids.attached_grant
+    active=loop.robot.intent
+    return bool(loop.options.get("guarded_pair_leg") and grant and grant.on_pair_leg
+        and active.on_pair_leg and authorized(grant) and same_scope(grant,active)
+        and grant.order==order==loop.ledger.offer and not loop.ledger.conflict and not loop.ledger.violations
+        and loop.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False)
+
+
+class Superseded(Exception):
+    """The answer crossed the proposed departure before dispatch."""
+
+
 def candidate(loop,signal,task,order,facts,amended):
     """No route or authorization is inferred from the unreturned answer."""
     begin=perf_counter()
     policy=loop.ids
-    if (task.done() or not policy.active or not policy.book or policy.debt or policy.blocked
+    if (task.done() or not delegated(loop,order) or not policy.active or not policy.book or policy.debt or policy.blocked
             or not loop.options.get("pair_motion") or not order or loop.held or loop.retained
             or loop.recovery_due or loop.ask_held):
         return None
@@ -96,23 +134,47 @@ def candidate(loop,signal,task,order,facts,amended):
     info=dict(step=loop.step,origin=b,first=a,via=via,target=target)
     r.log("id-leg-choice",**info,proof=proof,estimate=estimate,compute_s=spent,age=state.age,
           selected="travel" if yes else "wait")
-    if (not yes or task.done() or r.active()!=b or not r.fresh() or loop.ledger.facts!=facts
+    if (not yes or task.done() or not delegated(loop,order) or r.active()!=b or not r.fresh() or loop.ledger.facts!=facts
             or loop.ledger.offer!=order or loop.ledger.conflict or loop.ledger.violations
             or loop.model.request_budget.limit-loop.model.calls!=state.sends or not loop.ledger.permits(target)
             or first and flight.visited.get(via)!=first[1]
             or proof["seconds"]>=r.execution_deadline_monotonic-monotonic()
             or proof["motion"]>=r.motion_limit-flight.motion or task.done()):
         return None
+    from .sweep_runtime import boundary
+    guarded=loop.options.get("guarded_pair_leg")
+    def still_live():
+        # The worker may still be persisting a completed or revoked answer.
+        # Check the *observable return*, not just the worker-finished flag.
+        return (not task.done() and delegated(loop,order) and r.active()==b and r.fresh()
+                and loop.ledger.facts==facts and loop.ledger.offer==order
+                and not loop.ledger.conflict and not loop.ledger.violations and loop.ledger.permits(target)
+                and not any(v["key"]==target for v in flight.frames.values())
+                and loop.model.request_budget.limit-loop.model.calls==state.sends
+                and (not first or flight.visited.get(via)==first[1])
+                and proof["seconds"]<r.execution_deadline_monotonic-monotonic()
+                and proof["motion"]<r.motion_limit-flight.motion
+                and boundary(loop) is None and not task.done())
     r.log("id-leg-start",**info,sent=signal.sent_at)
-    if task.done():
+    if getattr(flight,"provisional_guard",None) is not None:
+        raise RuntimeError("Nested provisional departure")
+    try:
+        if task.done() or (guarded and not still_live()):
+            raise Superseded
+        if guarded:
+            flight.provisional_guard=still_live
+        if first:
+            t=monotonic()
+            flight.move(via,single=True,waypoint=first[1])
+            r.costs.update(b,via,monotonic()-t)
+        else:
+            r.move(target,single=True)
+    except Superseded:
         r.log("id-leg-cancelled",**info)
         return None
-    if first:
-        t=monotonic()
-        flight.move(via,single=True,waypoint=first[1])
-        r.costs.update(b,via,monotonic()-t)
-    else:
-        r.move(target,single=True)
+    finally:
+        if guarded:
+            flight.provisional_guard=None
     if r.active()!=via or not r.fresh():
         raise RuntimeError("Unconfirmed leg on a two-ID request")
     r.log("id-leg-end",**info)
@@ -131,6 +193,7 @@ def settle(loop,moved,reply,amended,order):
     good=all(ledger.rows.get(item["station"],{}).get("evidence_image_id")==item["image_id"]
              for item in amended["pending_details"])
     if (good and goal==moved["target"] and not reply.get("report") and goal not in ledger.facts
+            and action.get("immediate",False) is False and delegated(loop,order)
             and ledger.permits(goal) and ledger.offer==order):
         r.log("id-leg-continued",**moved)
         return
@@ -138,5 +201,8 @@ def settle(loop,moved,reply,amended,order):
         raise RuntimeError("Restoration authorization lost")
     r.log("id-leg-restore",**moved)
     r.move(at)
-    if r.active()!=at or not r.fresh():
+    from .arrival import matches
+    actual=r.snapshot()
+    if r.active()!=at or not r.fresh() or not matches(actual,r.flight.goals[at]):
         raise RuntimeError("Could not restore a pending-ID origin")
+    r.log("id-leg-restored",**moved,actual=actual,goal=r.flight.goals[at])

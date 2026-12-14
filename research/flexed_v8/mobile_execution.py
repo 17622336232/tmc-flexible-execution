@@ -187,7 +187,7 @@ class RowRobot:
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
-                         on_order=self.intent.on_order,many_order=self.many_order,on_pair=self.intent.on_pair)
+                         on_order=self.intent.on_order,many_order=self.many_order,on_pair=self.intent.on_pair,on_pair_leg=self.intent.on_pair_leg)
             source=shown.get(data.get("current_image_id"))
             seconds=None
             if (source and source["key"] in added and not data.get("pending_surveys")
@@ -282,8 +282,8 @@ class Loop:
             else:
                 self.system+="\n你已明确给出的整排必查计划，可按实际时间在同一问前依次取得两个必查正面，再等待你的判读。所有近拍仍须等到对应裂纹判读已返回。\n"
         if self.options.get("guarded_detail_route"):
-            from .detail_route import NOTICE
-            self.system+=NOTICE
+            from .detail_route import notice
+            self.system+=notice(self.options)
         self.held=None
         self.releases=[]
         self.step=0
@@ -833,7 +833,9 @@ class Loop:
         def ask():
             with trace.measure("model_request",step,image_id=data["current_image_id"]):
                 return model.request(prompt,data,images)
-        if self.repair_front:
+        if self.repair_front or attached and self.options.get("guarded_pair_leg"):
+            # Both remaining IDs are already in this request. There is
+            # no third unasked ID to approach, even with a leg grant.
             reply=ask()
         elif paired and self.sweep:
             self.current_geometry=data["geometry"]
@@ -860,21 +862,8 @@ class Loop:
                 reply=ask()
         elif (self.ids.active and self.ids.book and self.options.get("pair_motion")
                 and offer and self.robot.fresh() and not self.ledger.conflict and not self.ledger.violations):
-            from .pair_transit import candidate,settle
-            model.dispatch_signal=signal
-            moved=None
-            try:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    f=pool.submit(ask)
-                    while not f.done() and not signal.wait(.005):
-                        pass
-                    if signal.is_set() and not f.done():
-                        moved=candidate(self,signal,f,offer,facts,data)
-                    reply=f.result()
-                if moved:
-                    settle(self,moved,reply,data,offer)
-            finally:
-                model.dispatch_signal=None
+            from .pair_transit import pending
+            reply=pending(self,model,ask,signal,offer,facts,data)
         elif not eligible:
             reply=ask()
         else:

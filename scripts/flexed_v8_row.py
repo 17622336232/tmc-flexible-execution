@@ -58,8 +58,13 @@ class Flight:
         append_json(self.root/"flight.jsonl",dict(event=event,t=monotonic(),**info))
 
     def leg(self,key,goal):
+        origin=flat(pose(self.platform))
+        gate=getattr(self,"provisional_guard",None)
         begin=monotonic()
-        self.event("move_start",key=key,goal=goal,origin=flat(pose(self.platform)))
+        if gate is not None and not gate():
+            from research.flexed_v8.pair_transit import Superseded
+            raise Superseded
+        self.event("move_start",key=key,goal=goal,origin=origin)
         try:
             try:
                 reached=flat(self.platform.move(goal))
@@ -179,7 +184,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release","priority-first","stationary-first"}
+METHODS={"original","common","fixed-separate","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release","priority-first","stationary-first"}
 
 
 def fixture(cfg):
@@ -260,6 +265,9 @@ def controller_run(folder,reg,method):
         # One-bit ablations. All candidate generation, prompt and actual
         # sensing remain those of the same parent procedure.
         run_method=method
+        if method=="fixed-separate":
+            run_method="without-history"
+            controls["policy"]["fixed_separate"]=True
         if method=="fixed-no-id-leg":
             run_method="without-history"
             controls["policy"]["pair_motion"]=False

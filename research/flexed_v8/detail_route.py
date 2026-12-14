@@ -21,6 +21,17 @@ NOTICE="""
 """
 
 
+def notice(opt):
+    if not opt.get("guarded_pair_leg"):
+        return NOTICE
+    return NOTICE+"""
+若还允许在这两个编号等待判读时先向下一处已确认且已放行的近拍位飞一段，可另在 work 中写
+"on_pair_leg":"released_leg"。本项独立可选，仅在 on_pair、on_order 和 on_owed 都有效时使用。
+尚未确认的设备不能靠近。收到答复并确认下一步前不拍第三台。两项漏任一项、目的改变或撤回时须先复位。
+可用 on_pair_leg 为 cancel 撤回。未明确授权时原地等本次合问结果。
+"""
+
+
 def authorized(grant):
     return bool(grant.order and grant.on_pair and grant.on_owed and grant.on_order)
 
@@ -273,6 +284,11 @@ def attempt(manager,loop,s,frame,geometry):
     manager.attached_grant=grant
     manager.misses=proof["miss_allowance"]
     later=tuple(tuple(g) for g in proof["packets"][1:])
+    if (later and cfg.get("guarded_pair_leg") and cfg.get("pair_motion")
+            and grant.on_pair_leg and choice["why"]!="reassigned-pair"):
+        # This independent consent is for one reversible leg only.
+        # The rest of this booking is never a movement command.
+        manager.book=later
     if later and all(len(x)==2 for x in later):
         manager.suffix=later
         manager.suffix_grant=grant

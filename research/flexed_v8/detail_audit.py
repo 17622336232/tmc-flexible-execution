@@ -74,9 +74,18 @@ def validate(log,calls,body,opt,*,slots,until,motion,strict):
     sent=events("detail-input")
     bindings=events("detail-route-saved")
     attached={r["step"] for r in log if r["event"]=="attached-scan" and r["why"]=="bound"}
+    if opt.get("guarded_pair_leg"):
+        for bind in (e for e in log if e["event"]=="attached-scan" and e["why"]=="bound"):
+            i=bind["step"]
+            if i>len(calls) and not strict:
+                continue
+            if any(bind["t"]<=a<calls[i-1]["return_monotonic_seconds"] for a,_,_,_ in body):
+                raise ValueError("All remaining ID sources were already pending")
     repairs=events("detail-repair")
     raw={}
     issued=set()
+    legs=set()
+    leg_allowed=False
     cleared={}
     for i,query in enumerate(calls,1):
         reply=query.get("output") or {}
@@ -88,18 +97,90 @@ def validate(log,calls,body,opt,*,slots,until,motion,strict):
             work=reply["work"]
             if not isinstance(work,dict):
                 raw={}
+                leg_allowed=False
             else:
                 raw.update({k:work[k] for k in RIGHTS if k in work})
+                if "on_pair_leg" in work:
+                    leg_allowed=work["on_pair_leg"]=="released_leg"
+                if any(k in work and work[k]!=value for k,value in RIGHTS.items()):
+                    leg_allowed=False
         v=journal.get(i) or {}
         if (raw==RIGHTS and all(v.get(k) is True for k in RIGHTS)
                 and not reply.get("report") and action.get("immediate",False) is False):
             issued.add(i)
+            if leg_allowed and v.get("on_pair_leg") is True:
+                legs.add(i)
     if (any(i-1 not in issued for i in set(sent)|attached|set(started)) or
             any(i not in issued or (calls[i-1]["output"].get("action") or {})!={"type":"record"}
                 for i in repairs) or set(decided)-set(started) or set(restored)-set(started)):
         raise ValueError("No active pair or repair consent")
     settled=events("detail-receipt")
     facts=events("receipt")
+    launched=events("id-leg-start")
+    resolved=events("id-leg-continued")
+    undone=events("id-leg-restore")
+    cancelled=events("id-leg-cancelled")
+    arrived=events("id-leg-end")
+    confirmed=events("id-leg-restored")
+    quotes=events("id-leg-choice")
+    if set(confirmed)-set(undone):
+        raise ValueError("Spurious restoration")
+    if (set(resolved)&set(undone) or (set(resolved)|set(undone)|set(cancelled)|set(arrived))-set(launched)):
+        raise ValueError("Ambiguous pending movement")
+    for step,event in launched.items():
+        if (not opt.get("guarded_pair_leg") or not opt.get("pair_motion")
+                or step-1 not in legs or step not in sent or event["target"] not in facts[step-1]["remaining"]
+                or event["target"] in (event["first"],event["origin"])
+                or cleared.get("S"+event["target"][1:],float("inf"))>event["t"]):
+            raise ValueError("No authority for a pending leg")
+        if step in cancelled:
+            if (step in arrived or step in undone or step in resolved or cancelled[step]["t"]<event["t"]
+                    or any(event["t"]<=q[0]<=cancelled[step]["t"] for q in body)):
+                raise ValueError("Cancelled leg credited")
+            continue
+        if step not in arrived or step not in resolved and step not in undone:
+            if strict:
+                raise ValueError("No settlement of pending motion")
+            continue
+        answer=calls[step-1]
+        receipt=answer["return_monotonic_seconds"]
+        quote=quotes.get(step) or {}
+        payment=quote.get("proof") or {}
+        if (not payment.get("ok") or quote.get("selected")!="travel" or
+                any(quote.get(k)!=event[k] for k in ("origin","target","first","via"))
+                or quote["t"]>event["t"] or payment["sends"]>slots-step
+                or payment["seconds"]>=until-event["t"]
+                or payment["motion"]>=motion-sum(b-a for a,b,k,_ in body if k=="move" and b<=event["t"])):
+            raise ValueError("Unfunded provisional movement")
+        actual=next((p for p in body if p[0]>=event["t"]),None)
+        dest=event["via"] if event["via"]==event["target"] else "via-"+event["via"]
+        if (not actual or actual[2:]!=("move",dest) or not event["t"]<=actual[0]<actual[1]<=arrived[step]["t"]
+                or actual[0]>=receipt or any(q[2]=="photo" and event["t"]<=q[0]<receipt for q in body)):
+            raise ValueError("Unexpected early flight or third photograph")
+        if step in resolved:
+            if (step not in legs or not {event["first"],event["origin"]}<=set(facts[step]["accepted"])
+                    or resolved[step]["t"]<max(receipt,actual[1]) or resolved[step]["target"]!=event["target"]):
+                raise ValueError("No confirmed next step")
+        else:
+            from .arrival import matches
+            if step not in confirmed:
+                if strict:
+                    raise ValueError("Missing verified restoration")
+                continue
+            restore=confirmed[step]
+            t=undone[step]["t"]
+            end=restore["t"]
+            back=[p for p in body if p[0]>=actual[1] and p[0]<end]
+            seen={"via-"+k for a,b,mode,k in body if b<=event["t"] and mode=="photo" and k.startswith("S")}
+            before_next=(calls[step].get("dispatched_monotonic_seconds",float("inf"))
+                         if len(calls)>step else float("inf"))
+            if (not back or len(back)>payment["restore_legs"] or back[-1][2:]!=("move",event["origin"])
+                    or any(k not in seen or mode!="move" for _,_,mode,k in back[:-1])
+                    or any(a<t or b>end or a>=b for a,b,_,_ in back)
+                    or t<max(receipt,actual[1]) or end>=before_next or restore["origin"]!=event["origin"]
+                    or restore["actual"].get("station")!=event["origin"]
+                    or not matches(restore["actual"],restore["goal"])):
+                raise ValueError("Unverified recovery path or changed work before restoration")
     lost=events("detail-loss")
     changed=events("detail-partner-change")
     allowance={}

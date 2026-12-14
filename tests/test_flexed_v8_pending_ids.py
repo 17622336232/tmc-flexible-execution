@@ -98,3 +98,105 @@ class FlightBudget(TestCase):
             self.assertEqual(t["omitted"],len(missing))
             self.assertIn("id-leg-restore",[r[0] for r in t["pair_steps"]])
             self.assertEqual(t["route"][-1],"H")
+class ExplicitLeg(TestCase):
+    def test_arrival_before_physical_launch_with_unfinished_callback(self):
+        from scripts.flexed_v8_late_pairs import overlapping_update
+        from research.flexed_v8.referee import read
+        from test_flexed_v8_detail_route import OnlineEvidence
+        h=OnlineEvidence().histories()
+        r=overlapping_update(h,read("config/flexed_v8_pressure_05.json")["policy"])
+        self.assertEqual(r["cancelled"],[8])
+        self.assertTrue(r["complete"])
+        self.assertEqual(r["reached"][6:],["D6","D5","D4","D3","D2","D1","H"])
+
+    def test_late_signal_during_pose_read_cannot_start_command(self):
+        from types import SimpleNamespace as Obj
+        from unittest.mock import patch
+        from scripts import flexed_v8_row as robot
+        from research.flexed_v8.pair_transit import Superseded
+        events=[]
+        flight=Obj(platform=None,event=lambda *a,**kw:events.append("command"),
+                   provisional_guard=lambda:events==[],motion=1.)
+        with patch.object(robot,"pose",lambda p:events.append("arrival")),patch.object(robot,"flat",lambda p:p):
+            with self.assertRaises(Superseded):
+                robot.Flight.leg(flight,"D4",{})
+        self.assertEqual(events,["arrival"])
+        self.assertEqual(flight.motion,1.)
+
+    def test_permission_is_an_independent_current_answer(self):
+        from research.flexed_v8.intent import Intention
+        from test_flexed_v8_survey_loop import SITES,SURVEY
+        plan=dict(SURVEY,on_pair="released_pair",on_order="any_released",on_owed="on_return")
+        base=Intention().update(SITES,dict(work=plan),{},False)
+        self.assertFalse(base.on_pair_leg)
+        grant=base.update(SITES,dict(work=dict(plan,on_pair_leg="released_leg")),{},False)
+        self.assertTrue(grant.on_pair_leg)
+        self.assertEqual(grant.update(SITES,{}, {},False),grant)
+        for tag in ("on_order","on_owed","on_pair","on_pair_leg"):
+            gone=grant.update(SITES,dict(work=dict(plan,**{tag:"cancel"})),{},False)
+            self.assertFalse(gone.on_pair_leg)
+            self.assertFalse(gone.update(SITES,dict(work=plan),{},False).on_pair_leg)
+
+    def test_live_flight_and_reversal_wait_for_command(self):
+        from scripts.flexed_v8_late_pairs import late
+        from research.flexed_v8.referee import read
+        from test_flexed_v8_detail_route import OnlineEvidence
+        h=OnlineEvidence().histories()
+        p=read("config/flexed_v8_pressure_05.json")["policy"]
+        self.assertFalse(late(h,p,delay=.06)["visits"])
+        self.assertFalse(late(h,dict(p,pair_motion=False),leg=True,delay=.06)["visits"])
+        self.assertFalse(late(h,p,leg=True,delay=0.)["visits"])
+        yes=late(h,p,leg=True,delay=.06)
+        self.assertTrue(yes["complete"])
+        self.assertEqual([v for k,t,v in yes["visits"] if k=="id-leg-continued"],["D4","D2"])
+        for kind in ("on_order","on_owed","on_pair","on_pair_leg","immediate"):
+            no=late(h,p,leg=True,delay=.06,change=kind)
+            self.assertEqual(no["visits"][:2],[("id-leg-start",8,"D4"),("id-leg-restore",8,"D4")])
+        restored=late(h,p,leg=True,delay=.06,change="restore-via")
+        self.assertTrue(restored["complete"])
+        self.assertEqual(restored["reached"][8:11],["D4","via-S5","D5"])
+        for missed in (("D6",),("D5","D6")):
+            q=late(h,p,missed,leg=True,delay=.06)
+            self.assertEqual(q["visits"][1],("id-leg-restore",8,"D4"))
+            self.assertTrue(q["complete"])
+
+    def test_pending_two_final_ids_cannot_authorize_an_extra_retake(self):
+        from unittest.mock import patch
+        from research.flexed_v8.referee import read
+        from scripts import flexed_v8_attached_controls as control
+        from test_flexed_v8_pending_evidence import history
+        p=read("config/flexed_v8_pressure_05.json")["policy"]
+        original=control.Respond.__init__
+        for leg in (False,True):
+            def allow(obj,*args,**kwargs):
+                original(obj,*args,**kwargs)
+                obj.scope["on_pair"]="released_pair"
+                if leg:
+                    obj.scope["on_pair_leg"]="released_leg"
+            with patch.object(control.Respond,"__init__",allow):
+                for i in (2,3):
+                    q=control.run(history(),i,mode="advance",**p)
+                    self.assertTrue(q["complete"] and q["found"])
+                    self.assertNotIn(q["sends"]-1,[s for s,_ in q["advances"]])
+                    self.assertEqual(q["route"][-2:],[q["questions"][-1][-1],"H"])
+
+    def test_transport_loss_preserves_exception_and_checks_undo(self):
+        from types import SimpleNamespace as Obj
+        from threading import Event
+        from unittest.mock import patch
+        from research.flexed_v8 import pair_transit
+        signal=Event()
+        returned=Event()
+        def ask():
+            signal.set()
+            returned.wait(timeout=2.)
+            raise TimeoutError("Test lost connection")
+        def move(*args):
+            returned.set()
+            return "in-flight"
+        m=Obj()
+        with patch.object(pair_transit,"candidate",move),patch.object(pair_transit,"settle") as settle:
+            with self.assertRaises(TimeoutError):
+                pair_transit.pending("loop",m,ask,signal,"order",{},{"a":1})
+            settle.assert_called_once_with("loop","in-flight",None,{"a":1},"order")
+            self.assertIsNone(m.dispatch_signal)

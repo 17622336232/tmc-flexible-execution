@@ -71,6 +71,15 @@ def pairs(ep,cfg):
             selected="combine"
         else:
             pending=pick["pending"]
+            if pick["why"]=="reassigned-pair":
+                evidence,=[x for x in journal if x["event"]=="detail-partner-change" and x["step"]==i]
+                if (evidence["previous"]!=pending[1] or evidence["selected"] not in pending[2:]
+                        or evidence["selected"]!=pick["target"] or evidence["origin"]!=pending[0]
+                        or evidence["t"]>pick["t"]):
+                    raise ValueError("No explicit partner change")
+                pending=[pending[0],pick["target"]]+[k for k in pending[1:] if k!=pick["target"]]
+                if [k for packet in pick["proof"]["packets"] for k in packet]!=pending:
+                    raise ValueError("Inconsistent outstanding fields")
             selected=pick["selected"]
         if (len(fields)!=2 or len(r["image_sha256"])!=3 or not pick["proof"]["ok"]
                 or selected!="combine" or len(set(pending))!=len(pending)
