@@ -167,3 +167,18 @@ class ReviewedNetwork(unittest.TestCase):
             self.assertFalse(valid(last,dict(error=changed)))
         self.assertFalse(valid(dict(last,return_monotonic_seconds=90)))
         self.assertFalse(valid(dict(last,return_monotonic_seconds=4)))
+
+
+class LocalAttemptLimit(unittest.TestCase):
+    def test_limit_is_per_controller_and_never_a_transport_error(self):
+        from scripts.flexed_v8_mobile_resume import local_limit
+        err=dict(type="ModelAttemptLimitExceeded",code=None,status=None,trace=[["request_budget.py",37]])
+        response=dict(output={"action":"record"},dispatched_monotonic_seconds=1.,return_monotonic_seconds=2.)
+        record=dict(error=err)
+        self.assertTrue(local_limit(record,[response]*2,2,2))
+        for x in (dict(record,external=True),dict(error=dict(err,code="insufficient_quota")),
+                  dict(error=dict(err,status=429)),dict(error=dict(err,trace=[]))):
+            self.assertFalse(local_limit(x,[response]*2,2,2))
+        for rows in ([response],[response,{}],[response,dict(response,error={"code":"timeout"})]):
+            self.assertFalse(local_limit(record,rows,2,2))
+        self.assertFalse(local_limit(record,[response]*2,2,3))

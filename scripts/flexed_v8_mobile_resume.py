@@ -6,6 +6,8 @@ deadline timeout. Multiple incidents need an explicit digest of all seals,
 with successful intervening requests. Never retry a failed or partial arm.
 A sealed, status-less connection loss additionally needs separate review,
 an exact ledger, and a positive connectivity check before the next worker.
+A local per-arm cap can only close an arm with exactly the registered
+number of completed replies. No limit or result may change on continuation.
 """
 from argparse import ArgumentParser
 import fcntl
@@ -34,6 +36,21 @@ def terminal_timeout(outcome,records,send_count,timeout):
         return False
     dt=last["return_monotonic_seconds"]-last["dispatched_monotonic_seconds"]
     return bool(abs(dt-timeout)<1 and 0<last.get("effective_timeout_seconds",0)<=timeout)
+
+
+def local_limit(outcome,records,send_count,limit):
+    """A successful transport ledger can still exhaust one controller's cap."""
+    err=outcome.get("error") or {}
+    if (type(limit) is not int or limit<=0 or send_count!=len(records) or send_count!=limit
+            or outcome.get("external") or err.get("type")!="ModelAttemptLimitExceeded"
+            or "code" not in err or "status" not in err or err["code"] is not None or err["status"] is not None):
+        return False
+    trace=err.get("trace")
+    if not trace or not trace[-1] or trace[-1][0]!="request_budget.py":
+        return False
+    return all(not r.get("error") and bool(r.get("output"))
+               and 0<r.get("dispatched_monotonic_seconds",0)<r.get("return_monotonic_seconds",0)
+               for r in records)
 
 
 def review_key(reg,seals,new):
@@ -106,6 +123,7 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
     used=0
     recovered=[]
     disconnects=[]
+    exhausted=[]
     positions=[]
     seals=[]
     new=None
@@ -136,6 +154,10 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                     or len(calls)!=g["sends"] or "attempt-ledger" in g["failures"]):
                 if g["strict"] or "attempt-ledger" in g["failures"] or g["restricted_s"]!=cfg["deadline"]:
                     raise RuntimeError("No continuation with unresolved attempt or grade")
+                if ("ModelAttemptLimitExceeded" in g["failures"]
+                        and local_limit(outcome,calls,g["sends"],cfg["per_arm"])):
+                    exhausted.append(name)
+                    continue
                 if "timeout" in g["failures"] and terminal_timeout(outcome,calls,g["sends"],cfg["per_request"]):
                     recovered.append(name)
                 elif "network_error" in g["failures"] and terminal_disconnect(outcome,calls,g["sends"],cfg["per_request"]):
@@ -146,17 +168,21 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
         def summarize():
             write_json(directory/"summary.json",dict(used=sum(r["sends"] for r in rows),cap=cfg["max_sends"],
                        planned=len(cfg["order"]),sealed=len(rows),rows=rows,
-                       prior_timeouts_retained=recovered,prior_disconnects_retained=disconnects))
+                       prior_timeouts_retained=recovered,prior_disconnects_retained=disconnects,
+                       prior_local_limits_retained=exhausted))
         summarize()
         key=review_key(digest(manifest),seals,new)
         print("sealed",len(rows),"used",used,"timeouts retained",recovered,"next",new,flush=True)
         if disconnects:
             print("terminal disconnects retained",disconnects,flush=True)
-        if new and (len(positions)>1 or disconnects):
+        if exhausted:
+            print("local per-arm caps retained",exhausted,flush=True)
+        if new and (len(positions)>1 or disconnects or exhausted):
             print("previous dispatch positions",positions,"review key",key,flush=True)
         if not issue or not new:
             return
-        if not admissible(positions,review,key) or used+cfg["per_arm"]>cfg["max_sends"]:
+        ok=admissible(positions,review,key) if positions else bool(exhausted)
+        if (not ok or exhausted and review!=key or used+cfg["per_arm"]>cfg["max_sends"]):
             raise ValueError("Unreviewed seals, adjacent outages or exhausted budget")
         health=None
         if disconnects:
@@ -169,7 +195,7 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
         ep=directory/new
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(manifest),parent=os.getpid(),
-              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects,reviewed_prefix=key,link_check=health))
+              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects+exhausted,reviewed_prefix=key,link_check=health))
         with (ep/"worker.log").open("x") as stream:
             result=subprocess.run([sys.executable,"-m","scripts.flexed_v8_row","worker",cfg["id"][4:],
                 "--config",str(path),"--method",new],env={**os.environ,"FLEXED_V8_PARENT":str(os.getpid())},

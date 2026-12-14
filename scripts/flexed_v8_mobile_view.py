@@ -23,7 +23,8 @@ GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台"
         "row-dev04":"第 4 组 · 6 台","row-dev05":"第 5 组 · 6 台","row-dev06":"第 6 组 · 6 台",
         "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
         "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台",
-        "row-pressure01":"高负荷校准 1 · 单独报告","row-pressure02":"高负荷校准 2 · 单独报告"}
+        "row-pressure01":"高负荷校准 1 · 单独报告","row-pressure02":"高负荷校准 2 · 单独报告",
+        "row-pressure03":"四项近拍 · 压力 3"}
 
 
 def record(root,cfg,blobs):
@@ -143,7 +144,15 @@ def record(root,cfg,blobs):
             amount=sum(max(0.,min(e,z)-max(s,a)) for s,e,k,n in b if k=="move" and n=="via-"+v["via"])
             partial.append(dict(step=i,via=v["via"],target=v["target"],seconds=amount))
     bundled=len(requested)
-    return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
+    name=NAMES[g["method"]]
+    if g["method"]=="without-history" and cfg["policy"].get("flexible_width"):
+        name="固定少问"
+    go_home=sum(end-begin for begin,end,mode,k in b if mode=="move" and (k=="H" or k.startswith("home-leg-")))
+    revised=[v for v in timeline if v["event"]=="released-order" and v["selected"]!=v["suggested"]]
+    for change in revised:
+        comments[change["step"]]="已获许可，原拟前往 "+change["suggested"]+"，重新选择 "+change["selected"]
+    return dict(name=name,key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
+                other=summary["other_s"],home_s=go_home,order_updates=len(revised),
                 reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
@@ -153,6 +162,7 @@ def record(root,cfg,blobs):
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
                 reason="模型请求超时" if "timeout" in g["failures"] else
                 "模型连接中断" if "network_error" in g["failures"] else
+                "已用完本趟请求" if "ModelAttemptLimitExceeded" in g["failures"] else
                 "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
                 "报告照片与判读不符" if summary_loss and unsupported else
                 "判读已收到，报告漏项" if summary_loss else
@@ -235,9 +245,12 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <div class="strip" id="groups"></div></header>
 <section class="panel"><div class="hgroup"><h2 id="mission"></h2><div id="summary"></div></div>
 <div class="hgroup"><p class="small">逐台拍正面 S → 确认裂纹后近拍读号 D → 全部完成再返航 H</p>
-<div class="legend"><span style="--c:#336a96">动作及其他时间</span><span style="--c:#d99a3b">单独等模型</span></div></div>
-<div class="scroll"><table><thead><tr><th>选择方法</th><th>验收</th><th>实际秒数</th><th>时间分配</th><th>等待秒数</th><th>请求次数</th><th>受限秒数</th><th>每问 6 秒估算</th></tr></thead><tbody id="results"></tbody></table></div>
-<p class="memo" id="cap"></p></section>
+<div class="legend"><span style="--c:#336a96">飞行和拍照</span><span style="--c:#d99a3b">单独等模型</span><span style="--c:#76818d">其他开销</span></div></div>
+<div class="scroll"><table><thead><tr><th>选择方法</th><th>验收</th><th>实际秒数</th><th>时间分配</th><th>飞行拍照</th><th>单独等待</th><th>其他</th><th>请求次数</th><th>受限秒数</th><th>每问 6 秒估算</th></tr></thead><tbody id="results"></tbody></table></div>
+<p class="memo" id="cap"></p>
+<div class="hgroup" style="border-top:1px solid #d8e2e6;padding-top:12px;margin-top:12px"><label>选两种方法比较　<select id="left" aria-label="第一个方法"></select></label>
+<label>与　<select id="right" aria-label="比较方法"></select></label></div>
+<p class="memo" id="contrast"></p></section>
 <section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
 <p class="memo" id="receipt"></p><div id="route"></div><div id="choices" class="strip"></div>
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
@@ -268,7 +281,25 @@ function chooseGroup(i){
   by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
   by('cap').textContent='本组失败按 '+page.limit+' 秒计。固定每问 6 秒只重算已有路线的时钟，不代表重新实验。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
+  for(const [id,key] of [['left','flexed'],['right','without-history']]){
+    const select=by(id);
+    select.replaceChildren(...page.runs.map(v=>new Option(v.name,v.key)));
+    select.value=(page.runs.find(v=>v.key===key)||page.runs[id==='left'?0:page.runs.length-1]).key;
+    select.onchange=compare;
+  }
+  if(by('left').value===by('right').value && page.runs.length>1)
+     by('right').value=page.runs.find(r=>r.key!==by('left').value).key;
+  compare();
   choose(page.runs.find(x=>x.key==='flexed')||page.runs[0]);
+}
+function compare(){
+  const [a,b]=['left','right'].map(id=>page.runs.find(v=>v.key===by(id).value));
+  const delta=x=>(x>=0?'多用 ':'少用 ')+f(Math.abs(x))+' 秒';
+  const route=r=>r.route.filter(v=>v.startsWith('D')).map(v=>v.slice(1)).join(' → ')||'无';
+  const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。';
+  by('contrast').textContent=intro+(a===b?'请选两种方法。':!a.pass_ok||!b.pass_ok?
+     '存在未完成任务，实际停止时间不能用来比较完成速度。':
+     a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。这里只拆分实测差异。');
 }
 function choose(x){
   stop();run=x;
@@ -276,8 +307,8 @@ function choose(x){
   by('results').replaceChildren(...page.runs.map(r=>{
     const row=document.createElement('tr');row.className=r===x?'pick':'';
     row.innerHTML='<td><button type="button">'+r.name+'</button></td><td class="'+(r.pass_ok?'yes':'no')+'">'+(r.pass_ok?'通过':r.reason)+'</td><td><b>'+f(r.seconds)+'</b></td>'+
-    '<td class="bar"><div class="track"><span class="duration" style="width:'+100*(r.seconds-r.wait)/max+'%"></span><span class="waiting" style="width:'+100*r.wait/max+'%"></span></div></td>'+
-    '<td>'+f(r.wait)+'</td><td>'+r.calls+'</td><td>'+f(r.cost)+'</td><td>'+f(r.sim)+'</td>';
+    '<td class="bar"><div class="track"><span class="duration" style="width:'+100*r.body/max+'%"></span><span class="waiting" style="width:'+100*r.wait/max+'%"></span><span style="background:#76818d;width:'+100*r.other/max+'%"></span></div></td>'+
+    '<td>'+f(r.body)+'</td><td>'+f(r.wait)+'</td><td>'+f(r.other)+'</td><td>'+r.calls+'</td><td>'+f(r.cost)+'</td><td>'+f(r.sim)+'</td>';
     row.onclick=()=>choose(r); return row;
   }));
   by('selected').textContent=x.name+' · 逐步核对';
@@ -288,9 +319,9 @@ function choose(x){
   const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
-       '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';
+       '推迟近拍 '+x.changed+' 次，另做现场复核 '+x.reconsidered+' 次。':''):'';
   const cover=x.reserves?' 另拍了 '+x.reserves+' 张备用照，报告采用 '+x.reserve_used+' 张。':'';
-  by('receipt').textContent=face+extra+cover+' 实耗包含飞行、拍摄、单独等待及其他开销。';
+  by('receipt').textContent=face+extra+cover+(x.order_updates?' 获准重排编号 '+x.order_updates+' 次。':'')+' 实耗包含飞行、拍摄、单独等待及其他开销。';
   const marks=[];
   function jump(step,text,kind){
     const span=x.model.find(z=>z[3]===step);if(!span)return;
