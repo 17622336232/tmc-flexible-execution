@@ -96,6 +96,33 @@ def terminal():
                    timestamp_window=row["prior_window"],interruption=any(row["single_failed"]))
 
 
+def terminal_roles(controls):
+    """Only six fronts support an S1-S3 to S4-S6 return decision.
+
+    Short rows still feed packet latency and reliability. Their terminal
+    service clocks stay distinguishable from the six-bay return cohort.
+    """
+    packet=[]
+    short=[]
+    for r in controls:
+        widths=r.get("widths")
+        if not widths or widths[-1]!=3:
+            continue
+        n=r["count"]
+        if (type(n) is not int or n not in (3,4,5,6) or sum(widths)!=n
+                or any(type(w) is not int or w not in (1,2,3) for w in widths)
+                or len(widths)!=len(r["duration"]) or
+                any(type(d) not in (float,int) or not 0<d<float("inf") for d in r["duration"])):
+            raise ValueError("Incorrect terminal clock role")
+        entry=dict(group=r["group"],source="mobile",terminal=True,
+                   duration=r["duration"][-1],ok=True)
+        if n==6:
+            packet.append(entry)
+        else:
+            short.append(dict(entry,count=n))
+    return packet,short
+
+
 def extend(source,through):
     h=read(source)
     checked={}
@@ -120,15 +147,11 @@ def extend(source,through):
     # All flagged labels here are historical calibration aggregates only.
     # The current scene, verdicts or current request clocks cannot enter.
     terminals=list(terminal())
-    packet=[]
-    for r in controls:
-        if r.get("widths",[-1])[-1]==3:
-            packet.append(dict(group=r["group"],source="mobile",terminal=True,
-                               duration=r["duration"][-1],ok=True))
+    packet,short=terminal_roles(controls)
     for v in terminals:
         packet.append(dict(group=v["group"],source="fixed",terminal=True,
                            duration=v["elapsed"],ok=v["strict"]))
-    for row in packet:
+    for row in packet+short:
         if row["source"]=="mobile" and not any(r.get("group")==row["group"] and r.get("binding")
                 and r.get("ok") and r["duration"]==row["duration"] for r in h["triple_surveys"]):
             raise ValueError("Unconfirmed terminal triple")
@@ -142,6 +165,8 @@ def extend(source,through):
     h["sources"].update(checked)
     h["ordered_fronts"]=controls
     h["terminal_triples"]=packet
+    if short:
+        h["short_terminal_triples"]=short
     return h,terminals
 
 

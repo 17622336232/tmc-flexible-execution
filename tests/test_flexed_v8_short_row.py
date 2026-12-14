@@ -134,6 +134,8 @@ class SettledController(TestCase):
             changed=deepcopy(rows)
             changed[j].update(attr)
             self.assertIsNone(completed_replan(a,g,changed,45.))
+
+
 class AfterFirst(TestCase):
     def test_sunk_clocks_cannot_change_remaining_value(self):
         from scripts.flexed_v8_stage_check import sensitivity
@@ -149,3 +151,15 @@ class AfterFirst(TestCase):
         self.assertGreater(price((2,2),last=5.)["shared_s"],later["shared_s"])
         with self.assertRaises(ValueError):
             price((3,2))
+
+
+class RoleTransfer(TestCase):
+    def test_short_triple_does_not_imply_a_six_bay_return_instruction(self):
+        from scripts.flexed_v8_role_history import terminal_roles
+        rows=[dict(group=str(n),count=n,widths=[n-3,3],duration=[6.,n+1.]) for n in (4,5,6)]
+        full,short=terminal_roles([*rows,dict(count=4,status="interrupted-start")])
+        self.assertEqual([r["duration"] for r in full],[7.])
+        self.assertEqual([(r["count"],r["duration"]) for r in short],[(4,5.),(5,6.)])
+        for edit in (dict(count=6),dict(widths=[1,1,3]),dict(duration=[6.,float("nan")])):
+            with self.assertRaises(ValueError):
+                terminal_roles([dict(rows[1],**edit)])

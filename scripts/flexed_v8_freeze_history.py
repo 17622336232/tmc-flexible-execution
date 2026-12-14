@@ -38,6 +38,43 @@ def append_calibration(h):
         h["sources"][k]=digest(path)
 
 
+def carry_motion(root,last):
+    """Maintain existing motion support after updating the ordinary inputs.
+
+    Keep only the three previously registered action-price tables. Activity
+    from pressure trials cannot enter ordinary question, trigger or risk
+    counts. All hashes of both source sets are checked before signing.
+    """
+    from scripts.flexed_v8_guarded_reads import compile_sources
+    current=root/"prior.json"
+    manifest=read(root/"manifest.json")
+    prior=BASE/("row-dev%02d"%last)/"registration.json"
+    if (manifest["through"]!=last or manifest["earlier"][str(prior)]!=digest(prior)
+            or not 21<=last<=98):
+        raise ValueError("Unmatched historical cutoff")
+    registration=read(prior)
+    cfg=registration["config"]
+    old=Path(cfg["history"])
+    if (cfg["id"]!=prior.parent.name or cfg["study"]!="development"
+            or registration["files"][str(old)]!=digest(old)):
+        raise ValueError("Different registered price inputs")
+    before=read(old)
+    h=compile_sources(current,"row-dev%02d"%(last+1))
+    keep=("many_read_updates","tail_windows","tail_transfers")
+    if (set(before)-set(h)!=set(keep) or
+            any(k in h or not before.get(k) for k in keep)):
+        raise ValueError("Unexpected extra historical support")
+    for source in (h,before):
+        if any(digest(Path(k))!=d for k,d in source["sources"].items()):
+            raise ValueError("Changed cost history")
+    h["sources"].update(before["sources"])
+    h["sources"][str(old)]=digest(old)
+    h.update({k:before[k] for k in keep})
+    h["scope"]+=" Retain the previously verified motion-price tables only. Ordinary survey likelihoods use ordinary records."
+    write(root/"supported.json",h)
+    return h
+
+
 def build(last,root):
     if not 16<=last<99 or BASE.resolve() not in root.resolve().parents:
         raise ValueError("Expected a local ordinary mobile history")
@@ -99,6 +136,9 @@ if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
     p.add_argument("--through",type=int,required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--carry-motion",action="store_true",help="Retain the last registered six-bay motion tables")
     a=p.parse_args()
     h=build(a.through,a.out)
-    print(digest(a.out/"prior.json"),len(h["sources"]),Counter(t["status"] for t in h["read_pairs"]))
+    if a.carry_motion:
+        h=carry_motion(a.out,a.through)
+    print(digest(a.out/("supported.json" if a.carry_motion else "prior.json")),len(h["sources"]),Counter(t["status"] for t in h["read_pairs"]))
