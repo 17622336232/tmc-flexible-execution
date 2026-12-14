@@ -22,11 +22,26 @@ def plans(n,maximum=3):
 def scope(s,opt):
     if (not opt.get("flexible_width") or not opt.get("retained_sources") or
             not s.shutter or s.age!=0 or not 3<=len(s.order)<=6 or not s.order
-            or s.facts or s.order[0]!=s.at or any(not isfinite(v) or v<=0
+            or any(not isfinite(v) or v<=0
                  for v in (s.sends,s.remaining,s.motion_left,*figures(opt)))):
         return False
     conventional=tuple("S"+str(i+1) for i in range(len(s.order)))
-    return s.order in (conventional,conventional[::-1])
+    if s.order not in (conventional,conventional[::-1]):
+        return False
+    if not s.facts:
+        return s.at==s.order[0]
+    if not opt.get("resume_width"):
+        return False
+    # A late grant may arrive after an arbitrary settled prefix. No
+    # holes and no evidence for a D that has not been released.
+    path=forward(s)
+    prior=s.order[:len(s.order)-len(path)]
+    if len(path)<2 or path[0]!=s.at or path!=s.order[len(prior):] or not prior:
+        return False
+    if any(type(s.facts.get(k)) is not bool for k in prior):
+        return False
+    ids={"D"+k[1:] for k in prior if s.facts[k]}
+    return all(k in ids and isinstance(v,str) and v.strip() for k,v in s.facts.items() if k not in prior)
 
 
 def continuation(s,opt):
@@ -97,7 +112,7 @@ def catalogue(s,opt,maximum=3):
     back=continuation(s,opt)
     if not back:
         return []
-    return [shape(s,opt,w,back) for w in plans(len(s.order),maximum)]
+    return [shape(s,opt,w,back) for w in plans(len(forward(s)),maximum)]
 
 
 def due(proof,opt,i,*,remaining,motion,slots,pending=False,carried=None,secured=False):
@@ -215,17 +230,19 @@ def valuation(s,costs,opt,rows):
     if len(credits)<minimum:
         return []
     last=max(mean(credits),(sum(credits)-min(credits))/(len(credits)-1))
+    path=forward(s)
     shot=median(costs.shots)
-    legs=[costs.travel(a,b)+shot for a,b in zip(s.order,s.order[1:])]
+    legs=[costs.travel(a,b)+shot for a,b in zip(path,path[1:])]
     if (not shot>0 or any(not isfinite(x) or x<=0 for x in legs)
-            or any(distance(costs.goals[a],costs.goals[b])>opt["leg_span"] for a,b in zip(s.order,s.order[1:]))):
+            or any(distance(costs.goals[a],costs.goals[b])>opt["leg_span"] for a,b in zip(path,path[1:]))):
         return []
-    baseline=certificate(replace(s,sends=s.sends-1),s.order[1],costs,opt)
+    baseline=certificate(replace(s,sends=s.sends-1),path[1],costs,opt)
     prices={}
     for block,vs in ordinary.items():
         if not vs[2] or not vs[3]:
             continue
-        first,other=median(vs[2]),median(vs[3])
+        other=median(vs[3])
+        first=other if s.facts else median(vs[2])
         # No reason to count the last flight if its entire time exceeds
         # the duration of the last model call.
         full=sum(max(x,first if j==0 else other) for j,x in enumerate(legs))+other
@@ -257,22 +274,22 @@ def valuation(s,costs,opt,rows):
         multiplier_plan=1.
         for v in sizes:
             multiplier_plan*=multiplier(v)
-        loss=max(0.,(1.-failure/seen)**len(s.order)-multiplier_plan)
+        loss=max(0.,(1.-failure/seen)**len(path)-multiplier_plan)
         if loss<1e-12:
             loss=0.
         for x,y,full,ordinary_value in prices.values():
-            value=forecast(sizes,legs,[shot]*len(s.order),
+            value=forecast(sizes,legs,[shot]*len(path),
                           lambda i,k:(x if i==0 else y) if k==1 else pool[k])["seconds"]
             observed.append(value)
             advantage.append(ordinary_value-value)
             ideal.append(full-value)
-        fee=opt["compute_ms"]/1000.*(len(sizes)+len(s.order))
+        fee=opt["compute_ms"]/1000.*(len(sizes)+len(path))
         net=low(advantage)*(1-outage)-fee
         clock_only=low(ideal)*(1-outage)-fee
         cross=1.
         for v in sizes:
             cross*=(1.-expired/online if v>=2 and online else multiplier(v))
-        pooled=max(0.,(1.-failure/seen)**len(s.order)-cross)
+        pooled=max(0.,(1.-failure/seen)**len(path)-cross)
         delta=min(1.,max(loss,pooled if opt.get("pool_group_outages") else 0.)+risk)
         # The old auxiliary opportunity at S1 cannot be awarded a second
         # time when comparing to a controller that already has it.
@@ -309,7 +326,7 @@ def propose(s,costs,opt,method,authorized):
                 selected=next(p for p in feasible if list(map(len,p["packets"]))==winner["widths"])
                 choice.update(value=winner,why="measured-front-schedule")
         if selected:
-            choice.update(selected="combine",target=s.order[1],proof=selected)
+            choice.update(selected="combine",target=forward(s)[1],proof=selected)
     choice["compute_s"]=perf_counter()-tick
     if choice["compute_s"]>opt["compute_ms"]/1000.:
         choice.update(selected="single",why="calculation-limit")

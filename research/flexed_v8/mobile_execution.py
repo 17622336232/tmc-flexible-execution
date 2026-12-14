@@ -371,7 +371,10 @@ class Loop:
         choice=None
         if (self.options.get("sweep_pipeline") and not pending and not self.recovery_due and not self.releases
                 and self.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False):
-            if self.options.get("flexible_width") and not state.facts and not self.options.get("disable_width_plan"):
+            if (self.options.get("flexible_width") and not self.options.get("disable_width_plan")
+                    and (not state.facts or self.options.get("resume_width") and not self.protected
+                         and not self.survey_tail and not self.sweep and not self.front_repairs
+                         and not self.repair_front and not self.retained and not self.ids.debt)):
                 from .frontier_batches import propose as variable_plan
                 trial=variable_plan(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
                 if trial["selected"]=="combine":

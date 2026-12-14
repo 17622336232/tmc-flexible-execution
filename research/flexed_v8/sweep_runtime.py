@@ -339,7 +339,8 @@ class VariableBooking(Booking):
         self.start=state
         self.proof=proof
         self.groups=tuple(tuple(g) for g in proof["packets"])
-        if (tuple(x for g in self.groups for x in g)!=state.order or
+        from .sweep import forward
+        if (tuple(x for g in self.groups for x in g)!=forward(state) or
                 not all(1<=len(g)<=3 for g in self.groups) or not loop.held or
                 proof["mode"]!="variable-fronts" or not proof["ok"]):
             raise ValueError("Mismatch between inspection scope and proposed groups")

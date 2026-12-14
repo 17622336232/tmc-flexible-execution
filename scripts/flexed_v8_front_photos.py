@@ -26,7 +26,12 @@ GROUPS=tuple("row-dev%02d"%k for k in range(10,15))
 
 
 def posed(group):
-    if group not in GROUPS:
+    return materials(group,GROUPS)
+
+
+def materials(group,cohort):
+    """Use the named development source, keeping the original registration fixed."""
+    if group not in cohort:
         raise ValueError("Development layout outside registration")
     ep=BASE/group/"flexed"
     seals=read(ep/"digests.json")
