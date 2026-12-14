@@ -2,7 +2,7 @@
 from itertools import product
 from unittest import TestCase
 
-from scripts.flexed_v8_clock_range import blocked,cells,compare,profile,segment
+from scripts.flexed_v8_clock_range import blocked,cells,cohort,compare,profile,segment
 from scripts.flexed_v8_mobile_analysis import overlap_at
 
 
@@ -62,6 +62,35 @@ class Bounds(TestCase):
         self.assertAlmostEqual(r["least"]["fraction"],1.-40./29.)
         self.assertAlmostEqual(r["most"]["fraction"],1.-29./40.)
         self.assertRaises(ValueError,compare,sample(9.,[q]),a,"stage-width-images")
+
+    def test_record_only_turn_uses_a_separate_role_if_requested(self):
+        slot=one("S1",5.,[])
+        x=sample(22.,[dict(slot,attachments=3,continuation=False)])
+        y=sample(22.,[dict(slot,attachments=3,continuation=True)])
+        self.assertAlmostEqual(compare(x,y,"stage-width-images")["least"]["fraction"],0.)
+        extra=compare(x,y,"stage-width-images-intent")
+        self.assertEqual(set(extra["grid"]),{"S1-i3","S1-i3-post-record"})
+        self.assertAlmostEqual(extra["least"]["fraction"],1.-31./25.5)
+
+    def test_matched_layouts_keep_failures_and_different_clocks(self):
+        slot=dict(one("S1",6.,[]),attachments=2,continuation=False)
+        def trial(n):
+            row=sample(15.,[slot]*n)
+            return dict(row,accounted=row["original"],outside_scenario=0)
+        lost=dict(passed=False,accounted=720.)
+        runs=dict(A=dict(flexed=trial(1),ref=trial(2)),B=dict(flexed=trial(2),ref=trial(1)),
+                  C=dict(flexed=lost,ref=trial(1)),D=dict(flexed=trial(1)))
+        g=cohort(runs,"ref")
+        self.assertEqual((g["matched"],g["used"],g["flexed"]["complete"]),(3,3,2))
+        self.assertEqual(g["flexed"]["capped_s"],720.)
+        self.assertAlmostEqual(g["saved_ratio"],1-(21+27+720)/(27+21+21))
+        self.assertEqual(g["timing_only_s"],0.)
+        p=cohort(runs,"ref",conditional=True)
+        self.assertEqual(p["used"],2)
+        candidates=[1-(30+x+2*y)/(30+2*x+y) for x,y in product((3.5,9.),repeat=2)]
+        self.assertAlmostEqual(p["least"],min(candidates))
+        self.assertAlmostEqual(p["most"],max(candidates))
+        self.assertEqual(cohort({"D":runs["D"]},"ref")["matched"],0)
 
     def test_failure_never_becomes_complete(self):
         v=compare(dict(passed=False,accounted=720.),dict(passed=True,accounted=64.),"stage")

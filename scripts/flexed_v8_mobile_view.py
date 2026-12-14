@@ -171,6 +171,18 @@ def record(root,cfg,blobs):
             desc="收到回包后，在 "+v["via"]+" 改去 "+v["requested"]
         elif event=="packet-stage-restored":
             desc="现场条件变化，已退回 "+v["at"]
+        elif event=="detail-route-start":
+            desc="首张近照暂不发问，经 "+v["via"]+" 前往 "+v["target"]
+        elif event=="detail-route-restored":
+            desc="中转后放弃合问，已回到 "+v["origin"]+" 重拍"
+        elif event=="detail-route-declined":
+            desc="保留逐问，未确认合问授权或照片" if v["why"]=="no-authority-or-source" else "路径或预算不支持本次合问"
+        elif event=="detail-route-saved":
+            desc="已核实两张近照，准备合问 "+v["origin"]+" 和 "+v["site"]
+        elif event=="detail-cancelled":
+            desc="原拟合问，现场复核后保留逐问"
+        elif event=="sweep-rejoin":
+            desc="按指令优先读号后复查余项，保留 "+str(len(v["carried"]))+" 张正面照"
         elif event=="postponed":
             desc="保留 "+v["site"]+"，稍后再读号"
         elif event=="released-order" and v["selected"]!=v["suggested"]:
@@ -206,7 +218,15 @@ def record(root,cfg,blobs):
             desc="没有新的顺序决定"
         approvals.append(dict(time=receipt["t"]-start,call=step,asked=goal,executed=dest,text=desc,
                bound=bool(g["strict"] and dest in g["evidence"] and g["evidence"][dest]["call"]>step)))
+    # Use full-precision times for the conditional clock control.
+    from scripts.flexed_v8_clock_range import segment,blocked
+    prices=[]
+    if g["strict"]:
+        prices=[segment(a,z,b,g["method"]=="typefly") for a,z,_,_ in q]
+        if abs(g["elapsed_s"]-g["wait_s"]+sum(blocked(e,6.) for e in prices)-summary["fixed_6s"])>1e-5:
+            raise ValueError("Mismatched illustration cost")
     return dict(name=name,key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],approvals=approvals,
+                prices=prices,
                 other=summary["other_s"],home_s=go_home,order_updates=len(revised),
                 reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
@@ -306,7 +326,11 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <p class="memo" id="cap"></p>
 <div class="hgroup" style="border-top:1px solid #d8e2e6;padding-top:12px;margin-top:12px"><label>选两种方法比较　<select id="left" aria-label="第一个方法"></select></label>
 <label>与　<select id="right" aria-label="比较方法"></select></label></div>
-<p class="memo" id="contrast"></p></section>
+<p class="memo" id="contrast"></p>
+<div id="clockPanel"><div class="controls"><label for="clock">假如每问都用 <b id="speed">6.0</b> 秒</label>
+<input type="range" min="3.5" step="0.1" value="6" max="9" style="min-width:28px;flex:1;accent-color:var(--teal)" id="clock">
+<button type="button" id="resetClock">恢复 6 秒</button></div>
+<p class="memo" id="estimate" role="status"></p></div></section>
 <section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
 <p class="memo" id="receipt"></p><div id="handoff"></div><div id="route"></div><div id="choices" class="strip"></div>
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
@@ -348,14 +372,30 @@ function chooseGroup(i){
   compare();
   choose(page.runs.find(x=>x.key==='flexed')||page.runs[0]);
 }
+function clockEstimate(){
+  const [a,b]=['left','right'].map(id=>page.runs.find(v=>v.key===by(id).value));
+  const t=Number(by('clock').value);
+  by('speed').textContent=t.toFixed(1);
+  const predict=r=>r.seconds-r.wait+r.prices.reduce((w,q)=>
+    w+t-q.intervals.reduce((s,[l,u])=>s+Math.max(0,Math.min(q.speed*t,u)-l),0),0);
+  by('clockPanel').hidden=a===b||!a.pass_ok||!b.pass_ok;
+  if(by('clockPanel').hidden)return;
+  const one=predict(a),two=predict(b);
+  by('estimate').textContent='同价估算　'+a.name+' '+f(one)+' 秒，'+b.name+' '+f(two)+' 秒。'+
+    (Math.abs(one-two)<.005?'两者持平。':a.name+(one<two?' 少用 ':' 多用 ')+f(Math.abs(one-two))+' 秒。')+
+    '只调整已发出的问题和原有重叠。路线、回复与报告均固定，实际记录不变。';
+}
+by('clock').oninput=clockEstimate;
+by('resetClock').onclick=()=>{by('clock').value='6';clockEstimate();};
 function compare(){
+  clockEstimate();
   const [a,b]=['left','right'].map(id=>page.runs.find(v=>v.key===by(id).value));
   const delta=x=>(x>=0?'多用 ':'少用 ')+f(Math.abs(x))+' 秒';
   const route=r=>r.route.filter(v=>v.startsWith('D')).map(v=>v.slice(1)).join(' → ')||'无';
   const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。'+(a!==b&&a.pass_ok&&b.pass_ok&&route(a)===route(b)?'两者读号顺序一致，时间差不能归因于读号重排。':'');
   by('contrast').textContent=intro+(a===b?'请选两种方法。':!a.pass_ok||!b.pass_ok?
      '存在未完成任务，实际停止时间不能用来比较完成速度。':
-     a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。把每问都按 6 秒算，沿原路线估算'+delta(a.sim-b.sim)+'。该估算不改变动作和判读。');
+     a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。');
 }
 function choose(x){
   stop();run=x;

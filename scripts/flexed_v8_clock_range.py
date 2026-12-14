@@ -64,6 +64,8 @@ def sample(folder,cfg):
     jobs,body,open_action=clock_data(folder)
     if open_action or len(jobs)!=len(questions):
         raise ValueError("Unclosed action or service")
+    from scripts.flexed_v8_mobile_prior import settled_turn
+    rec={r["call"]:r for r in lines(folder/"private/robot/scheduler.jsonl") if r["event"]=="receipt"}
     costs=[]
     for a,b,_,i in jobs:
         kind=profile(questions[i-1],i)
@@ -72,7 +74,8 @@ def sample(folder,cfg):
         if (not isinstance(attachments,list) or
                 any(not isinstance(t,str) or len(t)!=64 for t in attachments)):
             raise ValueError("Missing original image manifest")
-        costs.append(dict(x,role=kind,time=b-a,attachments=len(attachments)))
+        follow=bool(i>1 and settled_turn(questions[i-1]["input"],questions[i-2],rec.get(i-1)))
+        costs.append(dict(x,role=kind,time=b-a,attachments=len(attachments),continuation=follow))
     observed=sum(blocked(x,x["time"]) for x in costs)
     if abs(observed-row["wait_s"])>1.e-5:
         raise ValueError("Failed to reproduce actual blocking time")
@@ -103,10 +106,12 @@ def cells(test,ref,scheme,low,high):
         for q in run["costs"]:
             # The requested field count and actual image count differ.
             # A history view or a departure photo may add an attachment.
-            if scheme=="stage-width-images":
+            if scheme in ("stage-width-images","stage-width-images-intent"):
                 if type(q.get("attachments")) is not int or q["attachments"]<0:
                     raise ValueError("Unverified attachment count")
                 key=q["role"]+"-i"+str(q["attachments"])
+                if scheme=="stage-width-images-intent" and q["continuation"]:
+                    key+="-post-record"
             else:
                 key=labels(q["role"],scheme)
             groups.setdefault(key,([],[]))[arm].append(q)
@@ -164,7 +169,7 @@ def study(folder):
             if k==candidate or candidate=="common" and k!="original":
                 continue
             contrasts[candidate+"-to-"+k]={label:compare(entries[candidate],v,label)
-                                            for label in ("one","stage","stage-width","stage-width-images")}
+                                            for label in ("one","stage","stage-width","stage-width-images","stage-width-images-intent")}
     return dict(group=cfg["id"],range=[STANDARD[0],STANDARD[-1]],arms=entries,contrasts=contrasts,
         registration=digest(reg),program=digest(Path(__file__)),
         scope="Conditional on unchanged physical moves, authorization, photographs, subsequent responses "
@@ -172,11 +177,100 @@ def study(folder):
               "One clock per class, independently variable over the original registered sensitivity range.")
 
 
+def cohort(runs,method,*,conditional=False):
+    """Independent shared service clocks within each matching layout.
+
+    Failed arms pay exactly their registered cost. Only a pair in which
+    both arms were registered can enter. Set conditional to report results
+    restricted to common passes separately. A no-service failure has no
+    clock knots; it still contributes all of its cap to the denominator.
+    """
+    pairs=[(name,arms["flexed"],arms[method]) for name,arms in runs.items()
+           if "flexed" in arms and method in arms]
+    unfiltered=len(pairs)
+    if conditional:
+        pairs=[p for p in pairs if p[1]["passed"] and p[2]["passed"]]
+    if not pairs:
+        return dict(matched=unfiltered,used=0,conditional=conditional)
+    def gather(column):
+        complete=0
+        capped=original=fixed=0.
+        costs=[]
+        outside=0
+        for item in pairs:
+            group=item[0]
+            k=item[column]
+            original+=k["accounted"]
+            if not k["passed"]:
+                capped+=k["accounted"]
+                continue
+            complete+=1
+            outside+=k["outside_scenario"]
+            fixed+=k["fixed"]
+            for req in k["costs"]:
+                # One stratum per layout, role, width, attachments and
+                # prior record completion. No test-side prompts required.
+                costs.append(dict(req,role=group+"/"+req["role"]))
+        return dict(passed=True,original=original,fixed=fixed+capped,
+                    costs=costs,capped=capped,complete=complete,outside=outside)
+    left,right=gather(1),gather(2)
+    estimate=compare(left,right,"stage-width-images-intent")
+    def summary(k):
+        return dict(complete=k["complete"],capped_s=k["capped"],mean_s=k["original"]/len(pairs),
+                    outside=k["outside"],calls_on_completed=len(k["costs"]))
+    changes=[z[2]["accounted"]-z[1]["accounted"] for z in pairs]
+    return dict(matched=unfiltered,used=len(pairs),groups=[v[0] for v in pairs],conditional=conditional,
+                flexed=summary(left),reference=summary(right),saved_ratio=estimate["observed"],
+                least=estimate["least"]["fraction"],most=estimate["most"]["fraction"],
+                observed_s=sum(changes),timing_only_s=sum(x for x,z in zip(changes,pairs)
+                               if z[1]["passed"] and z[2]["passed"]))
+
+
+def series(last):
+    """Two version boundaries chosen by the implementation history."""
+    if not 15<=last<100:
+        raise ValueError("Must include the beginning of variable grouping")
+    runs={}
+    ledgers={}
+    for n in range(4,last+1):
+        p=BASE/("row-dev%02d"%n)
+        reg=p/"registration.json"
+        cfg=read(reg)["config"]
+        if (cfg["id"]!=p.name or cfg["study"]!="development" or cfg["count"]!=6
+               or cfg.get("calibration_cracks") is not None or cfg["model"]!="gpt-6.1-terra"
+               or cfg["effort"]!="medium" or any(not (p/k/"digests.json").exists() for k in cfg["order"])):
+            raise ValueError("Unsettled or unmatched development cohort")
+        ledgers[p.name]=dict(registration=digest(reg),seals={k:digest(p/k/"digests.json") for k in cfg["order"]})
+        runs[p.name]={k:sample(p/k,cfg) for k in cfg["order"]}
+    panels={}
+    for first in (4,15):
+        window={k:v for k,v in runs.items() if int(k[-2:])>=first}
+        panels[str(first)]={m:[cohort(window,m,conditional=c) for c in (False,True)]
+               for m in ("original","common","typefly","srdrone","prefetch","without-history","early-group")}
+    return dict(through=last,ledger=ledgers,program=digest(Path(__file__)),windows=panels,
+            scope="Post-hoc sensitivity per aligned development layout. Failures keep their cap. "
+             "Original observations outside the common range are counted. Fixed answers and actions, "
+             "no confidence intervals, unseen trials or claim of causal attribution.")
+
+
 if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
-    p.add_argument("group")
+    p.add_argument("group",nargs="?")
+    p.add_argument("--series-through",type=int)
     p.add_argument("--out",type=Path,required=True)
     args=p.parse_args()
+    if args.series_through is not None:
+        if args.group:
+            p.error("Choose only one scope")
+        result=series(args.series_through)
+        write(args.out,result)
+        for cut,methods in result["windows"].items():
+            for m,(a,b) in methods.items():
+                print(cut,m,a["used"],b["used"],[[round(100*v[z],2) for z in
+                     ("saved_ratio","least","most")] for v in (a,b) if v["used"]])
+        raise SystemExit
+    if not args.group:
+        p.error("Choose a group or a series")
     result=study(BASE/args.group)
     write(args.out,result)
     for key,row in result["contrasts"].items():
