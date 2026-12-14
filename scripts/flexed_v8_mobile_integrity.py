@@ -201,6 +201,70 @@ def materials(ep,g):
     return dict(held_new_shells=joint,old_detail_interruptions=debts)
 
 
+def verify_survey_transfers(log,timings,body,g,receipts,calls):
+    """A transfer is not a photograph. Credit only after end-to-end delivery."""
+    def keyed(name):
+        pairs=[e for e in log if e["event"]=="survey-transfer-"+name]
+        ans={e["step"]:e for e in pairs}
+        if len(pairs)!=len(ans):
+            raise ValueError("Duplicate terminal survey event")
+        return ans
+    starts=keyed("start")
+    picks=keyed("choice")
+    keep,restore,cancel=keyed("continued"),keyed("restore"),keyed("cancel")
+    if set(keep)&set(restore) or (set(keep)|set(restore)|set(cancel))-starts.keys():
+        raise ValueError("Unaccounted terminal survey outcome")
+    result=[]
+    for i,e in starts.items():
+        if i in cancel:
+            continue
+        pick=picks[i]
+        at,via,target=e["at"],e["via"],e["target"]
+        t,end=timings[i]
+        previous=receipts[i-1]
+        label="S"+target[1:]
+        releases=[j for j in receipts if j<i and label in receipts[j]["accepted"]
+                and any(r.get("object_id")==label and (r.get("facts") or {}).get("cracked") is True
+                        for r in (calls[j-1].get("output") or {}).get("records",()))]
+        if (not releases or pick["selected"]!="move" or not pick["proof"]["ok"]
+                or [k for k in previous["remaining"] if k.startswith("S")]!=[at]
+                or target not in previous["remaining"] or target[0]!="D"
+                or previous["t"]>t or not t-.002<=pick["t"]<=e["t"]
+                or not all(e[k]==pick[k] for k in ("at","via","target"))
+                or via!=target and (via not in previous["offer"]
+                    or not any(v[2:] == ("photo",via) and v[1]<t for v in body))):
+            raise ValueError("Unreleased terminal transfer")
+        move=next((v for v in body if v[0]>=e["t"]),None)
+        if not move and not g["strict"]:
+            continue
+        if not move or move[0]<t or move[2:]!=("move",target if via==target else "via-"+via):
+            raise ValueError("Unverified terminal travel")
+        observed=(calls[i-1].get("output") or {})
+        agree=any(row.get("object_id")==at and row.get("evidence_image_id")==calls[i-1]["input"]["current_image_id"]
+                  and (row.get("facts") or {}).get("cracked") is False for row in observed.get("records",()))
+        if i in keep:
+            action=observed.get("action") or {}
+            goal=action.get("goal")
+            if (not agree or action.get("type")!="move" or
+                    (goal!=target and goal!=calls[i-1]["input"]["scene_conditions"]["service_poses"][target])
+                    or keep[i]["t"]<receipts[i]["t"]):
+                raise ValueError("Incompatible response retained")
+        if i in restore and g["strict"]:
+            reached=next((a for a in body if a[0]>=restore[i]["t"] and a[3]==at and a[2]=="move"),None)
+            if not reached or reached[1]>timings[i+1][0]:
+                raise ValueError("Missing reversal")
+        proof=g["evidence"].get(at,{})
+        destination=g["evidence"].get(target,{})
+        delivered=bool(i in keep and g["strict"] and proof.get("call")==i
+            and proof["source"]==keep[i]["source"] and destination.get("call",0)>i and
+            destination["camera"]>max(end,move[1]) and move[0]<end)
+        if delivered and any(v[2]=="photo" and move[0]<v[0]<destination["camera"] for v in body):
+            raise ValueError("Extra observation before committed return")
+        result.append(dict(step=i,origin=at,via=via,target=target,restored=i in restore,delivered=delivered,
+                    overlap_s=max(0.,min(end,move[1])-move[0])))
+    return result
+
+
 def verify_transits(journal,timings,body,g,receipts):
     """Use measured motion only. No exposure or result credited to passage."""
     starts={e["step"]:e for e in journal if e["event"]=="transit-start"}
@@ -312,7 +376,7 @@ def timing_and_adoption(ep,cfg,g):
     preparations={e["step"]:e for e in journal if e["event"]=="collect-before-send"}
     scores={e["step"]:e for e in journal if e["event"]=="selection"}
     compute=[e["compute_s"] for e in journal if e["event"] in
-             ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection","id-leg-choice","sweep-renew","sweep-reprice")]
+             ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection","id-leg-choice","sweep-renew","sweep-reprice","survey-transfer-choice")]
     if abs(sum(compute)-g["compute_s"])>1e-6:
         raise ValueError("Incomplete decision overhead")
     for e in receipts.values():
@@ -364,7 +428,8 @@ def timing_and_adoption(ep,cfg,g):
                     or pay["packet"]!=staged["packet"] or not pay["t"]<=staged["t"]<=ev["t"]
                     or picked["proof"].get("mode")!="sweep"
                     or staged["exposures"]!=ev["exposures"]
-                    or source["offer"]!=[k for pair in groups for k in pair]
+                    or [k for k in source["offer"] if k in source["remaining"]]!=[k for pair in groups for k in pair]
+                    or set(picked["proof"].get("owed",[]))!={k for k in source["remaining"] if k.startswith("D")}
                     or groups[staged["packet"]]!=staged["group"]):
                 raise ValueError("Missing multi-service authority")
         elif not began:
@@ -470,10 +535,13 @@ def timing_and_adoption(ep,cfg,g):
     credited=sum(q["overlap_s"] for q in transits if q["delivered"])
     id_legs=verify_id_legs(journal,timings,body,g,receipts,details,calls)
     useful=sum(v["overlap_s"] for v in id_legs if v["delivered"])
-    if credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
+    last=verify_survey_transfers(journal,timings,body,g,receipts,calls)
+    cover=sum(v["overlap_s"] for v in last if v["delivered"])
+    if cover+credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
     return dict(advances=travel,combined=paired,detail_pairs=details,transits=transits,transit_overlap_s=credited,
                 id_legs=id_legs,adopted_id_leg_overlap_s=useful,
+                survey_transfers=last,adopted_survey_transfer_s=cover,
                 permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
                 arrival_reviews=sum(q["event"]=="arrival-choice" for q in journal),
                 usable_overlaps=sum(q["real_overlap_s"] for q in travel if q["delivered"] and g["strict"]),

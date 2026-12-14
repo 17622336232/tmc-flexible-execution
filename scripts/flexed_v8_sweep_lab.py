@@ -102,7 +102,7 @@ class Respond(Answers):
         return result
 
 
-def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",delay=0.,enabled=True,**options):
+def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",delay=0.,enabled=True,flight_type=Row,**options):
     cfg=read(DEVELOPMENT)
     policy=dict(cfg["policy"],sweep_pipeline=enabled,count_deadlines=True)
     policy.update(options)
@@ -112,7 +112,7 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
     with TemporaryDirectory() as tmp,patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
         root=Path(tmp)
         actor.directory=root
-        flight=Row(root/"photos")
+        flight=flight_type(root/"photos")
         flight.visited={}
         r=control.RowRobot(flight,dict(history,leg_span=policy["leg_span"]),public,root)
         r.costs.update=lambda *a,**k:None
@@ -134,6 +134,7 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             consumed=sum(len(fields) for fields in actor.issued),photos=len(flight.frames),order=flight.route,
             questions=actor.issued,held=actor.repairs,
             advances=[(v["step"],v["site"]) for v in log if v["event"] in ("advance","advance-followup")],
+            transfers=[v for v in log if v["event"].startswith("survey-transfer-")],
             spares=sum(v["event"]=="sweep-spare" for v in log),
             rejections=[v.get("reason") for v in log if v["event"] in ("sweep-cancel","sweep-rejected")],
             deferred=[v["site"] for v in log if v["event"]=="postponed"],

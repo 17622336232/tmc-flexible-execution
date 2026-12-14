@@ -102,3 +102,46 @@ class SweepBudget(TestCase):
             self.assertLessEqual(row["dispatches"],14)
             self.assertEqual(row["consumed"],15)
         self.assertFalse(trial(h,missed=("S1",)*6,sweep_renew=True,compute_ms=150)["complete"])
+class SubsequentDecision(TestCase):
+    def test_suffix_preserves_debt(self):
+        opts=dict(OPT,sweep_restart=True,joint_deadline_risk=True)
+        s=replace(S,at="S3",sends=11,remaining=684.,motion_left=226.)
+        for bit,yes in (("00",True),("01",True),("10",True),("11",False)):
+            q=replace(s,facts={k:v=="1" for k,v in zip(SITES[:2],bit)})
+            p=sweep.reserve(q,opts)
+            self.assertEqual(p["ok"],yes)
+            self.assertEqual(p["sends"],10+bit.count("1"))
+            self.assertEqual(p["packets"],[["S3","S4"],["S5","S6"]])
+            if yes:
+                self.assertEqual(sum(k.startswith("D") for k in q.work()),len(p["owed"]))
+        same=replace(s,facts={"S1":True,"D1":"bound","S2":True})
+        self.assertEqual(sweep.reserve(same,opts)["owed"],["D2"])
+        for invalid in (dict(S1=False,S2=False,D2="x"),dict(S2=True),dict(S1=1,S2=True),
+                        dict(S1=False,S2=False,unknown=True)):
+            self.assertFalse(sweep.applicable(replace(s,facts=invalid),opts))
+
+    def test_loss_scenarios_and_risk_are_separate(self):
+        options=dict(OPT,sweep_restart=True,joint_deadline_risk=True)
+        s=replace(S,at="S3",facts={"S1":False,"S2":False},sends=11)
+        h=history(t=7.)
+        h["adjacent_surveys"]=[dict(x,source_kind="returned-packet",status="bound",returned=True,binding=True)
+                               for x in h["adjacent_surveys"]]
+        c=Costs(POSES,h)
+        c.feedback.extend((("S1",6.),("S2",6.)))
+        pre=sweep.propose(s,c,options,"flexed",True)
+        self.assertEqual(pre["selected"],"combine")
+        self.assertEqual(pre["value"]["attachments"],3)
+        self.assertEqual(pre["value"]["local_count"],2)
+        self.assertEqual(pre["value"]["spare_s"],0.)
+        self.assertEqual(sweep.propose(s,c,dict(options,sweep_extra_risk=.000001),"flexed",True)["why"],"extra-risk")
+        h["adjacent_surveys"].append(dict(case=100,source_kind="returned-packet",status="deadline",
+                    sources=[95,96],ok=False,duration=44.99,returned=False,binding=None))
+        price=sweep.propose(s,c,options,"flexed",True)
+        self.assertEqual(price["why"],"deadline-sensitive")
+        self.assertEqual(price["selected"],"single")
+        self.assertGreater(price["value"]["shared_gain_s"],.25)
+        self.assertLess(price["value"]["specific_gain_s"],0.)
+        self.assertEqual(price["value"]["paired_online"],6)
+        self.assertEqual(price["value"]["paired_expired"],1)
+        h["adjacent_surveys"][-1].update(returned=True,binding=False)
+        self.assertEqual(sweep.propose(s,c,options,"flexed",True)["why"],"unsupported-pair")

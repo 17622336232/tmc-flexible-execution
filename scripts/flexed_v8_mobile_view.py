@@ -16,6 +16,7 @@ from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
        "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问",
+       "without-survey-transit":"关闭末台等待期回查","marginal-survey":"不区分已确认状态",
        "without-sweep":"关闭前段成组调度","fixed-no-id-leg":"固定策略关闭读号期飞行",
        "without-joint-return":"关闭回查与合问联合选择","flexed":"FlexED"}
 GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
@@ -99,6 +100,10 @@ def record(root,cfg,blobs):
             comments[step]="等待时先前往 "+e["site"]
         elif e["event"]=="advance-followup":
             comments[step]=comments.get(step,"等待中")+"，接着前往 "+e["site"]
+        elif e["event"]=="survey-transfer-continued":
+            comments[step]="等最后一台的判断时先去 "+e["via"]+"，回包后继续查 "+e["target"]
+        elif e["event"]=="survey-transfer-restore":
+            comments[step]="回包改变了下一步，已退回 "+e["at"]
         elif e["event"]=="sweep-cancel":
             comments[step]="收到新指令或余量变化，结束预排的后续动作"
         elif e["event"] in ("single-release","authorized-release"):
@@ -269,8 +274,8 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';

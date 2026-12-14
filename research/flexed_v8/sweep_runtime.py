@@ -48,8 +48,11 @@ class Booking:
         self.lost=[]
         self.opened=0.
         self.cancelled=None
-        self.plain=None
-        self.backup[state.at]=spare(loop,loop.held)
+        self.plain=proof.get("revisit")
+        if not self.plain:
+            self.backup[state.at]=spare(loop,loop.held)
+        else:
+            loop.protected=3
 
     def valid(self,loop):
         return not self.cancelled and stable(loop,self.start.order)
@@ -117,7 +120,7 @@ class Booking:
         elapsed=perf_counter()-t0
         if elapsed>loop.options["compute_ms"]/1000.:
             may=False
-        r.log("selection",step=loop.step,method=loop.method,at=group[1],pending=list(self.start.order),
+        r.log("selection",step=loop.step,method=loop.method,at=group[1],pending=self.start.work(),
               selected="defer" if may and following else "wait",proof=proof,
               age=monotonic()-signal.sent_at,target=following[0] if following else None,
               compute_s=elapsed,why="scheduled-sweep" if may else proof["why"],

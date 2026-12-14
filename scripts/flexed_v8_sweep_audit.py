@@ -60,6 +60,7 @@ def stage(ep,cfg):
         estimate=first.get("value") if first else None,postponed=shifts,
         spares=spare,paired_delivered=billed,all_pairs=s["combined"],details=s["detail_pairs"],
         useful_wait_s=moves,early=[v["site"] for v in credits],preparation_s=s["setup_s"],
+        survey_moves=s["survey_transfers"],survey_wait_s=s["adopted_survey_transfer_s"],
         compute_ms=a["decision_ms"],slow_checks=s["overruns"],paid_s=a["restricted_s"])
     return a,logs
 

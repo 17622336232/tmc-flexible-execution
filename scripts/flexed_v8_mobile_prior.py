@@ -46,7 +46,7 @@ def prior(groups,calibrations):
                 h["sources"][str(file)]=digest(file)
             # Use only observations on ordinary controller turns for a
             # forecast of its own next response. No site index enters the sample.
-            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge","without-sweep"):
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge","without-sweep","without-survey-transit","marginal-survey"):
                 continue
             seen_keys=set()
             for call in receipts:
@@ -206,10 +206,27 @@ def include_returned_packets(h,groups):
                 bound=all(any(r.get("object_id")==field["station"] and
                          r.get("evidence_image_id")==field["image_id"] and
                          type((r.get("facts") or {}).get("cracked")) is bool for r in answers) for field in packet)
+                elapsed=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"]
+                error=q.get("error") or {}
+                returned=bool(not error and q.get("output"))
+                binding=bool(returned and set(names)<=done and bound)
+                # A charged, verified cutoff is neither a successful fast
+                # answer nor evidence that an image was read incorrectly.
+                deadline=False
+                if error.get("code")=="timeout" and i==len(jobs) and not q.get("output"):
+                    from scripts.flexed_v8_mobile_resume import terminal_timeout
+                    path=ep/"result.json"
+                    if digest(path)!=seal["result.json"]:
+                        raise ValueError("Changed outcome")
+                    sends=lines(folder/"sends.jsonl")
+                    check_attempts(sends,jobs,cfg["per_arm"])
+                    deadline=terminal_timeout(read(path),jobs,len(sends),cfg["per_request"])
+                status=("deadline" if deadline else "transport" if error else
+                        "bound" if binding else "unbound")
                 rows.append(dict(case=len(rows),sources=keys,source_kind="returned-packet",
-                            duration=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"],
-                            ok=bool(not q.get("error") and set(names)<=done and bound)))
-    h["scope"]+=" Earlier solicited S + S costs include incompleteness. D + S and hidden answers are excluded."
+                            duration=elapsed,group=group,returned=returned,binding=binding if returned else None,
+                            status=status,ok=binding))
+    h["scope"]+=" Earlier solicited S + S costs include incompleteness and distinguish an expired request from an unbound receipt. D + S and hidden answers are excluded."
     return h
 
 

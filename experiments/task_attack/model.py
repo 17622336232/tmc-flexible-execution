@@ -116,6 +116,7 @@ class ModelClient:
         record = dict(model=MODEL,role=self.role,reasoning_effort=self.effort,started_at=time.time(),
                       input=data,instructions_sha256=hashlib.sha256(instructions.encode()).hexdigest(),
                       image_sha256=[hashlib.sha256(x['data']).hexdigest() for x in images])
+        clock={}
         record['effective_timeout_seconds']=timeout
         record['preparation_seconds'] = dict(model_catalog=catalog_ready-setup_started,
             credentials=credential_ready-catalog_ready, request_encoding=start-credential_ready)
@@ -138,6 +139,8 @@ class ModelClient:
                 self.calls += 1
             if self.experiment:
                 record["experiment"] = self.experiment
+                if self.experiment=='flexed-v8-simulation':
+                    args['simulation_clock']=clock
                 if self.preview_queue is not None and images:
                     args["simulation_deltas"] = self.preview_queue
             if images:
@@ -165,6 +168,13 @@ class ModelClient:
             record['wall_seconds'] = time.monotonic()-start
             if 'dispatched_monotonic_seconds' in record:
                 record['return_monotonic_seconds']=time.monotonic()
+                if self.experiment=='flexed-v8-simulation':
+                    a,b=record['dispatched_monotonic_seconds'],record['return_monotonic_seconds']
+                    # Snapshot fixed numeric fields only; late callbacks
+                    # cannot mutate a recorded cutoff.
+                    record['service_phase_seconds']={key:clock[key]-a for key in
+                        ('open','headers','event','first_text','accepted')
+                        if type(clock.get(key)) in (float,int) and a<=clock[key]<=b}
                 if self.experiment:
                     self.last_experiment_clock = (self.calls, record['dispatched_monotonic_seconds'],
                                                   record['return_monotonic_seconds'])

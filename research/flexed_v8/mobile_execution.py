@@ -389,7 +389,7 @@ class Loop:
             from .sweep import figures
             _,p,_,_,c=figures(self.options)
             if (not self.sweep.valid(self)
-                    or choice["proof"]["seconds"]-p-c>=self.robot.execution_deadline_monotonic-monotonic()
+                    or choice["proof"]["seconds"]-(p+c)*int(choice["proof"]["preserve"])>=self.robot.execution_deadline_monotonic-monotonic()
                     or not self.robot.single_leg(choice["target"])):
                 self.sweep.abandon(self,"first-spare-cost")
                 return
@@ -738,6 +738,7 @@ class Loop:
         signal=Dispatch()
         early=None
         transit=None
+        survey_move=None
         saved=[]
         rescue=None
         prompt=self.pair_prompt if paired else self.system
@@ -849,7 +850,13 @@ class Loop:
                                                  can_defer=permission)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
-                        if selection["selected"]!="wait" and not f.done() and self.robot.fresh():
+                        if (self.options.get("survey_transit") and not paired and not rescue and not f.done()
+                                and at.startswith("S") and (selection.get("target") or "").startswith("D")):
+                            from .pending_survey import dispatch
+                            survey_move=dispatch(self,state,selection["target"],signal,f,selection)
+                        if survey_move:
+                            pass
+                        elif selection["selected"]!="wait" and not f.done() and self.robot.fresh():
                             k=selection["target"]
                             # Recheck the release from the pre-dispatch state. A
                             # receipt arriving during travel cannot predate it.
@@ -898,6 +905,9 @@ class Loop:
                     reply=f.result()
             finally:
                 model.dispatch_signal=None
+        if survey_move:
+            from .pending_survey import settle
+            settle(self,survey_move,reply,data["current_image_id"],prior)
         if self.options.get("pair_details"):
             reply=self.ids.receipt(self,reply,offer,at)
         if self.ask_held:

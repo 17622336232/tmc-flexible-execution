@@ -569,6 +569,13 @@ def _events(response, deadline, control, status, request_id):
         # SSE id/retry/unknown fields never trigger retries or new requests.
 
 
+def _milestone(control, key):
+    # No request contents, provider messages, identifiers or headers.
+    clock=control.get("simulation_clock")
+    if clock is not None and key not in clock and not control["cancelled"].is_set():
+        clock[key]=time.monotonic()
+
+
 def _perform(request, deadline, control, token):
     request_id = None
     status = None
@@ -577,8 +584,10 @@ def _perform(request, deadline, control, token):
         remaining = deadline - time.monotonic()
         if remaining <= 0 or control["cancelled"].is_set():
             raise TransportError("timeout", "Responses 请求超过总时限。")
+        _milestone(control, "open")
         with opener.open(request, timeout=remaining) as response:
             control["response"] = response
+            _milestone(control, "headers")
             status = getattr(response, "status", None)
             status = status if isinstance(status, int) else None
             request_id = _request_id(response.headers, token)
@@ -595,6 +604,7 @@ def _perform(request, deadline, control, token):
                 raise TransportError("invalid_content_type", "Responses 必须返回 SSE 事件流。", status, request_id)
             consistency = _TextConsistency(status, request_id)
             for event in events:
+                _milestone(control, "event")
                 kind = event["type"]
                 if kind in ("response.failed", "response.incomplete", "error", "response.error", "response.cancelled"):
                     _screen_event(dict(event, type="response.in_progress"), status, request_id)
@@ -602,10 +612,13 @@ def _perform(request, deadline, control, token):
                     raise _remote_error(payload, kind.replace(".", "_"), "Responses 未成功完成，部分输出已丢弃。",
                                         status, request_id, token)
                 _screen_event(event, status, request_id)
+                if kind == "response.output_text.delta":
+                    _milestone(control, "first_text")
                 if kind == "response.completed":
                     event = consistency.completed_event(event)
                     result = _completed(event, status, request_id)
                     consistency.observe(event)
+                    _milestone(control, "accepted")
                     return result
                 consistency.observe(event)
                 # Optional simulation-only statement preview. Never expose
@@ -639,24 +652,26 @@ def request_response(model, instructions, text, image_bytes, access_token, timeo
 
 def request_labeled_image_response(model, instructions, text, image_bytes, access_token,
                                    current_image_label, timeout=20, reasoning_effort=None,
-                                   context_images=None, *, before_dispatch=None, simulation_deltas=None):
+                                   context_images=None, *, before_dispatch=None, simulation_deltas=None,
+                                   simulation_clock=None):
     """Explicit camera provenance for non-photography RGB callers."""
     return _request_response(model, instructions, text, access_token, timeout,
                              image_bytes=image_bytes, with_image=True, reasoning_effort=reasoning_effort,
                              context_images=context_images, current_image_label=current_image_label,
-                             before_dispatch=before_dispatch, simulation_deltas=simulation_deltas)
+                             before_dispatch=before_dispatch, simulation_deltas=simulation_deltas,
+                             simulation_clock=simulation_clock)
 
 
 def request_text_response(model, instructions, text, access_token, timeout=20, reasoning_effort=None, *,
-                          before_dispatch=None):
+                          before_dispatch=None, simulation_clock=None):
     """Send one text-only request; return strict JSON on completion only."""
     return _request_response(model, instructions, text, access_token, timeout, reasoning_effort=reasoning_effort,
-                             before_dispatch=before_dispatch)
+                             before_dispatch=before_dispatch, simulation_clock=simulation_clock)
 
 
 def _request_response(model, instructions, text, access_token, timeout, image_bytes=None, with_image=False,
                       reasoning_effort=None, context_images=None, current_image_label=None, before_dispatch=None,
-                      simulation_deltas=None):
+                      simulation_deltas=None, simulation_clock=None):
     """Common fixed-endpoint transport; modality never changes error handling.
 
     The caller supplies an already-authorized OAuth access token and a model
@@ -726,6 +741,10 @@ def _request_response(model, instructions, text, access_token, timeout, image_by
         "Authorization": "Bearer " + access_token, "Content-Type": "application/json", "Accept": "text/event-stream",
     })
     control = {"cancelled": threading.Event()}
+    if simulation_clock is not None:
+        if type(simulation_clock) is not dict or simulation_clock:
+            raise TransportError("invalid_input", "计时记录必须从空表开始。")
+        control["simulation_clock"]=simulation_clock
     if simulation_deltas is not None:
         control["simulation_deltas"] = simulation_deltas
     finished = threading.Event()

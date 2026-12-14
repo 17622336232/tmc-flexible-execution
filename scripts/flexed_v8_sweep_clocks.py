@@ -17,7 +17,7 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 
 
-def brute(order,positive,missing,opt):
+def brute(order,positive,missing,opt,*,confirmed=(),settled=()):
     """Simulate a fixed policy at the stage maxima, one body and one server.
 
     Each lost field consumes another response. Repeated failures of a single
@@ -32,9 +32,10 @@ def brute(order,positive,missing,opt):
     time=exposure+check+move+check+exposure
     motion=move
     count=0
-    for i in range(0,len(order),2):
+    outward=order[len(confirmed):]
+    for i in range(0,len(outward),2):
         body=exposure+check
-        if i+2<len(order):
+        if i+2<len(outward):
             for offset in (2,3):
                 body+=move+check+exposure
                 motion+=move
@@ -45,7 +46,7 @@ def brute(order,positive,missing,opt):
     # All surveys have actually been requested. While still at the final
     # station, present one distinct backup for each missing field.
     losses=Counter(missing)
-    for key in order:
+    for key in outward:
         if losses[key]:
             time+=job+check
             count+=1
@@ -56,7 +57,7 @@ def brute(order,positive,missing,opt):
         due=[]
         if losses[station]:
             due.append(station)
-        if station in positive:
+        if station in positive and "D"+station[1:] not in settled:
             due.append("D"+station[1:])
         for target in due:
             # The decision to index the close-up follows the preceding
