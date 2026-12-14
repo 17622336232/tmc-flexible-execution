@@ -1,0 +1,61 @@
+"""Agreement with an independent grid, continuum bounds and clock retention."""
+from itertools import product
+from unittest import TestCase
+
+from scripts.flexed_v8_clock_range import blocked,cells,compare,profile,segment
+from scripts.flexed_v8_mobile_analysis import overlap_at
+
+
+def one(role,duration,legs,stream=False):
+    event=segment(0.,duration,legs,stream)
+    return dict(event,time=duration,role=role)
+
+
+def sample(fixed,jobs):
+    return dict(passed=True,original=fixed+sum(blocked(q,q["time"]) for q in jobs),
+                costs=jobs,fixed=fixed)
+
+
+class Bounds(TestCase):
+    def test_intersection_uses_actual_milestones(self):
+        body=[(1.,2.2),(3.3,4.1),(5.,10.)]
+        for stream in (False,True):
+            v=segment(0.,6.,body,stream)
+            for i in range(1,91):
+                instant=i/10.
+                observed=overlap_at([(0.,6.,"model",1)],body,"typefly" if stream else "flexed",instant)
+                self.assertAlmostEqual(blocked(v,instant),instant-observed)
+        self.assertRaises(ValueError,segment,0.,6.,[(1.,3.),(2.,4.)],False)
+        self.assertRaises(ValueError,segment,1.,6.,[(.5,3.)],False)
+
+    def test_extrema_contain_dense_grid_and_equal_finite_vertices(self):
+        a=sample(17.,[one("entry",6.,[]),one("S3",6.,[(.1,4.4),(5.,8.)]),one("D1",6.,[])])
+        b=sample(19.,[one("entry",6.,[(1.,5.4)],True),one("S1",5.,[]),one("S1",5.,[]),
+                      one("D1",6.,[(.1,3.),(4.73,6.)])])
+        values=[]
+        for scheme in ("one","stage","stage-width"):
+            out=compare(a,b,scheme)
+            points=cells(a,b,scheme,3.5,9.)
+            ratios=[]
+            for combo in product(*points.values()):
+                x,y=17.+sum(r[1] for r in combo),19.+sum(r[2] for r in combo)
+                ratios.append(1-x/y)
+            self.assertAlmostEqual(out["least"]["fraction"],min(ratios))
+            self.assertAlmostEqual(out["most"]["fraction"],max(ratios))
+            values.append((min(ratios),max(ratios)))
+        for i in range(2):
+            self.assertLessEqual(values[i+1][0],values[i][0]+1e-9)
+            self.assertGreaterEqual(values[i+1][1],values[i][1]-1e-9)
+        for i in range(3500,9001):
+            t=i/1000.
+            gain=1-(a["fixed"]+sum(blocked(q,t) for q in a["costs"]))/(b["fixed"]+
+                    sum(blocked(q,t) for q in b["costs"]))
+            self.assertTrue(values[0][0]-1e-9<=gain<=values[0][1]+1e-9)
+
+    def test_failure_never_becomes_complete(self):
+        v=compare(dict(passed=False,accounted=720.),dict(passed=True,accounted=64.),"stage")
+        self.assertFalse(v["available"])
+        self.assertEqual(v["difference_in_restricted_seconds"],-656.)
+        self.assertEqual(profile(dict(input=dict(geometry=dict(station="D1"),question_photos=[{},{}])),4),"D2")
+        self.assertEqual(profile(dict(input=dict(geometry=dict(station="S6"),pending_surveys=[{}, {}, {}])),3),"S3")
+        self.assertEqual(profile(dict(input=dict(geometry=dict(station="H"))),4),"home")

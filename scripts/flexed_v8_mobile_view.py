@@ -158,14 +158,30 @@ def record(root,cfg,blobs):
         name="固定少问"
     go_home=sum(end-begin for begin,end,mode,k in b if mode=="move" and (k=="H" or k.startswith("home-leg-")))
     revised=[v for v in timeline if v["event"]=="released-order" and v["selected"]!=v["suggested"]]
-    for change in revised:
-        comments[change["step"]]="已获许可，原拟前往 "+change["suggested"]+"，重新选择 "+change["selected"]
+    checkpoints=[]
+    for v in timeline:
+        event=v["event"]
+        if event=="packet-stage-landed":
+            desc="末组等回包时，先到 "+v["via"]+" 正面"
+        elif event=="packet-stage-continued":
+            desc="收到回包，继续执行 "+v["target"]+" 近拍"
+        elif event in ("packet-stage-redirect","packet-stage-reordered"):
+            desc="收到回包后，在 "+v["via"]+" 改去 "+v["requested"]
+        elif event=="packet-stage-restored":
+            desc="现场条件变化，已退回 "+v["at"]
+        elif event=="postponed":
+            desc="保留 "+v["site"]+"，稍后再读号"
+        elif event=="released-order" and v["selected"]!=v["suggested"]:
+            desc="已获许可，从 "+v["suggested"]+" 改为先查 "+v["selected"]
+        else:
+            continue
+        checkpoints.append(dict(at=v["t"]-start,step=v["step"],text=desc))
     return dict(name=name,key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
                 other=summary["other_s"],home_s=go_home,order_updates=len(revised),
                 reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
-                comments=comments,advance_count=g["advances"],phase_marks=phase_marks,
+                comments=comments,checkpoints=checkpoints,advance_count=g["advances"],phase_marks=phase_marks,
                 cost=g["restricted_s"],wait=g["wait_s"],calls=g["sends"],shared=g["overlap_s"],
                 service=g["service_s"],body=g["physical_s"],sim=summary["fixed_6s"],compute=summary["decision_ms"],
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
@@ -308,7 +324,7 @@ function compare(){
   const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。';
   by('contrast').textContent=intro+(a===b?'请选两种方法。':!a.pass_ok||!b.pass_ok?
      '存在未完成任务，实际停止时间不能用来比较完成速度。':
-     a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。这里只拆分实测差异。');
+     a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。把每问都按 6 秒算，沿原路线估算'+delta(a.sim-b.sim)+'。该估算不改变动作和判读。');
 }
 function choose(x){
   stop();run=x;
@@ -349,6 +365,10 @@ function choose(x){
   }
   for(const q of x.joint){
     jump(q.step,'第 '+q.step+' 问 · '+(q.issued?'主动合问':'模型同答')+' '+q.fields.join('、'),'attached');
+  }
+  for(const q of x.checkpoints){
+    const b=document.createElement('button');b.textContent=f(q.at)+' 秒 · '+q.text;b.className='choice';
+    b.onclick=()=>{stop();seek(q.at);};marks.push(b);
   }
   by('choices').replaceChildren(...marks);
   by('route').replaceChildren(...['H',...x.route].map((k,i)=>{
@@ -399,7 +419,8 @@ function seek(seconds){
   const note=active&&run.comments[active[3]]?run.comments[active[3]]:run.advance_count?'本回合提前出发 '+run.advance_count+' 次，其中 '+run.advanced+' 张原片进入最终报告。':'';
   const stage=active&&run.phase_marks[active[3]];
   const info=stage?(stage.first!=null?'首段文字在 '+f(active[0]+stage.first)+' 秒出现，完整请求用时 '+f(active[1]-active[0])+' 秒。':stage.failed&&stage.headers==null?'这次请求中止前未收到响应头。':''):'';
-  by('decision').textContent=(info+' '+note).trim();
+  const hit=run.checkpoints.filter(v=>v.at<=t+.0001 && t-v.at<1.75).pop();
+  by('decision').textContent=(info+' '+(hit?hit.text:note)).trim();
   let last=-1;run.photos.forEach((p,i)=>{if(p.at<=t+.0001)last=i});
   [...by('photos').children].forEach((q,i)=>{q.dataset.before=i>last;q.dataset.now=i===last&&t<run.seconds-.005;});
 }
