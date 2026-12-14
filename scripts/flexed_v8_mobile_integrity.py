@@ -31,7 +31,21 @@ def perturb(tmp,change):
     asset=next(v for v in delivered if "asset_id" in v["facts"])
     front=next(v for v in delivered if v["object_id"]==asset["object_id"] and "cracked" in v["facts"])
     second=next(v for v in delivered if v["object_id"]!=front["object_id"] and "cracked" in v["facts"])
-    if change=="omit-cabinet":
+    if change=="cross-third-source":
+        # The values can even agree, but their two photo identities cannot
+        # be interchanged. Tamper both the report and the response copy.
+        records=tmp/"private/robot/model_calls.jsonl"
+        rows=lines(records)
+        q=next(row for row in rows if len(row["input"].get("pending_surveys",[]))==3)
+        a,_,b=q["input"]["pending_surveys"]
+        flip={a["image_id"]:b["image_id"],b["image_id"]:a["image_id"]}
+        for v in [delivered]+[(row.get("output") or {}).get("records",[]) for row in rows]:
+            for item in v:
+                k=item.get("evidence_image_id")
+                if k in flip:
+                    item["evidence_image_id"]=flip[k]
+        put_rows(records,rows)
+    elif change=="omit-cabinet":
         delivered.remove(second)
     elif change=="empty-accepted":
         result["report"]["records"]=[]
@@ -93,6 +107,10 @@ def controls(ep,cfg):
               "wrong-asset":"wrong:","return-heading":"return","invalid-surface":"unsupported:",
               "stale-camera":"camera-binding:","tampered-rgb":"camera-binding:","early-approach":"permission-approach:",
               "early-home":"unsupported:","unaccounted-send":"attempt-ledger"}
+    if any(len(v["input"].get("pending_surveys",[]))==3 and
+           all(got["image_id"] in {item["source"] for item in read(ep/"grade.json")["evidence"].values()}
+               for got in v["input"]["pending_surveys"]) for v in lines(ep/"private/robot/model_calls.jsonl")):
+        expected["cross-third-source"]="unsupported:"
     with TemporaryDirectory(prefix="flexed-referee-check-") as room:
         for i,change in enumerate(expected):
             sandbox=Path(room)/str(i)
@@ -570,7 +588,7 @@ def inspect(groups):
             audit(ep,cfg)
             g=read(ep/"grade.json")
             result=dict(group=group,arm=name,passed=g["strict"],co_reads=evidence(ep,g),timings=timing_and_adoption(ep,cfg,g),**materials(ep,g))
-            if g["strict"] and name=="flexed":
+            if g["strict"] and (name=="flexed" or any(v.get("exposure_count")==3 for v in result["timings"]["combined"])):
                 result["challenges"]=controls(ep,cfg)
                 audit(ep,cfg)
             rows.append(result)

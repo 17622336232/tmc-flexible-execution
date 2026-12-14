@@ -41,6 +41,54 @@ def audit_spares(ep,g,journal):
                 exposed_s=paid-waiting)
 
 
+def milestones(ep,g):
+    """Reconcile the prefix and tail clocks at identical completion conditions.
+
+    Only complete deliveries have valid boundaries. Two controllers can have
+    different remaining work at their final front receipt. List IDs already
+    read and allow comparisons at the final required receipt, too.
+    """
+    from scripts.flexed_v8_mobile_analysis import clock_data
+    if not g["strict"]:
+        return dict(complete=False,charged_s=g["restricted_s"])
+    jobs,body,open_action=clock_data(ep)
+    d=g["evidence"]
+    run=read(ep/"result.json")
+    start=run["started"]
+    first=next(v[1] for v in body if v[2]=="photo" and v[3].startswith("S"))
+    surveys=max(v["returned"] for k,v in d.items() if k.startswith("S"))
+    at_return=max(v["returned"] for v in d.values())
+    end=start+g["elapsed_s"]
+    h=next(v[1] for v in body if v[2]=="move" and v[3]=="H" and v[1]>=at_return)
+    marks=(start,first,surveys,at_return,h,end)
+    if open_action or any(x>y for x,y in zip(marks,marks[1:])):
+        raise ValueError("Unsupported delivery boundary")
+    summary=[]
+    for name,left,right in zip(("to_first_photo","remaining_fronts","remaining_ids","return","report"),
+                                marks,marks[1:]):
+        def cut(a,b):
+            return max(0.,min(right,b)-max(left,a))
+        service=sum(cut(a,b) for a,b,*_ in jobs)
+        actual=sum(cut(a,b) for a,b,*_ in body)
+        busy=sum(cut(max(a,u),min(b,v)) for a,b,*_ in jobs for u,v,*_ in body)
+        blocked=service-busy
+        idle=right-left-actual-blocked
+        if min(idle,blocked,actual)<-.00001:
+            raise ValueError("Unaccounted milestone time")
+        summary.append(dict(segment=name,start_s=left-start,end_s=right-start,
+             elapsed_s=right-left,body_s=actual,service_s=service,wait_s=blocked,overlap_s=busy,other_s=idle,
+             starts=sum(left<=t<right for t,*_ in jobs)))
+    if (sum(z["starts"] for z in summary)!=g["sends"] or any(abs(sum(z[k] for z in summary)-g[k])>.00001
+          for k in ("elapsed_s","service_s","overlap_s","wait_s"))):
+        raise ValueError("Mismatch between aggregate and phase timing")
+    receipt={key:dict(step=q["call"],accepted_s=q["returned"]-start,
+                    live_photo_s=q["camera"]-start) for key,q in d.items()}
+    early_ids=[k for k,z in d.items() if k.startswith("D") and z["returned"]<=surveys]
+    return dict(complete=True,phases=summary,at_last_front_s=surveys-start,earlier_ids=sorted(early_ids),
+                at_all_facts_s=at_return-start,issued=receipt,
+                remaining_after_first_s=at_return-first)
+
+
 def stage(ep,cfg):
     a=audit(ep,cfg)
     g=read(ep/"grade.json")
@@ -56,7 +104,7 @@ def stage(ep,cfg):
     if moves+spare["overlap_s"]>a["overlap_s"]+.002:
         raise ValueError("Incorrectly credited simultaneous body work")
     billed=sum(v["both_delivered"] for v in s["combined"] if "both_delivered" in v)
-    logs=dict(arm=ep.name,group=cfg["id"],entered=bool(first),declined=rejections,
+    logs=dict(arm=ep.name,group=cfg["id"],entered=bool(first),declined=rejections,milestones=milestones(ep,g),
         estimate=first.get("value") if first else None,postponed=shifts,
         spares=spare,triples_delivered=sum(v.get("all_delivered",False) and v["exposure_count"]==3 for v in s["combined"]),paired_delivered=billed,all_pairs=s["combined"],details=s["detail_pairs"],
         useful_wait_s=moves,early=[v["site"] for v in credits],preparation_s=s["setup_s"],

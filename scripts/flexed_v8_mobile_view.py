@@ -37,6 +37,7 @@ def record(root,cfg,blobs):
         a,z,k,v=item
         return [round(a-start,4),round(z-start,4),k,v]
     pictures=[]
+    archive=lines(raw/"flight.jsonl")
     facts={}
     if g["strict"]:
         for r in run["report"]["records"]:
@@ -68,6 +69,14 @@ def record(root,cfg,blobs):
     comments={}
     timeline=lines(root/"private/robot/scheduler.jsonl")
     reserves={e["exposure"] for e in timeline if e["event"]=="sweep-spare"}
+    for item in pictures:
+        item["spare"]=any(e["event"]=="camera_end" and e["name"] in reserves and
+                e["sha256"]==item["hh"] and abs(e["t"]-start-item["at"])<.00051 for e in archive)
+    phase_marks={}
+    for z in lines(root/"private/robot/model_calls.jsonl"):
+        if "service_phase_seconds" in z:
+            phase_marks[z["logical_job_attempt"]]=dict(first=z["service_phase_seconds"].get("first_text"),
+                  headers=z["service_phase_seconds"].get("headers"),failed=bool(z.get("error")))
     accepted=set()
     authority=False
     reconsidered=0
@@ -126,7 +135,8 @@ def record(root,cfg,blobs):
     for v in timeline:
         if v["event"] in ("survey-choice","detail-choice") and v.get("value",{}).get("gain_s") is not None:
             switches.append(dict(step=v["step"],site=v["at"],target=v["target"],
-                gain=v["value"]["gain_s"],choice=v["selected"],reason=v["why"]))
+                gain=v["value"]["gain_s"],choice=v["selected"],reason=v["why"],
+                pattern=v["value"].get("widths")))
         if v["event"]=="transit-continued":
             comments[v["step"]]="先途经 "+v["via"]+"，得到回执后继续前往 "+v["target"]
             a,z,_,i=next(r for r in q if r[3]==v["step"])
@@ -137,7 +147,7 @@ def record(root,cfg,blobs):
                 reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
-                comments=comments,advance_count=g["advances"],
+                comments=comments,advance_count=g["advances"],phase_marks=phase_marks,
                 cost=g["restricted_s"],wait=g["wait_s"],calls=g["sends"],shared=g["overlap_s"],
                 service=g["service_s"],body=g["physical_s"],sim=summary["fixed_6s"],compute=summary["decision_ms"],
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
@@ -233,7 +243,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
 <div class="ruler" id="ruler"></div>
 <div class="controls"><button type="button" id="play">回放 ×4</button><input id="scrub" type="range" min="0" step=".01" aria-label="回合内时间"><output id="stamp"></output></div>
-<div id="activity"></div><p class="small" id="decision"></p>
+<div id="phasehint" class="small"></div><div id="activity"></div><p class="small" id="decision"></p>
 <div class="hgroup"><h2>实际相机画面</h2><div class="small">点图看原图、拍摄和判读时刻。橙色短条代表拍照。</div></div>
 <div id="photos"></div>
 <p class="memo">编号只认确认裂纹后取得的下方近照。图中偶然出现的邻柜没有计入覆盖。已采用按最终报告引用的原片核对。只有实际发出后才计算模型等待。</p>
@@ -291,7 +301,8 @@ function choose(x){
     let action=q.choice==='combine'?'合问':'逐问';
     let reason=q.reason==='return-risk'?'，另有折返风险':'';
     const sign=q.gain<0?'估计多用 ':'估计可省 ';
-    jump(q.step,q.site+' 与 '+q.target+' · '+sign+f(Math.abs(q.gain))+' 秒'+reason+' → '+action,'choice');
+    const title=q.pattern?'整排按 '+q.pattern.join(' + ')+' 台分组':q.site+' 与 '+q.target;
+    jump(q.step,title+' · '+sign+f(Math.abs(q.gain))+' 秒'+reason+' → '+action,'choice');
   }
   for(const q of x.partial){
     jump(q.step,'第 '+q.step+' 问 · 先经过 '+q.via+' 再去 '+q.target+'，与请求重叠 '+f(q.seconds)+' 秒，未加拍','attached');
@@ -309,17 +320,28 @@ function choose(x){
     for(const [a,b,k,what] of spans){
       const q=document.createElement('button');q.className='segment '+k;q.style.left=100*a/x.seconds+'%';q.style.width=100*(b-a)/x.seconds+'%';
       const name=k==='model'?'第 '+what+' 问 '+(x.comments[what]||''):(k==='move'?'飞往':'拍摄')+label(what);
-      q.title=name+'　'+f(a)+' 至 '+f(b)+' 秒';q.setAttribute('aria-label',q.title);
+      q.title=name+'　'+f(a)+' 至 '+f(b)+' 秒';
+      const clock=k==='model'&&x.phase_marks[what];
+      if(clock){
+        if(clock.first!=null){
+          const boundary=Math.max(0,Math.min(100,100*clock.first/(b-a)));
+          q.style.background='linear-gradient(to right,#09695f '+boundary+'%,#196988 '+boundary+'%)';
+          q.title+='，发出后 '+f(clock.first)+' 秒出现首段文字';
+        }
+        if(clock.failed){q.style.background='#a14624';q.title+=clock.headers==null?'，中止前未收到响应头':'，回复未完成';}
+      }
+      q.setAttribute('aria-label',q.title);
       if((b-a)/x.seconds>.036)q.textContent=k==='model'?what:what.startsWith('home-leg-')?'返':what;
       q.onclick=()=>{stop();seek((a+b)/2)};el.append(q);
     }
   }
   lane('models','模型',x.model);lane('body','飞行与拍照',x.motion);
+  by('phasehint').textContent=Object.keys(x.phase_marks).length?'模型时间条中，绿色为等待首段文字，蓝绿色为文字开始返回到完整答复，棕色为请求中止。点时间条查看实测时刻。':'';
   by('ruler').replaceChildren(...[0,1,2,3,4].map(n=>{const item=document.createElement('span');item.style.left=(n*25)+'%';item.textContent=(x.seconds*n/4).toFixed(1);return item;}));
   by('photos').replaceChildren(...x.photos.map((p,i)=>{
     const q=document.createElement('button');q.className='frame';
     q.innerHTML='<img alt="'+label(p.site)+'原片" src="'+picture(p)+'"><span class="label"><strong>'+label(p.site)+' · '+f(p.at)+' s</strong>'+
-      (p.label||(p.call?'报告有引用，整项未通过':'未作交付证据'))+(p.within?' · 等待中拍好':p.advanced?' · 提前出发':'')+'</span>';
+      (p.label||(p.call?'报告有引用，整项未通过':p.spare?'备用照，未采用':'未作交付证据'))+(p.within?' · 等待中拍好':p.advanced?' · 提前出发':'')+'</span>';
     q.onclick=()=>{stop();seek(p.at);by('large').src=picture(p);by('picturetitle').textContent=x.name+' · '+label(p.site);
       by('proof').textContent=f(p.at)+' 秒取图。'+(p.label?'第 '+p.call+' 次请求在 '+f(p.judged)+' 秒给出判读，报告采用这张原片。结果为'+p.label+'。':p.call?'第 '+p.call+' 次请求给出的判断有本张图支持，但整项未通过。':'这张照片没有作为通过验收的最终交付证据。');
       by('modal').showModal();};return q;
@@ -334,7 +356,10 @@ function seek(seconds){
   const words=t>=run.seconds-.005?(run.pass_ok?'结束 · 已完成检查、读号和返航':'结束 · '+run.reason):msg.join('，')||'准备或处理回包';
   by('activity').textContent=words;
   const active=run.model.find(([a,b])=>t>=a&&t<b);
-  by('decision').textContent=active&&run.comments[active[3]]?run.comments[active[3]]:run.advance_count?'本回合提前出发 '+run.advance_count+' 次，其中 '+run.advanced+' 张原片进入最终报告。':'';
+  const note=active&&run.comments[active[3]]?run.comments[active[3]]:run.advance_count?'本回合提前出发 '+run.advance_count+' 次，其中 '+run.advanced+' 张原片进入最终报告。':'';
+  const stage=active&&run.phase_marks[active[3]];
+  const info=stage?(stage.first!=null?'首段文字在 '+f(active[0]+stage.first)+' 秒出现，完整请求用时 '+f(active[1]-active[0])+' 秒。':stage.failed&&stage.headers==null?'这次请求中止前未收到响应头。':''):'';
+  by('decision').textContent=(info+' '+note).trim();
   let last=-1;run.photos.forEach((p,i)=>{if(p.at<=t+.0001)last=i});
   [...by('photos').children].forEach((q,i)=>{q.dataset.before=i>last;q.dataset.now=i===last&&t<run.seconds-.005;});
 }
