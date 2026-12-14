@@ -27,7 +27,7 @@ CONFIG=dict(per_arm=1,per_request=45)
 GROUPS=tuple("row-dev%02d"%i for i in range(4,12))
 
 
-def binding(group,arm="flexed",*,native_config=False):
+def binding(group,arm="flexed",*,native_config=False,match_registered_task=False):
     trial=BASE/group/arm
     robot=trial/"private/robot"
     seal=read(trial/"digests.json")
@@ -113,7 +113,13 @@ def binding(group,arm="flexed",*,native_config=False):
     else:
         raise ValueError("Missing actual second exposure")
     common=read(Path("config/flexed_v8_mobile_11.json"))
-    if cfg["instruction"]!=common["instruction"]:
+    if match_registered_task:
+        if (not native_config or cfg["id"]!=group or cfg["study"]!="development"
+                or cfg["model"]!="gpt-6.1-terra" or cfg["effort"]!="medium" or cfg["count"]!=6
+                or data["authorized_task"]!=cfg["instruction"] or following["authorized_task"]!=cfg["instruction"]
+                or read(checked(trial/"start.json"))["registration"]!=digest(trial.parent/"registration.json")):
+            raise ValueError("The registered task must be preserved verbatim")
+    elif cfg["instruction"]!=common["instruction"]:
         raise ValueError("Task instruction changed")
     prompt=Loop(SimpleNamespace(ledger=None),robot,"flexed",cfg if native_config else common).system+NOTICE
     amended=bundle(data,first,second,geometry,ledger.sites,missing,ledger.released,physical,view(anchor))

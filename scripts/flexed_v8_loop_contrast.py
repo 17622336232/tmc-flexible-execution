@@ -52,6 +52,9 @@ def replay(ep,cfg,h,variant):
     opt=dict(cfg["policy"])
     if hold_s:
         opt["packet_stage"]=False
+    keep_schedule=bool(opt.get("resume_paused_sweep") and opt.get("strict_sweep_receipt"))
+    if variant=="no-postponement" and keep_schedule:
+        opt["disable_sweep_deferral"]=True
     settings=dict(policy=opt,motion_budget=cfg["motion_budget"])
     pending=Booking.pending
     answer=Booking.answer
@@ -71,7 +74,7 @@ def replay(ep,cfg,h,variant):
         with patch.object(loop.robot,"single_leg",return_value=False):
             return pending(job,loop,future,event,facts)
     def receipt(job,loop,reply,before,goal):
-        if (variant=="no-postponement" and goal and goal.startswith("D") and job.following()
+        if (not keep_schedule and variant=="no-postponement" and goal and goal.startswith("D") and job.following()
                 and loop.ledger.permits(goal) and goal not in loop.ledger.facts and job.staged):
             job.abandon(loop,"no-postponement")
             return None

@@ -337,7 +337,7 @@ function chooseGroup(i){
   by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
   by('cap').textContent='本组失败按 '+page.limit+' 秒计。固定每问 6 秒只重算已有路线的时钟，不代表重新实验。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
-  for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='priority-first')?'priority-first':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
+  for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
     select.replaceChildren(...page.runs.map(v=>new Option(v.name,v.key)));
     select.value=(page.runs.find(v=>v.key===key)||page.runs[id==='left'?0:page.runs.length-1]).key;
