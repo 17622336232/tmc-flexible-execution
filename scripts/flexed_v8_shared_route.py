@@ -68,7 +68,10 @@ def observe(ep,cfg,sources):
                 and live.get("scope")==permit["scope"] and not reply.get("report")
                 and not after["conflict"] and not after["violations"] and action.get("type")=="move"
                 and goal in todo and goal!=here and goal in after["remaining"])
+        from_outer=here==max(todo)
+        next_outer=goal==max(k for k in todo if k!=here)
         yield dict(group=ep.parent.name,arm=ep.name,call=i,count=len(todo),images=len(q["image_sha256"]),
+                   from_outer=from_outer,continues_in_order=bool(follows and next_outer),
                    duration=end-t,status=code or ("continue" if follows else "restore"))
 
 
@@ -104,6 +107,30 @@ def enrich(history,through):
     h["many_read_updates"]=rows
     h["scope"]+=" Only conditional current-image acceptance and immediate previously authorized move after single ID reads. No layout incidence, device labels or recognition results from the referee."
     return h
+def add_directions(h):
+    """Reuse actuation times only, with one vote per directed measurement.
+
+    The prior motion panel is now development calibration. Do not give
+    this policy credit on the calibration panel as an independent test.
+    """
+    from scripts.flexed_v8_pricing_checks import load,ROOT
+    reg,edges=load(ROOT)
+    if len(edges)!=42 or reg["history"] not in h["sources"].values():
+        raise ValueError("Unmatched empirical motion input")
+    for n in ("summary.json","registration.json"):
+        h["sources"][str(ROOT/n)]=digest(ROOT/n)
+    for k in reg["tours"]:
+        path=ROOT/k/"directions.json"
+        h["sources"][str(path)]=digest(path)
+    for (u,v),d in edges.items():
+        cell=h["release_routes"]["6"].setdefault(u+">"+v,dict(n=0,groups=0,failed=0))
+        cost=d["elapsed"]
+        cell.update(min=min(cell.get("min",cost),cost),max=max(cell.get("max",cost),cost),
+               n=cell["n"]+1,groups=cell["groups"]+1)
+    h["scope"]+=" Also contains earlier measured leg times. No probe acceptance or true work labels transferred."
+    return h
+
+
 def exercise(h,policy,mode,case):
     """Natural command interface with controlled releases and timing only."""
     class Map(Corridor):
@@ -283,8 +310,11 @@ if __name__=="__main__":
     p.add_argument("--through",type=int,required=True)
     p.add_argument("--policy",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--motion-times",action="store_true")
     args=p.parse_args()
     h=enrich(args.initial,args.through)
+    if args.motion_times:
+        h=add_directions(h)
     opt=read(args.policy)["policy"]
     args.out.mkdir(exist_ok=False)
     write(args.out/"previous.json",h)

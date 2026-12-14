@@ -92,3 +92,69 @@ class Calibration(TestCase):
         bad=evaluate(row,edges,1.,6.,True,False)
         self.assertFalse(bad["complete"])
         self.assertEqual(aggregate([kept,bad])["old"]["used"],1)
+class RoleClock(TestCase):
+    def setUp(self):
+        from test_flexed_v8_clock_support import samples
+        ctx=samples(6)
+        h=evidence()
+        h.update(read_pairs=ctx["read_pairs"],two_released=ctx["two_released"])
+        h["many_read_updates"]=[dict(group=str(i),arm="s",call=4,count=3,images=3,from_outer=True,
+              continues_in_order=True,duration=[4.,6.,15.,7.][i],status="continue") for i in range(4)]
+        for x in ("S6","D6","D3","D1"):
+            for y in ("D6","D3","D1","H"):
+                if x==y:
+                    continue
+                t=abs(POSES[x]["x"]-POSES[y]["x"])+2.
+                h["release_routes"]["6"][x+">"+y]=dict(n=5,groups=5,failed=0,min=t,max=t)
+        self.h=h
+        self.state=replace(S,facts={k:k in ("S1","S3","S6") for k in S.order})
+        self.opt=read("config/flexed_v8_pressure_08.json")["policy"]
+
+    def pick(self,**opt):
+        return choose(self.state,"D3",POSES,self.h,dict(self.opt,**opt),"flexed")
+
+    def test_only_roles_supported_by_previous_return(self):
+        decision=self.pick()
+        v=decision["price"]
+        self.assertEqual(v["groups"],[4,6])
+        self.assertEqual(v["observed"],[4,6])
+        self.assertEqual(v["longest_first_s"],15.)
+        self.assertEqual(len(v["alternatives"]),2)
+        self.assertTrue(all(r["guarded_s"]<=min(r["withdraw_s"],r["changed_next_s"])
+                            for r in v["alternatives"]))
+        self.assertGreater(v["gain_s"],0.)
+        self.assertEqual(self.pick(ordering_extra_risk=.1)["selected"],"D3")
+        for change in (dict(status="timeout"),dict(count=2),dict(from_outer=False),dict(images=4),
+                       dict(continues_in_order=None),dict(status="restore")):
+            r=self.h["many_read_updates"][0]
+            old=dict(r)
+            r.update(change)
+            self.assertEqual(self.pick()["why"],"missing-stage-evidence")
+            r.update(old)
+        sample=self.h["many_read_updates"]
+        sample.append(dict(sample[0]))
+        self.assertEqual(self.pick()["selected"],"D3")
+
+    def test_switched_next_command_still_funded(self):
+        old=self.pick(three_service=False,service_envelope=False)
+        q=self.pick()
+        self.assertEqual(old["proof"],q["proof"])
+        self.assertEqual(q["proof"]["motion"],112.)
+        self.assertEqual(q["price"]["opposite_proof"]["motion"],112.)
+        self.assertEqual(self.pick(cover_both_tails=False)["why"],"outside-shape")
+        self.state=replace(self.state,motion_left=112.)
+        for m in ("flexed","without-history"):
+            r=choose(self.state,"D3",POSES,self.h,self.opt,m)
+            self.assertEqual((r["why"],r["selected"]),("motion","D3"))
+
+    def test_clock_survival_counts_a_paired_interruption(self):
+        a=self.pick()["price"]
+        for q in self.h["many_read_updates"]:
+            q.update(continues_in_order=False)
+        self.assertLess(self.pick()["price"]["gain_s"],a["gain_s"])
+        self.setUp()
+        self.h["read_pairs"][0].update(status="timeout",times=[5.,45.])
+        self.h["two_released"][0]["duration"]=5.
+        q=self.pick()["price"]
+        self.assertLess(q["retained"],a["retained"])
+        self.assertEqual(q["observed"][1],5)

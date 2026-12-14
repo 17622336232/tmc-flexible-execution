@@ -55,7 +55,11 @@ def check(history,stop,word,*,strict=True,fix=False,no_defer=False,method="witho
             # requested end site, not the first waypoint, owns this span.
             if len(self.route)<=n or self.route[-1] not in (k,"via-"+k):
                 raise ValueError("Synthetic actuator missed its endpoint")
-            body.append((begin,monotonic(),"move",self.route[-1]))
+            # Unlike a physical flight the synthetic base has no motion clock.
+            # Charge the identical interval to the ledger and the verifier.
+            finish=monotonic()
+            self.motion+=finish-begin
+            body.append((begin,finish,"move",self.route[-1]))
         def photograph(self):
             begin=monotonic()
             repeat=any(r["key"]==self.active for r in self.frames.values())

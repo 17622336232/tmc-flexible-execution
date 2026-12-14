@@ -79,7 +79,7 @@ def branch(ep,mode="unchanged",*,charge=True,settings=None):
     reg=read(ep.parent/"registration.json")
     cfg=reg["config"]
     checked=audit(ep,cfg)
-    if not checked["passed"] or ep.name not in ("fixed-separate","flexed","without-history","without-approach"):
+    if not checked["passed"] or ep.name not in ("fixed-separate","flexed","without-history","without-approach","prior-pricing"):
         raise ValueError("Need a sealed and fully delivered scheduling trajectory")
     prior=Path(cfg["history"])
     if digest(prior)!=reg["files"][str(prior)]:
@@ -92,6 +92,9 @@ def branch(ep,mode="unchanged",*,charge=True,settings=None):
     expected=[(v["step"],v.get("site") or v.get("via"))
               for v in lines(ep/"private/robot/scheduler.jsonl")
               if v["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start","common-route-start")]
+    if mode=="unchanged" and ep.name=="prior-pricing":
+        mode="flexed"
+        settings=dict(settings or {},service_envelope=False,three_service=False)
     if mode=="unchanged" and ep.name=="without-approach":
         mode="flexed"
         settings=dict(settings or {},measured_approach=False)

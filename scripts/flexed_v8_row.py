@@ -188,7 +188,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","fixed-separate","without-approach","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release","priority-first","stationary-first"}
+METHODS={"original","common","prior-pricing","fixed-separate","without-approach","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release","priority-first","stationary-first"}
 
 
 def fixture(cfg):
@@ -269,6 +269,9 @@ def controller_run(folder,reg,method):
         # One-bit ablations. All candidate generation, prompt and actual
         # sensing remain those of the same parent procedure.
         run_method=method
+        if method=="prior-pricing":
+            run_method="flexed"
+            controls["policy"].update(service_envelope=False,three_service=False)
         if method=="without-approach":
             run_method="flexed"
             controls["policy"]["measured_approach"]=False

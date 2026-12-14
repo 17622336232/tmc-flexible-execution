@@ -129,7 +129,7 @@ def review(label):
     reg=read(root/"registration.json")
     rows=[]
     for arm in reg["config"]["order"]:
-        if arm not in ("flexed","without-history","fixed-separate","without-approach","without-service-band"):
+        if arm not in ("flexed","without-history","fixed-separate","without-approach","prior-pricing"):
             continue
         ep=root/arm
         raw=audit(ep,reg["config"])
@@ -142,7 +142,8 @@ def review(label):
         # the response is not used. No current task time goes into a quote.
         tries=[]
         for enabled in (False,True):
-            v=branch(ep,"flexed",settings=dict(measured_approach=True,service_envelope=enabled))
+            v=branch(ep,"flexed",settings=dict(measured_approach=True,service_envelope=enabled,
+                            three_service=enabled and bool(reg["config"]["policy"].get("three_service"))))
             tries.append(dict(use_band=enabled,**v))
         cell["tries"]=tries
         from research.flexed_v8.referee import lines
@@ -154,7 +155,8 @@ def review(label):
         if digest(Path(reg["config"]["history"]))!=reg["files"][reg["config"]["history"]]:
             raise ValueError("History not registered")
         old,new=[policy.choose(state,suggest,goals,h,dict(opt,service_envelope=b,
-                  measured_approach=True),"flexed") for b in (False,True)]
+                  three_service=b and bool(opt.get("three_service")),measured_approach=True),"flexed")
+                  for b in (False,True)]
         if (old.get("proof")!=new.get("proof") or "old_extreme_s" in new.get("price",{})
                 and abs(old["price"]["gain_s"]-new["price"]["old_extreme_s"])>1e-6):
             raise ValueError("Old stress or feasible set changed")

@@ -106,3 +106,19 @@ class Unit(TestCase):
             corrupted[n].update(update)
             with self.assertRaises(ValueError):
                 check(corrupted)
+class MeasuredSyntheticMovement(TestCase):
+    def test_preemption_cannot_create_free_motion(self):
+        from unittest.mock import patch
+        from time import sleep
+        from scripts.flexed_v8_turn_boundary import Corridor,check
+        from test_flexed_v8_return_join import history
+        base=Corridor.move
+        def slow(self,site,**kw):
+            if site=="S4":
+                sleep(.004)
+            return base(self,site,**kw)
+        with patch.object(Corridor,"move",slow):
+            for where in ("held-first","move-S4","move-S6"):
+                q=check(history(),where,"urgent",fix=True,reprice=True)
+                self.assertTrue(q["complete"])
+                self.assertEqual(len(q["rejected"]),12)

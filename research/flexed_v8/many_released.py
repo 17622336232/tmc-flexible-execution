@@ -39,6 +39,9 @@ def booking(s,order,opt):
     if any(not isfinite(v) or v<=0 for v in (m,p,a,h,c)):
         return dict(ok=False,why="invalid-parameters")
     count=sum(hops(x,y) for x,y in zip((s.at,)+tuple(order),order))
+    if opt.get("cover_both_tails") and len(order)==3:
+        alternate=(order[0],order[2],order[1])
+        count=max(count,sum(hops(x,y) for x,y in zip((s.at,)+alternate,alternate)))
     sends=len(order)+4
     time=count*(m+c)+h+(p+a+2*c)*sends+2*c
     motion=count*m+h
@@ -352,7 +355,11 @@ def choose(s,suggested,goals,history,opt,mode):
             if proof["ok"] and mode in ("without-history","prefetch"):
                 answer.update(selected=proposal,why="first-local")
             elif proof["ok"] and mode=="flexed":
-                price=estimate(s,suggested,order,history,goals,opt)
+                if opt.get("three_service") and len(order)==3:
+                    from .service_band import three
+                    price=three(s,suggested,order,history,goals,opt)
+                else:
+                    price=estimate(s,suggested,order,history,goals,opt)
                 answer.update(price=price,why=price["why"])
                 if price["why"]=="measured":
                     if price["gain_s"]>opt["margin"]:
