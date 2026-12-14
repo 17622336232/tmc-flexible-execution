@@ -167,3 +167,45 @@ class ConnectionClock(TestCase):
         c=connection(dict(rr,service_phase_seconds={"open":.05,"headers":1.5}),45.)
         self.assertTrue(c["received_headers"])
         self.assertAlmostEqual(c["after_write_s"],.3)
+
+
+class HealthBoundary(TestCase):
+    def test_check_only_if_the_last_position_ended_with_an_interruption(self):
+        from scripts import flexed_v8_mobile_resume as resume
+        with patch.object(resume,"verify_link",return_value={"anonymous_head":401}) as probe:
+            for seq,n in (([],0),([3],7),([1,3],4)):
+                self.assertIsNone(resume.check_before_start(seq,n))
+            probe.assert_not_called()
+            self.assertEqual(resume.check_before_start([1,3],3),{"anonymous_head":401})
+            probe.assert_called_once_with()
+        with patch.object(resume,"verify_link",side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                resume.check_before_start([1],1)
+
+    def test_anonymous_link_requires_timing_and_exact_unauthorized_response(self):
+        from urllib.error import HTTPError
+        from time import monotonic
+        from scripts import flexed_v8_mobile_resume as resume
+        with patch.object(sys,"path",[str(Path("bridge").resolve()),*sys.path]):
+            from uav_bridge import responses_transport as link
+        for code in [401,403,429,503,None,"bad-clock"]:
+            seen=[]
+            def build(handler,clock):
+                def issue(req,timeout):
+                    seen.append((req.method,req.data,req.header_items(),timeout))
+                    if code is None:
+                        raise OSError("offline")
+                    for name in ("connecting","tcp","tls","submitted"):
+                        clock[name]=monotonic()
+                    if code=="bad-clock":
+                        clock.pop("tls")
+                    raise HTTPError(link._ENDPOINT,401 if code=="bad-clock" else code,"denied",{},BytesIO())
+                return SimpleNamespace(open=issue)
+            with patch.object(link,"_timed_https_handler",side_effect=lambda c,d:c["simulation_clock"]),patch(
+                    "urllib.request.build_opener",side_effect=build):
+                if code==401:
+                    self.assertEqual(resume.verify_link()["anonymous_head"],401)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        resume.verify_link()
+            self.assertEqual(seen,[("HEAD",None,[],8)])

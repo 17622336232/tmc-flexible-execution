@@ -92,9 +92,15 @@ def record(root,cfg,blobs):
     phase_marks={}
     approvals=[]
     normalized=lines(root/"private/robot/model_calls.jsonl")
+    connection_timeout=False
     for z in normalized:
         if "service_phase_seconds" in z:
+            from scripts.flexed_v8_service_phases import connection
+            c=connection(z,z["return_monotonic_seconds"]-z["dispatched_monotonic_seconds"])
+            stalled=bool(c and c["last"]=="connecting" and (z.get("error") or {}).get("code")=="timeout")
+            connection_timeout=connection_timeout or stalled
             phase_marks[z["logical_job_attempt"]]=dict(first=z["service_phase_seconds"].get("first_text"),
+                  connecting=stalled,
                   headers=z["service_phase_seconds"].get("headers"),failed=bool(z.get("error")))
     accepted=set()
     authority=False
@@ -182,7 +188,15 @@ def record(root,cfg,blobs):
     checkpoints=[]
     for v in timeline:
         event=v["event"]
-        if event=="packet-stage-landed":
+        if event=="advance" and v["site"].startswith("D"):
+            near=v["site"]
+            shell="S"+near[1:]
+            proof=g["evidence"].get(shell)
+            credited=any(item["key"]==near and item["step"]==v["step"] for item in g["adopted"])
+            if not credited or not proof or proof["returned"]>=v["t"]:
+                continue
+            desc="第 "+near[1:]+" 台在 "+format(proof["returned"]-start,".2f")+" 秒确认有裂纹，等第 "+str(v["step"])+" 问时已出发近拍"
+        elif event=="packet-stage-landed":
             desc="末组等回包时，先到 "+v["via"]+" 正面"
         elif event=="packet-stage-continued":
             desc="收到回包，继续执行 "+v["target"]+" 近拍"
@@ -294,7 +308,8 @@ def record(root,cfg,blobs):
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
                 recovered_call=recovered,
                 reason="超时后补齐，严格未过" if recovered else
-                "模型请求超时" if "timeout" in g["failures"] else
+                "建立连接超时" if connection_timeout else
+                "请求超时" if "timeout" in g["failures"] else
                 "模型连接中断" if "network_error" in g["failures"] else
                 "已用完本趟请求" if "ModelAttemptLimitExceeded" in g["failures"] else
                 "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
@@ -400,7 +415,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <div id="phasehint" class="small"></div><div id="activity"></div><p class="small" id="decision"></p>
 <div class="hgroup"><h2>仿真机载相机画面</h2><div class="small">点图看原图、拍摄和判读时刻。橙色短条代表拍照。</div></div>
 <div id="photos"></div>
-<p class="memo">编号只认确认裂纹后取得的下方近照。图中偶然出现的邻柜没有计入覆盖。已采用按最终报告引用的原片核对。只有实际发出后才计算模型等待。</p>
+<p class="memo">编号只认确认裂纹后取得的下方近照。图中偶然出现的邻柜没有计入覆盖。已采用按最终报告引用的原片核对。计时从请求登记开始，包括连接与传输。连接超时也占一次，不代表服务已收到。</p>
 </section>
 <div class="small">不含仿真启动和起飞。各排对应不同开发版本，不做混合平均。原始图片随本地页面保存，未发布。</div>
 </main>
@@ -422,7 +437,9 @@ function chooseGroup(i){
   by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 趟严格通过，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
   by('cap').textContent='本组失败按 '+page.limit+' 秒计。未通过的实际秒数表示停止时刻。只对严格通过的路线按每问 6 秒重算，结果仅供参考。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
-  for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
+  const focal=page.runs.find(r=>r.key==='flexed'),serial=page.runs.find(r=>r.key==='common');
+  const aligned=focal?.pass_ok&&serial?.pass_ok&&focal.calls===serial.calls&&focal.route.join()===serial.route.join();
+  for(const [id,key] of [['left','flexed'],['right',aligned?'common':page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
     select.replaceChildren(...page.runs.map(v=>new Option(v.name,v.key)));
     select.value=(page.runs.find(v=>v.key===key)||page.runs[id==='left'?0:page.runs.length-1]).key;
@@ -451,12 +468,18 @@ by('resetClock').onclick=()=>{by('clock').value='6';clockEstimate();};
 function compare(){
   clockEstimate();
   const [a,b]=['left','right'].map(id=>page.runs.find(v=>v.key===by(id).value));
-  const delta=x=>(x>=0?'多用 ':'少用 ')+f(Math.abs(x))+' 秒';
+  const delta=x=>Math.abs(x)<.005?'相差不到 0.01 秒':(x>=0?'多用 ':'少用 ')+f(Math.abs(x))+' 秒';
+  const percent=b.seconds>0&&Math.abs(a.seconds-b.seconds)>=.005?'（'+(100*Math.abs(a.seconds-b.seconds)/b.seconds).toFixed(1)+'%）':'';
   const route=r=>r.route.filter(v=>v.startsWith('D')).map(v=>v.slice(1)).join(' → ')||'无';
-  const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。'+(a!==b&&a.pass_ok&&b.pass_ok&&route(a)===route(b)?'两者读号顺序一致，时间差不能归因于读号重排。':'');
+  const order=r=>r.route.filter(x=>x.startsWith('S')||x.startsWith('D')).map(label).join(' → ');
+  const same=a!==b&&a.pass_ok&&b.pass_ok&&a.route.join()===b.route.join()&&a.calls===b.calls;
+  const intro=same?'两趟路线相同，都问了 '+a.calls+' 次。'+a.name+' 模型请求总耗时'+delta(a.service-b.service)+'，与动作重叠的时间'+delta(a.shared-b.shared)+'。':
+    a!==b&&a.pass_ok&&b.pass_ok&&route(a)===route(b)&&order(a)!==order(b)?
+      '读号顺序相同，安排在不同阶段。'+a.name+' 依次查 '+order(a)+'。'+b.name+' 依次查 '+order(b)+'。':
+      a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。';
   by('contrast').textContent=intro+(a===b?'请选两种方法。':!a.pass_ok||!b.pass_ok?
      '至少一趟未严格通过，实际用时单列，不能据此计算配对提速。':
-     a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。');
+     a.name+' 整项'+delta(a.seconds-b.seconds)+percent+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。');
 }
 function choose(x){
   stop();run=x;
@@ -538,7 +561,7 @@ function choose(x){
           q.style.background='linear-gradient(to right,#09695f '+boundary+'%,#196988 '+boundary+'%)';
           q.title+='，发出后 '+f(clock.first)+' 秒出现首段文字';
         }
-        if(clock.failed){q.style.background='#a14624';q.title+=clock.headers==null?'，中止前未收到响应头':'，回复未完成';}
+        if(clock.failed){q.style.background='#a14624';q.title+=clock.connecting?'，建立连接超时，未写出请求':clock.headers==null?'，中止前未收到响应头':'，回复未完成';}
       }
       q.setAttribute('aria-label',q.title);
       if((b-a)/x.seconds>.036)q.textContent=k==='model'?what:what.startsWith('home-leg-')?'返':what;
@@ -568,7 +591,7 @@ function seek(seconds){
   const active=run.model.find(([a,b])=>t>=a&&t<b);
   const note=active&&run.comments[active[3]]?run.comments[active[3]]:run.advance_count?'本回合提前出发 '+run.advance_count+' 次，其中 '+run.advanced+' 张原片进入最终报告。':'';
   const stage=active&&run.phase_marks[active[3]];
-  const info=stage?(stage.first!=null?'首段文字在 '+f(active[0]+stage.first)+' 秒出现，完整请求用时 '+f(active[1]-active[0])+' 秒。':stage.failed&&stage.headers==null?'这次请求中止前未收到响应头。':''):'';
+  const info=stage?(stage.first!=null?'首段文字在 '+f(active[0]+stage.first)+' 秒出现，完整请求用时 '+f(active[1]-active[0])+' 秒。':stage.connecting?'连接未建立，图片没有发出。':stage.failed&&stage.headers==null?'这次请求中止前未收到响应头。':''):'';
   const hit=run.checkpoints.filter(v=>v.at<=t+.0001 && t-v.at<1.75).pop();
   by('decision').textContent=(info+' '+(hit?hit.text:note)).trim();
   let last=-1;run.photos.forEach((p,i)=>{if(p.at<=t+.0001)last=i});

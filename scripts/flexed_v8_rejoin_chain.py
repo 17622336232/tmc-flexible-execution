@@ -35,14 +35,15 @@ class OnPath(Stream):
             data=q["input"]
             station=data["geometry"]["station"]
             feedback=data.get("last_tool_feedback") or {}
-            if (not station.startswith("D") or feedback.get("station")!=station
+            if (not station.startswith(("S","D")) or feedback.get("station")!=station
                     or set(feedback)!={"ok","station","position","yaw"}):
                 continue
             img=data["current_image_id"]
             frame=read(account.check("private/robot/"+img+".json"))
             from research.flexed_v8.mobile import distance
             sensor=dict(feedback["position"],yaw=feedback["yaw"])
-            if (frame["key"]!=station or frame["epoch"]!=self.epoch
+            if (not data["recent_actions"] or data["recent_actions"][-1]["feedback"]!=feedback
+                    or frame["key"]!=station or frame["epoch"]!=self.epoch
                     or frame["sha256"]!=q["image_sha256"][-1] or not close(sensor,self.goals[station])
                     or abs(sensor["yaw"]-frame["yaw"])>.005 or distance(sensor,frame["position"])>.005):
                 raise ValueError("Post-capture odometry is unsupported")

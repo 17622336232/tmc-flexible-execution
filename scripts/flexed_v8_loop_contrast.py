@@ -73,6 +73,46 @@ def held_order_boundary(proposal,journal,request,body):
     return [dict(t=moves[0][0],post_receipt=True)]
 
 
+def await_confirmation(loop,task,choice,data,prior,at,site,signal):
+    """Post-seal timing intervention on an already selected ordinary visit.
+
+    Wait for the actual response. Proceed only if the normal model explicitly
+    orders exactly that destination. Keep the same after-camera sensor read.
+    Never manufacture a grant, an image, a replacement answer or a decision.
+    """
+    robot=loop.robot
+    book=robot.ledger
+    proof=choice.get("proof") or {}
+    old=book.facts
+    if (not at.startswith("S") or not proof.get("ok") or choice.get("inserted")
+            or choice.get("target")!=site or choice.get("selected")=="wait"
+            or not signal.is_set() or task.done() or at in old or site in old
+            or at!=robot.active() or not robot.fresh() or not book.permits(site)
+            or not book.offer or book.offer!=prior.order or not prior.on_owed
+            or book.conflict or book.violations or loop.held
+            or data.get("pending_surveys") or data.get("pending_recheck")):
+        raise ValueError("No pre-authorized single departure")
+    reply=task.result()
+    current=book.facts
+    action=reply.get("action") or {}
+    if (action.get("type")!="move" or action.get("goal")!=site or reply.get("report")
+            or action.get("immediate",False) is not False or set(action)-{"type","goal","immediate"}
+            or at!=robot.active() or not robot.fresh() or not book.permits(site)
+            or not robot.single_leg(site) or book.offer!=prior.order or book.offer!=robot.intent.order
+            or not robot.intent.on_owed or book.conflict or book.violations
+            or set(current)!=(set(old)|{at}) or any(current[k]!=v for k,v in old.items())
+            or book.rows[at]["evidence_image_id"]!=data["current_image_id"]
+            or site not in {x.name for x in book.outstanding}
+            or proof["seconds"]>=robot.execution_deadline_monotonic-monotonic()
+            or proof["motion"]>=robot.motion_limit-robot.flight.motion
+            or proof["sends"]>loop.model.request_budget.limit-loop.model.calls):
+        raise ValueError("The response changed the requested visit or permission")
+    robot.log("confirmed-after-reply",step=loop.step,site=site,origin=at)
+    robot.move(site,single=True)
+    loop.held=robot.observe()
+    return choice
+
+
 def replay(ep,cfg,h,variant,*,held_survey=None):
     method=("without-history" if variant in ("fixed-fewest","fixed-separate")
             else "flexed" if variant=="flexed" else ep.name)
@@ -123,8 +163,17 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
             job.abandon(loop,"no-postponement")
             return None
         return answer(job,loop,reply,before,goal)
+    from research.flexed_v8 import departure
+    actual=departure.advance
+    def single(loop,task,choice,data,prior,at,site,signal):
+        # A lone first item of a multi-item plan can have the same payload
+        # as a singleton. Suppress the action here, never the plan's signal.
+        if hold_s and at.startswith("S"):
+            return None
+        return actual(loop,task,choice,data,prior,at,site,signal)
     row=dict(setting=variant,supported=False)
-    with TemporaryDirectory() as name,patch.object(Booking,"pending",during),patch.object(Booking,"answer",receipt):
+    with TemporaryDirectory() as name,patch.object(Booking,"pending",during),patch.object(
+            Booking,"answer",receipt),patch.object(departure,"advance",single):
         root=Path(name)
         flight=Rejoin(tape,root/"flight",None)
         robot=control.RowRobot(flight,dict(h,leg_span=opt["leg_span"]),settings,root)
@@ -173,13 +222,119 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
                 available_sends=cfg["per_arm"]-at-proof["sends"],
                 available_motion=cfg["motion_budget"]-used-proof["motion"]))
         row.update(calls=tape.calls,path=flight.route,heard=tape.reached,advances=active,balances=reserves,
+            waited=[(x["step"],x["site"]) for x in journal if x["event"]=="confirmed-after-reply"],
             policy=method,choices=[(x["event"],x.get("step"),x.get("selected"),x.get("why"))
                for x in journal if x["event"] in ("survey-choice","released-order","remaining-order","detail-choice","transit-choice","common-route-choice")],
             postponed=[q["site"] for q in journal if q["event"]=="postponed"])
     return row
 
 
-def study(ep,*,fixed=False):
+def release_threshold(agreement,jobs,body):
+    """Optimistic time available for one final joint reply on the same legs.
+
+    Post-seal only. Even allow zero backup exposures and no setup costs.
+    The actual ID station must depend on a front in the final packet.
+    """
+    steps=agreement["actions"]
+    if (not agreement.get("supported") or len(steps)!=4 or len(jobs)!=6
+            or [x["step"] for x in steps]!=[2,3,4,5]
+            or [x["origin"] for x in steps]!=["S1","S2","S3","S4"]
+            or [x["target"] for x in steps[:3]]!=["S2","S3","S4"]
+            or steps[-1]["target"] not in ("D2","D3")):
+        raise ValueError("Not a matched pending-release four-front sequence")
+    sent=jobs[1][0]
+    last=steps[-1]
+    arrival=last["move"]
+    parent=int(last["target"][1:])
+    release=jobs[parent][1]
+    service=jobs[4]
+    if not (sent<release<service[0]<=arrival<service[1]):
+        raise ValueError("No earlier confirmed conditional departure")
+    path=[x for x in body if x[0]>=sent and x[0]<arrival]
+    if ([(k,s) for _,_,k,s in path]!=[(k,s) for s in ("S2","S3","S4") for k in ("move","photo")]
+            or any(not sent<=a<b<=arrival for a,b,*_ in path)
+            or any(a[1]>b[0] for a,b in zip(path,path[1:]))):
+        raise ValueError("Different intermediate body sequence")
+    travel=sum(b-a for a,b,*_ in path)
+    earliest=max(jobs[1][1],sent+travel)
+    return dict(elapsed_until_move=arrival-sent,first_service_s=jobs[1][1]-sent,
+                must_capture_s=travel,threshold_s=arrival-earliest,first_allowed=release,
+                assumed="Measured actions and first query. No setup or spares. Same order and positive. "
+                        "No extra approach, alternate routes, partial grants or answer prediction.")
+
+
+def agreement(ep,cfg,h):
+    """Keep all non-clock inputs identical. Only ordinary confirmed steps.
+
+    Compare command/action order in the full controller and charge actual
+    body intersections plus the recorded gap from landing to shutter. The
+    tiny gap is reported separately. No later booking may exceed a limit.
+    """
+    observed=audit(ep,cfg)
+    if not observed["passed"]:
+        return dict(supported=False,reason="Not a completed arm")
+    first=replay(ep,cfg,h,"unchanged")
+    if not first["supported"]:
+        return dict(supported=False,baseline=first,reason="Cannot reproduce initial task")
+    from research.flexed_v8 import departure
+    with patch.object(departure,"advance",await_confirmation):
+        later=replay(ep,cfg,h,"wait-confirmed")
+    log=lines(ep/"private/robot/scheduler.jsonl")
+    moves=[(e["step"],e["site"]) for e in log if e["event"]=="advance"]
+    expected=[(e["step"],e["site"]) for e in log if e["event"]=="same-destination"]
+    if (not later["supported"] or not moves or moves!=expected or first["advances"]!=moves
+            or later["advances"] or later["waited"]!=moves
+            or any(first[k]!=later[k] for k in ("calls","heard","path","postponed","fields","choices"))):
+        return dict(supported=False,reason="Not the same confirmed visits",baseline=first,after=later)
+    jobs,body,open_action=clock_data(ep)
+    if open_action:
+        raise ValueError("Open physical action")
+    effect=[]
+    for i,target in moves:
+        a,b,_,_=jobs[i-1]
+        bound=jobs[i][0]
+        recorded,=[e for e in log if e["event"]=="advance" and e["step"]==i]
+        if not a<=recorded["t"]<b:
+            raise ValueError("The departure was not scheduled during the service")
+        receipts=[v for v in log if v["event"]=="receipt" and v["call"]==i]
+        if len(receipts)!=1 or not b<=receipts[0]["t"]<=bound:
+            raise ValueError("Missing answer boundary")
+        actions=[v for v in body if a<=v[0]<bound]
+        if not (len(actions)==2 and actions[0][2:]==("move",target)
+                and actions[1][2:]==("photo",target)):
+            raise ValueError("Expected one direct movement and exposure")
+        (l,r,_,_),(p,s,_,_)=actions
+        if not recorded["t"]<=l<b or not l<r<=p<s<=bound:
+            raise ValueError("Departure-approval time mismatch")
+        overlap=min(r,b)-l+max(0.,min(b,s)-p)
+        effect.append(dict(step=i,target=target,origin=recorded["origin"],sent=a,ready=b,
+             move=l,arrival=r,shutter=p,exposed=s,overlap_s=overlap,charge_s=min(b,s)-l,
+             blocked_if_held_s=b-l))
+    used=sum(r["overlap_s"] for r in effect)
+    cost=sum(r["charge_s"] for r in effect)
+    paid=0
+    balances=[]
+    for proof in later["balances"]:
+        penalty=sum(v["charge_s"] for v in effect if v["step"]<proof["step"])
+        if proof["event"]=="selection":
+            own=[v for v in effect if v["step"]==proof["step"]]
+            if own:
+                penalty+=own[0]["ready"]-proof["t"]
+                paid+=1
+        slack=proof["slack_s"]-penalty-cfg["policy"]["compute_ms"]/1000.
+        balances.append(dict(proof,after_s=slack))
+    if (paid!=len(moves) or abs(used-observed["overlap_s"])>1.e-5
+        or observed["elapsed_s"]+cost>=cfg["deadline"] or
+        any(t["available_sends"]<0 or t["available_motion"]<=0 or t["after_s"]<=0 for t in balances)):
+        raise ValueError("An overlap or resource bound is not accounted for")
+    return dict(supported=True,group=ep.parent.name,arm=ep.name,seal=digest(ep/"digests.json"),
+        baseline=first,after=later,balances=balances,actions=effect,body_overlap_s=used,
+        camera_gap_s=cost-used,elapsed_s=observed["elapsed_s"],held_s=observed["elapsed_s"]+cost,
+        limit="Signed nonclock dialogue, frozen odometry, actions, response and residual setup durations. "
+              "Only when every nominated move is confirmed by the actual answer. Not a new run.")
+
+
+def study(ep,*,fixed=False,confirmed=False):
     reg=read(ep.parent/"registration.json")
     cfg=reg["config"]
     history=Path(cfg["history"])
@@ -192,6 +347,20 @@ def study(ep,*,fixed=False):
     h=read(history)
     if any(str(ep.parent)+"/" in k for k in h["sources"]):
         raise ValueError("Mixed observation times")
+    if confirmed:
+        if fixed:
+            raise ValueError("Different comparisons")
+        out=agreement(ep,cfg,h)
+        if out["supported"] and cfg["count"]==4:
+            try:
+                bound=release_threshold(out,*clock_data(ep)[:2])
+            except ValueError as err:
+                out.update(conditional_unavailable=str(err))
+            else:
+                terminals=[v["duration"] for v in h["terminal_triples"] if v["ok"] and v["terminal"]]
+                bound.update(earlier_six_count=len(terminals),earlier_six_min_s=min(terminals,default=None))
+                out.update(conditional=bound)
+        return out
     modes=("unchanged","fixed-separate","fixed-fewest") if fixed else MODES
     results=[replay(ep,cfg,h,v) for v in modes]
     q,body,_=clock_data(ep)
@@ -278,9 +447,18 @@ if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
     p.add_argument("groups",nargs="+")
     p.add_argument("--fixed-controls",action="store_true")
+    p.add_argument("--confirm-first",action="store_true")
     p.add_argument("--arm",choices=("flexed","early-group","without-history"),default="flexed")
     p.add_argument("--out",type=Path,required=True)
     a=p.parse_args()
+    if a.confirm_first:
+        if a.fixed_controls:
+            p.error("Choose one intervention")
+        output=[study(BASE/k/a.arm,confirmed=True) for k in a.groups]
+        write(a.out,dict(program=digest(Path(__file__)),groups=output))
+        for name,g in zip(a.groups,output):
+            print(name,g.get("supported"),g.get("reason"),g.get("body_overlap_s"),g.get("held_s"))
+        raise SystemExit
     output=[study(BASE/k/a.arm,fixed=a.fixed_controls) for k in a.groups]
     write(a.out,dict(program=digest(Path(__file__)),groups=output,
            scope=("Exact nonclock request, answer, movement, early work, evidence and report only. "

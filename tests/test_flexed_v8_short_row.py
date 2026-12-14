@@ -163,3 +163,68 @@ class RoleTransfer(TestCase):
         for edit in (dict(count=6),dict(widths=[1,1,3]),dict(duration=[6.,float("nan")])):
             with self.assertRaises(ValueError):
                 terminal_roles([dict(rows[1],**edit)])
+
+
+class ConfirmedDeparture(TestCase):
+    def simulate(self,change=None):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock
+        from scripts.flexed_v8_loop_contrast import await_confirmation
+        old=dict(S1=False,S2=True,S3=False)
+        intent=NS(order=("S1","S2","S3","S4"),on_owed=True)
+        book=NS(facts=old,rows={},permits=lambda k:book.facts["S2"],offer=intent.order,
+                outstanding=[NS(name="D2")],violations=[],conflict=[])
+        seq=[]
+        r=NS(active=lambda:"S4",ledger=book,flight=NS(motion=10.),single_leg=lambda k:True,
+             fresh=lambda:True,intent=intent,execution_deadline_monotonic=float('inf'),motion_limit=240.,
+             move=lambda site,single:seq.append(("move",site)),observe=lambda:seq.append(("photo","D2")),
+             log=Mock())
+        loop=NS(robot=r,held=None,step=5,model=NS(request_budget=NS(limit=14),calls=5))
+        choice=dict(proof=dict(ok=True,seconds=200.,motion=70.,sends=4),selected="defer",target="D2")
+        def finish():
+            seq.append(("answer","S4"))
+            book.facts=dict(old,S4=False)
+            book.rows["S4"]=dict(evidence_image_id="onboard")
+            result=dict(action=dict(type="move",goal="D2"))
+            if change:
+                change(loop,result)
+            return result
+        task=NS(done=lambda:False,result=finish)
+        try:
+            await_confirmation(loop,task,choice,dict(current_image_id="onboard"),intent,
+                               "S4","D2",NS(is_set=lambda:True))
+        finally:
+            self.assertEqual(seq,[("answer","S4")] if change else
+                    [("answer","S4"),("move","D2"),("photo","D2")])
+
+    def test_motion_requires_confirmation_and_fresh_retained_permissions(self):
+        self.simulate()
+        for change in (lambda l,a:a["action"].update(goal="D1"),
+                       lambda l,a:a["action"].update(immediate=True),
+                       lambda l,a:l.robot.ledger.rows["S4"].update(evidence_image_id="other"),
+                       lambda l,a:l.robot.ledger.facts.update(S2=False),
+                       lambda l,a:l.robot.ledger.facts.update(D2="premature"),
+                       lambda l,a:setattr(l.robot.ledger,"offer",()),
+                       lambda l,a:setattr(l.robot.intent,"on_owed",False),
+                       lambda l,a:setattr(l.model,"calls",13),
+                       lambda l,a:setattr(l.robot.flight,"motion",175.)):
+            with self.assertRaises(ValueError):
+                self.simulate(change)
+
+    def test_release_bound_never_prices_unobserved_outputs(self):
+        from scripts.flexed_v8_loop_contrast import release_threshold
+        jobs=[(6*i,6*i+5.,"model",i+1) for i in range(6)]
+        body=[]
+        for j in range(3):
+            t=6+6*j
+            site="S"+str(j+2)
+            body.extend([(t,t+3,"move",site),(t+3,t+4,"photo",site)])
+        def bound(key,when,trace=body):
+            visits=[dict(step=j+2,origin="S"+str(j+1),target=k,move=when)
+                    for j,k in enumerate(["S2","S3","S4",key])]
+            return release_threshold(dict(supported=True,actions=visits),jobs,trace)
+        self.assertEqual(bound("D2",24.5)["threshold_s"],6.5)
+        for bad in (("D1",24.5),("D4",24.5),("D3",20.),("D2",24.5,body[:-1]),
+                    ("D2",24.5,body+[(23.,24.,"photo","S4")])):
+            with self.assertRaises(ValueError):
+                bound(*bad)

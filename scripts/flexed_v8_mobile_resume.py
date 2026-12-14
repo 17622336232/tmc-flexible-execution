@@ -138,22 +138,45 @@ def verify_link():
     """Anonymous reachability only. The worker separately checks the original plan."""
     from urllib.request import Request, build_opener, HTTPRedirectHandler
     from urllib.error import HTTPError
-    from uav_bridge.responses_transport import _ENDPOINT
+    from threading import Event
+    from time import monotonic
+    from uav_bridge.responses_transport import _ENDPOINT,_timed_https_handler
     if _ENDPOINT!="https://api.openai.com/v1/responses":
         raise ValueError("Unexpected destination")
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self,*args):
             return None
+    start=monotonic()
+    marks={}
+    control=dict(cancelled=Event(),simulation_clock=marks)
+    handler=_timed_https_handler(control,start+8)
     try:
-        with build_opener(NoRedirect()).open(Request(_ENDPOINT,method="HEAD"),timeout=8):
+        with build_opener(NoRedirect(),handler).open(Request(_ENDPOINT,method="HEAD"),timeout=8):
             pass
     except HTTPError as exc:
-        # Deliberately no credentials, images or prompt. Only the expected
-        # anonymous response proves the link here. This cannot prove quota.
-        if exc.code==401:
-            return dict(anonymous_head=exc.code)
-        raise
-    raise RuntimeError("Unexpected unauthenticated response")
+        # An anonymous response tests this route only, not model availability.
+        exc.close()
+        duration=monotonic()-start
+        keys=("connecting","tcp","tls","submitted")
+        if (exc.code==401 and set(marks)==set(keys) and duration<=8.
+                and start<=marks["connecting"]<=marks["tcp"]<=marks["tls"]<=marks["submitted"]<=start+duration):
+            return dict(anonymous_head=exc.code,elapsed_s=duration,
+                        connection_s={k:marks[k]-start for k in keys})
+    except OSError:
+        pass
+    raise RuntimeError("Anonymous link did not complete. No arm or model request started.")
+
+
+def check_before_start(positions,used):
+    """Check the link only at a new interruption boundary, never retry.
+
+    Once a later position has already produced a clean result, a past
+    issue alone cannot trigger another check. For recovered replans keep
+    the pre-existing protection against a final interruption.
+    """
+    if positions and positions[-1]==used:
+        return verify_link()
+    return None
 
 
 def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
@@ -239,16 +262,12 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
         ok=admissible(positions,review,key) if positions else bool(exhausted)
         if (not ok or (exhausted or replanned) and review!=key or used+cfg["per_arm"]>cfg["max_sends"]):
             raise ValueError("Unreviewed seals, adjacent outages or exhausted budget")
-        health=None
         if disconnects:
             if not reviewed_disconnect or review!=key or len(disconnects)!=1 or len(positions)>2:
                 raise RuntimeError("Independent terminal connection loss requires explicit prefix review")
-            if positions[-1]==used:
-                health=verify_link()
         elif reviewed_disconnect:
             raise ValueError("Unexpected connection review")
-        if replanned and positions and positions[-1]==used and not health:
-            health=verify_link()
+        health=check_before_start(positions,used)
         ep=directory/new
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(manifest),parent=os.getpid(),

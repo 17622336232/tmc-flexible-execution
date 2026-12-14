@@ -145,6 +145,92 @@ def sensitivity(c,opt,rows,w,first,last,pooled,outage):
                 shared_s=min(quotes.values()),conditions=quotes)
 
 
+def last_release_cut(ep,cfg):
+    """Stop at the first close-up. An unanswered ID is never imputed."""
+    from scripts.flexed_v8_mobile_analysis import audit,clock_data
+    from scripts.flexed_v8_packet_replay import verified
+    check=verified(ep)
+    metrics=audit(ep,cfg)
+    if cfg["count"]!=5:
+        raise ValueError('Unexpected survey length')
+    if read(check("start.json"))["registration"]!=digest(ep.parent/"registration.json"):
+        raise ValueError("Unregistered run")
+    jobs,body,open_body=clock_data(ep)
+    questions=lines(check("private/robot/model_calls.jsonl"))
+    journal=lines(check("private/robot/scheduler.jsonl"))
+    first=next(b for a,b,kind,k in body if k==ORDER[0] and kind=="photo")
+    closeup=next((a,b,k) for a,b,kind,k in body if k.startswith("D") and kind=="photo")
+    target=closeup[2]
+    call=next(i for a,b,_,i in jobs if a>=closeup[1])
+    rows=questions[1:call-1]
+    packets=[]
+    known={}
+    for i,r in enumerate(rows,2):
+        # Use fields actually shown in the request, then require all their
+        # original attachment records, individual answers and receipt times.
+        data=r["input"]
+        displayed=exposures(check,r)
+        fields=data.get("pending_surveys") or [dict(station=data["geometry"]["station"],
+                                                      image_id=data["current_image_id"])]
+        accepted,=[x for x in journal if x["event"]=="receipt" and x["call"]==i]
+        if (r.get("error") or accepted["conflict"] or accepted["violations"]
+                or not first<=r["dispatched_monotonic_seconds"]<r["return_monotonic_seconds"]<=accepted["t"]
+                or set(accepted["accepted"])!={v["station"] for v in fields}):
+            raise ValueError("Not a clean front receipt")
+        packets.append(len(fields))
+        for item in fields:
+            site=item["station"]
+            photo=item["image_id"]
+            if site in known or displayed[photo]["key"]!=site:
+                raise ValueError("Repeated or mismatched exterior")
+            value,=[z["facts"]["cracked"] for z in r["output"]["records"]
+                    if z["object_id"]==site and z["evidence_image_id"]==photo]
+            if type(value) is not bool:
+                raise ValueError("Unknown exterior")
+            known[site]=value
+    q=questions[call-1]
+    label=q["input"]["current_image_id"]
+    frame=exposures(check,q)[label]
+    last=rows[-1]
+    sent=last["dispatched_monotonic_seconds"]
+    back=last["return_monotonic_seconds"]
+    path=[(a,b,k,x) for a,b,k,x in body if a>=first and b<=closeup[1]]
+    nominal=[("photo","S1")]+[(kind,x) for x in ORDER[1:] for kind in ("move","photo","photo")]
+    nominal.extend([("move",target),("photo",target)])
+    if (open_body or len(jobs)!=len(questions) or tuple(known)!=ORDER
+            or [k for k in known if known[k]]!=["S"+target[1:]] or accepted["remaining"]!=[target]
+            or frame["key"]!=target or [(k,x) for _,_,k,x in path]!=nominal
+            or not path[-2][1]<=frame["camera_begin"]<=closeup[0]<=frame["received"]<=closeup[1]
+            or not sent<=path[-3][0]<path[-3][1]<=back<=accepted["t"]<=path[-2][0]
+            or any(r["return_monotonic_seconds"]>path[-4][1] for r in rows[:-1])):
+        raise ValueError("No common front-completion and close-up cut")
+    # Every earlier service ended before the last front image and the
+    # spare at the last station is wholly hidden in its own service.
+    # This subtracts active body measures, not all flight elapsed time.
+    body_s=sum(b-a for a,b,_,_ in path)
+    cost=sum(b-a for a,b,_,_ in path[:-3]+path[-2:])
+    return dict(arm=ep.name,passed=metrics["passed"],seal=digest(ep/"digests.json"),
+                answered_id=not bool(q.get("error")),target=target,widths=packets,
+                elapsed=closeup[1]-first,before_last=sent-first,last_service=back-sent,
+                receipt_to_capture=closeup[1]-back,body_s=body_s,visible_body_s=cost,
+                residue=closeup[1]-first-(back-sent)-cost)
+
+
+def five_prefix():
+    folder=BASE/"row-dev21"
+    reg=folder/"registration.json"
+    cfg=read(reg)["config"]
+    fixed,early=(last_release_cut(folder/k,cfg) for k in ("without-history","early-group"))
+    if fixed["target"]!=early["target"] or fixed["answered_id"] or not early["answered_id"]:
+        raise ValueError("Check the common pre-read boundary")
+    raw=fixed["elapsed"]-early["elapsed"]
+    equal=raw-fixed["last_service"]+early["last_service"]
+    return dict(rows=[fixed,early],registration=digest(reg),source=digest(Path(__file__)),sends=0,
+                saved=raw,same_last=equal,same_last_and_visible_body=equal-fixed["visible_body_s"]+early["visible_body_s"],
+                scope="Prefix through close-up capture only. Durations depend on question width. "
+                      "Residue removes visible body time and terminal service, not a new simulation.")
+
+
 def evaluate():
     config=Path("config/flexed_v8_mobile_21.json")
     cfg=read(config)
@@ -187,7 +273,14 @@ def evaluate():
 if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--five-prefix",action="store_true")
     arg=p.parse_args()
+    if arg.five_prefix:
+        result=five_prefix()
+        write(arg.out,result)
+        for k in ("saved","same_last","same_last_and_visible_body"):
+            print(k,result[k])
+        raise SystemExit
     result=evaluate()
     write(arg.out,result)
     print(result["clocks"],result["risk_to_erase"])
