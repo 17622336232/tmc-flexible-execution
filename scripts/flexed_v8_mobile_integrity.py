@@ -451,7 +451,7 @@ def timing_and_adoption(ep,cfg,g):
         raise ValueError("Incomplete decision overhead")
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"]=="packet-stage-choice")
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]
@@ -571,14 +571,25 @@ def timing_and_adoption(ep,cfg,g):
                forecast=None if staged else picked.get("value",{}).get("gain_s"),status=(q.get("error") or {}).get("code","complete")))
     details=[]
     for ev in journal:
-        if ev["event"]!="detail-input":
+        reused=ev["event"]=="attached-scan" and ev.get("why")=="bound"
+        if ev["event"]!="detail-input" and not reused:
             continue
         step=ev["step"]
-        pick=next(v for v in journal if v["event"]=="detail-choice" and v["step"]==step)
-        begin=next(v for v in journal if v["event"]=="collect-detail-before-send" and v["step"]==step)
+        if reused:
+            grant=next(v for v in journal if v["event"]=="work-update" and v["call"]==step-1)
+            if (not cfg["policy"].get("bind_attached_pair") or not grant["on_order"] or not grant["on_owed"]
+                    or ev["proof"].get("repairs")!=3 or ev["proof"].get("sends")!=5):
+                raise ValueError("No support for already held pair")
+            fields=ev["pair"]
+            pick=dict(ev,selected="combine")
+            begin=dict(origin=ev["target"],site=ev["at"],t=ev["t"])
+        else:
+            fields=ev["fields"]
+            pick=next(v for v in journal if v["event"]=="detail-choice" and v["step"]==step)
+            begin=next(v for v in journal if v["event"]=="collect-detail-before-send" and v["step"]==step)
         prev=receipts[step-1]
-        targets=[r["station"] for r in ev["fields"]]
-        ids=[v["image_id"] for v in ev["fields"]]
+        targets=[r["station"] for r in fields]
+        ids=[v["image_id"] for v in fields]
         if (not pick["proof"]["ok"] or pick["selected"]!="combine" or prev["t"]>pick["t"]
                 or pick["t"]>begin["t"] or begin["t"]>ev["t"] or set(targets)-set(prev["remaining"])
                 or any(k.startswith("S") for k in prev["remaining"])
@@ -590,7 +601,7 @@ def timing_and_adoption(ep,cfg,g):
             continue
         q=calls[step-1]
         a,b=timings[step]
-        if q["input"].get("pending_details")!=ev["fields"] or ev["t"]>a:
+        if q["input"].get("pending_details")!=fields or ev["t"]>a:
             raise ValueError("Missing detail sources")
         proof=[]
         for site,pic,exposure in zip(targets,ids,ev["exposures"]):
@@ -604,14 +615,16 @@ def timing_and_adoption(ep,cfg,g):
                     or frame["sha256"] not in q["image_sha256"]):
                 raise ValueError("Close-up before positive release")
             proof.append(frame)
-        if proof[0]["received"]>pick["t"] or proof[1]["camera_begin"]<begin["t"]:
+        if (proof[0]["received"]>pick["t"] or (not reused and proof[1]["camera_begin"]<begin["t"]) or
+                (reused and (proof[1]["received"]>pick["t"] or proof[0]["received"]>=proof[1]["camera_begin"]
+                 or [p["sha256"] for p in proof]!=q["image_sha256"][1:]))):
             raise ValueError("Reordered detail evidence")
         accepted=[k for k in targets if k in receipts.get(step,{}).get("accepted",())]
         cited=[k for k,pic in zip(targets,ids) if g["evidence"].get(k,{}).get("source")==pic
                and g["evidence"][k]["call"]==step]
         if set(cited)-set(accepted):
             raise ValueError("Unsupported paired ID")
-        details.append(dict(step=step,fields=targets,answered=accepted,in_report=cited,
+        details.append(dict(step=step,fields=targets,answered=accepted,in_report=cited,reused=reused,
                             both_delivered=len(cited)==2 and g["strict"],seconds=b-a))
     transits=verify_transits(journal,timings,body,g,receipts)
     credited=sum(q["overlap_s"] for q in transits if q["delivered"])

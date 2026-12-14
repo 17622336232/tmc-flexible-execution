@@ -246,11 +246,13 @@ class DetailContinuation:
         self.misses=3
         self.active=None
         self.blocked=False
+        self.attached_grant=None
 
     def clear(self):
         self.book=()
         self.debt=()
         self.active=None
+        self.attached_grant=None
 
     def consider(self,loop):
         from hashlib import sha256
@@ -321,15 +323,31 @@ class DetailContinuation:
                        exposures=[first["exposure"],second["exposure"]])
         return amended,attached,loop.system+NOTICE
 
-    def receipt(self,loop,reply,prior_offer,at):
+    def receipt(self,loop,reply,prior_offer,at,*,attached=()):
         """Never infer a missing identifier. Stop speculative travel until repaired."""
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
             self.clear()
             return reply
         action=reply["action"]
         self.blocked=bool(action.get("immediate") is True)
-        if self.active:
-            expected=(self.active[0]["key"],self.active[2]["key"])
+        if attached:
+            grant=loop.robot.intent
+            if (not grant.on_order or not grant.on_owed or grant.order!=prior_offer
+                    or len(attached)!=2 or len(set(attached))!=2 or attached[1]!=at):
+                self.clear()
+                return reply
+            self.attached_grant=grant
+        if (self.attached_grant is not None
+                and (self.attached_grant!=loop.robot.intent or reply.get("report")
+                     or action.get("type") not in ("record","move")
+                     or action.get("immediate",False) is not False
+                     or action.get("type")=="record" and set(action)!={"type"})):
+            # Cancellation never settles or revokes the underlying facts.
+            # Stop automatic repair and give the original action back.
+            self.clear()
+            return reply
+        if self.active or attached:
+            expected=attached or (self.active[0]["key"],self.active[2]["key"])
             self.debt=tuple(k for k in reversed(expected) if k not in loop.ledger.facts)
             self.misses-=len(self.debt)
             loop.robot.log("detail-receipt",step=loop.step,accepted=[k for k in expected if k not in self.debt],
@@ -339,6 +357,8 @@ class DetailContinuation:
             if at not in loop.ledger.facts:
                 self.misses-=1
             self.debt=tuple(k for k in self.debt if k not in loop.ledger.facts)
+        if not self.debt:
+            self.attached_grant=None
         if (self.blocked or prior_offer!=loop.ledger.offer or loop.ledger.violations or
                 loop.ledger.conflict or not loop.robot.fresh() or self.misses<0):
             self.clear()

@@ -153,6 +153,7 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             spares=sum(v["event"]=="sweep-spare" for v in log),
             rejections=[v.get("reason") for v in log if v["event"] in ("sweep-cancel","sweep-rejected")],
             deferred=[v["site"] for v in log if v["event"]=="postponed"],
+            attached=[v for v in log if v["event"].startswith("attached-")],
             checks=[v["compute_s"]*1000 for v in log if "compute_s" in v],
             exhausted=actor.calls==cfg["per_arm"] and not done)
 

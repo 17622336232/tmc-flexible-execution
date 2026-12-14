@@ -95,10 +95,44 @@ def one(root,mode,reg):
              clean_robot_effort="medium",clean_development_cracks=reg["fixture"])
 
 
+def series(reg,prepare=False):
+    """Retain the first launch timeout, never restart an actual flight."""
+    manifest=ROOT/"registration.json"
+    original=read(manifest)
+    if reg==original:
+        return {k:k for k in ARMS}
+    old="71bb1f7a6f93473de0b5ac1834fab6f897015b77c0d099e623fedccd2a9a9069"
+    sources={**reg["source"],str(Path(__file__)):old}
+    if original!={**reg,"source":sources}:
+        raise ValueError("Changed source or fixture")
+    failed=ROOT/"repeat"
+    raw=failed/"private"
+    logs=lines(raw/"events.jsonl")
+    reason="ROS / RGB / LiDAR / external RGB not ready within startup timeout"
+    if ((failed/"measurement.json").exists() or (raw/"robot").exists()
+            or read(failed/"result.json").get("execution_completed") is not False
+            or not logs or logs[0]["event"]!="episode_error" or logs[0]["message"]!=reason
+            or any(r["event"] not in ("episode_error","episode_teardown_started","cleanup_error") for r in logs)
+            or not read(ROOT/"hold/measurement.json")["complete"]):
+        raise ValueError("Not the pre-flight initialization issue")
+    f=ROOT/"isolation.json"
+    fixes=dict(prior=digest(manifest),revised=reg,finished=digest(ROOT/"hold/measurement.json"),
+        previous=digest(failed/"result.json"),failure=digest(raw/"events.jsonl"),
+        correction="One isolated process per measurement. No resumed camera or task position.")
+    if not f.exists() and prepare:
+        if (ROOT/"repeat-isolated").exists() or (ROOT/"omitted").exists():
+            raise ValueError("Unexpected start before registration")
+        write(f,fixes)
+    if read(f)!=fixes:
+        raise ValueError("Changed launch accounting")
+    return dict(hold="hold",repeat="repeat-isolated",omitted="omitted")
+
+
 def summary(reg):
+    paths=series(reg)
     rows={}
     for name in ARMS:
-        p=ROOT/name
+        p=ROOT/paths[name]
         rec=read(p/"measurement.json")
         d=p/"private/robot"
         f=d/"flight.jsonl"
@@ -147,10 +181,9 @@ def main():
             write(path,r)
             print(digest(path),r["timer"],r["prefix"])
             return
-        if read(path)!=r:
-            raise ValueError("Changed calibration")
+        paths=series(r,prepare=args.mode=="next")
         for a in ARMS:
-            ep=ROOT/a
+            ep=ROOT/paths[a]
             if ep.exists():
                 if not (ep/"measurement.json").is_file() or not read(ep/"measurement.json")["complete"]:
                     raise ValueError("Retain incomplete intervention")
@@ -158,10 +191,15 @@ def main():
             if args.mode!="next":
                 raise ValueError("Not complete")
             one(ep,a,r)
+            if not (ep/"measurement.json").is_file():
+                raise ValueError("Retain startup failure and simulator logs")
             result=read(ep/"measurement.json")
             print(result,flush=True)
             if not result["complete"]:
                 raise ValueError("Retain incomplete observation")
+            # The next ROS master requires a fresh adapter process.
+            if a!=ARMS[-1]:
+                return
         out=summary(r)
         if args.mode=="next":
             write(ROOT/"summary.json",out)

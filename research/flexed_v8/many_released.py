@@ -175,7 +175,7 @@ def forecast_credits(s,order,opt):
 
 
 
-def estimate(s,suggested,order,history,goals,opt):
+def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
     """Require a gain against the most favorable ordering after GPT's choice.
 
     Evaluate a new one-step suggestion, not a forced rest of the mission.
@@ -189,11 +189,26 @@ def estimate(s,suggested,order,history,goals,opt):
     def path(seq):
         return [edge(a,b) for a,b in zip((s.at,)+seq,seq+("H",))]
     trial=path(tuple(order))
-    if any(not q or q[1] is None for q in trial):
-        return dict(why="unsupported-movement")
+    missing=[]
+    transfers=[]
+    for i,(x,y) in enumerate(zip((s.at,)+tuple(order),tuple(order)+("H",))):
+        if trial[i] and trial[i][1] is not None:
+            continue
+        item=None
+        if (trial[i] and opt.get("transfer_motion") and x.startswith("D") and y.startswith("D")):
+            from .leg_transfer import estimate as price_missing
+            item=price_missing(x,y,s.order,goals,history,opt)
+        if item is not None and item["stress_s"] is not None and item["stress_s"]>=trial[i][0]:
+            # The reference still has its previous favorable lower bound.
+            trial[i]=(trial[i][0],item["stress_s"],False)
+            transfers.append(item)
+        else:
+            missing.append(x+">"+y)
+    if missing:
+        return dict(why="unsupported-movement",missing=missing,transfers=transfers)
     if not trial[0][2]:
         return dict(why="not-local")
-    credits=forecast_credits(s,order,opt)
+    credits=tuple(v and i not in withhold for i,v in enumerate(forecast_credits(s,order,opt)))
     best={}
     count=0
     # A pending two-bay jump can require a map-specific detour. Favor
@@ -232,6 +247,11 @@ def estimate(s,suggested,order,history,goals,opt):
     fee=(1+len(order))*opt["compute_ms"]/1000.
     cases={k:retained*v[0]-fee for k,v in best.items()}
     robust=min(("slot_blocked","identity_blocked"),key=cases.get)
+    guarded=cases[robust]
+    # A transferred edge is supported by other places, not the target.
+    # Refuse to change the first instruction on speculative overlap alone.
+    if transfers:
+        robust=min(("slot_serial","identity_serial"),key=cases.get)
     gross=cases[robust]
     extra=opt.get("ordering_extra_risk",0.)
     if not isfinite(extra) or not 0<=extra<=1:
@@ -239,6 +259,7 @@ def estimate(s,suggested,order,history,goals,opt):
     return dict(why="measured",gain_s=gross-extra*s.remaining,extra_risk=extra,
           serial_s=min(cases[k+"_serial"] for k in ("slot","identity")),
           sensitivities=cases,pricing_rule=robust,unconfirmed_jumps=long_legs,
+          transfers=transfers,conditional_gain_s=guarded-extra*s.remaining,
           planned=order,credit_checks=credits,suggested_first=suggested,
           optimistic_reference=best[robust][1],trials=count,clock=clocks,
           raw_difference_s=best[robust][0],retained=retained,failed=failed,

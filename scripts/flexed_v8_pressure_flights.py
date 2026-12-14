@@ -61,10 +61,19 @@ def pairs(ep,cfg):
         code=(r.get("error") or {}).get("code")
         if code not in (None,"timeout","network_error"):
             raise ValueError("No calibration on a service-access failure")
-        pick,=[e for e in journal if e["event"]=="detail-choice" and e["step"]==i]
-        pending=pick["pending"]
+        pick,=[e for e in journal if (e["event"]=="detail-choice" or
+                e["event"]=="attached-scan" and e.get("why")=="bound") and e["step"]==i]
+        if pick["event"]=="attached-scan":
+            if (not cfg["policy"].get("bind_attached_pair") or pick["pair"]!=fields
+                    or pick["proof"].get("repairs")!=3 or pick["proof"].get("sends")!=5):
+                raise ValueError("Unapproved existing-photo pair")
+            pending=[pick["target"],pick["at"]]
+            selected="combine"
+        else:
+            pending=pick["pending"]
+            selected=pick["selected"]
         if (len(fields)!=2 or len(r["image_sha256"])!=3 or not pick["proof"]["ok"]
-                or pick["selected"]!="combine" or len(set(pending))!=len(pending)
+                or selected!="combine" or len(set(pending))!=len(pending)
                 or pending[:2]!=[f["station"] for f in fields]
                 or {f["field"] for f in fields}!={"asset_id"}
                 or set(before[i-1]["remaining"])!=set(pending)

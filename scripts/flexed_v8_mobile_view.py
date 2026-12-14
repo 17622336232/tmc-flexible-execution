@@ -114,6 +114,10 @@ def record(root,cfg,blobs):
             comments[step]="等最后一台的判断时先去 "+e["via"]+"，回包后继续查 "+e["target"]
         elif e["event"]=="survey-transfer-restore":
             comments[step]="回包改变了下一步，已退回 "+e["at"]
+        elif e["event"]=="attached-scan" and e.get("why")=="bound":
+            comments[step]="核对已取得的两个编号近拍，在本问明确标记两项"
+        elif e["event"]=="selection" and e.get("why")=="await-attached-fields":
+            comments[step]="本问已附两份获准近拍，等答复后再决定是否补查"
         elif e["event"]=="intervening-adopt":
             comments[step]="等 "+e["origin"]+" 的回包时先查已获许可的 "+e["site"]+"，保留其余读号"
         elif e["event"]=="intervening-restored":
@@ -127,7 +131,8 @@ def record(root,cfg,blobs):
     missing=[k[8:] for k in g["failures"] if k.startswith("missing:")]
     summary_loss=bool(missing and all(k in accepted for k in missing) and g["return_home"])
     unsupported=any(v.startswith("unsupported:") for v in g["failures"])
-    requested={v["step"] for v in timeline if v["event"] in ("paired-input","detail-input")}
+    requested={v["step"] for v in timeline if v["event"] in ("paired-input","detail-input") or
+               v["event"]=="attached-scan" and v.get("why")=="bound"}
     credited={}
     for field,proof in g["evidence"].items():
         credited.setdefault(proof["call"],[]).append(field)

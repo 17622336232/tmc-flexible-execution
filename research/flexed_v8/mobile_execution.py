@@ -805,6 +805,10 @@ class Loop:
             prompt+=("\n上一项编号漏答，pending_recheck 中是离开前在已获准近拍位重新实拍的历史照片。"
                      "请使用它的图号单独补读该编号。末图是当前位置，保持未完成的工作。"
                      "还需在当前位置继续时选择 record。无法确认时不要填值。")
+        attached=None
+        if self.options.get("bind_attached_pair") and not paired and not self.ids.active:
+            from .pending_evidence import prepare
+            data,images,prompt,attached=prepare(self,model,data,images,prompt)
         # The current evidence is frozen before making any motion decision.
         if self.recovery_due in self.ledger.facts:
             self.recovery_due=None
@@ -917,6 +921,9 @@ class Loop:
                             from .packet_stage import preserve_reverse
                             if preserve_reverse(state):
                                 selection=dict(selection,selected="wait",why="preserve-return-witness",target=None)
+                        if attached and not paired and not rescue:
+                            from .pending_evidence import consider
+                            selection=consider(self,state,selection,prior,f,attached)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if (self.options.get("survey_transit") and not paired and not rescue and not f.done()
@@ -982,9 +989,19 @@ class Loop:
         if survey_move:
             from .pending_survey import settle
             settle(self,survey_move,reply,data["current_image_id"],prior)
+        repair_pair=()
+        if attached:
+            accepted=[k for k in (attached["target"],at) if k in self.ledger.facts]
+            self.robot.log("attached-receipt",step=step,accepted=accepted,
+                           remaining=[k.name for k in self.ledger.outstanding],at=self.robot.active())
+            if (not early and not transit and self.robot.active()==at and self.robot.fresh()
+                    and self.robot.intent==prior and not self.ledger.conflict and not self.ledger.violations
+                    and isinstance(reply,dict) and isinstance(reply.get("action"),dict)
+                    and not reply.get("report") and reply["action"].get("immediate") is not True):
+                repair_pair=(attached["target"],at)
         if (at in self.survey_tail and at not in facts and at not in self.ledger.facts
                 and at==self.robot.active() and not early and not paired and not transit
-                and not self.ask_held and not self.repair_front and not self.ids.active):
+                and not self.ask_held and not self.repair_front and not self.ids.active and not repair_pair):
             # Continue to charge local retries through the outstanding IDs.
             # An actual second speculative departure has its own recourse.
             self.survey_retry=self.recovery_due=at
@@ -994,7 +1011,7 @@ class Loop:
             if feedback is not None:
                 return reply,feedback
         if self.options.get("pair_details"):
-            reply=self.ids.receipt(self,reply,offer,at)
+            reply=self.ids.receipt(self,reply,offer,at,attached=repair_pair)
         if self.ask_held:
             action=(reply.get("action") or {}) if isinstance(reply,dict) else {}
             target=self.ask_held["station"]
