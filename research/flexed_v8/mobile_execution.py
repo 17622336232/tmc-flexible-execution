@@ -1083,6 +1083,14 @@ class Loop:
                 self.repair_at=None
         if paired and self.sweep:
             redirected=getattr(self.sweep,"direct_feedback",None)
+            amended=getattr(self.sweep,"actual_goal",None)
+            if amended:
+                # The sealed raw reply stays unchanged. Only the action
+                # delivered to the existing feedback loop was reordered.
+                if not redirected or not self.ledger.permits(amended):
+                    raise RuntimeError("Order change without confirmed arrival")
+                reply={**reply,"action":dict(type="move",goal=amended)}
+                goal=amended
             fb=self.sweep.answer(self,reply,prior,goal)
             if redirected:
                 if fb or self.robot.active()!=goal or not self.robot.fresh() or self.sweep:

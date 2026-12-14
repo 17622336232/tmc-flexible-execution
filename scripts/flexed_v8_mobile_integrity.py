@@ -451,7 +451,7 @@ def timing_and_adoption(ep,cfg,g):
         raise ValueError("Incomplete decision overhead")
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check"))
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check","landed-order"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]

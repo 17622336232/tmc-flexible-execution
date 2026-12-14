@@ -168,6 +168,12 @@ def release(loop,model,prior,reply,at,goal,src):
         mode="without-history" if loop.options.get("nearest_only") else loop.policy_method
         d=reorder(state,goal,r.flight.goals,r.costs.prior,loop.options,mode)
         d["expanded"]=True
+    elif loop.options.get("uniform_pair_policy") and loop.options.get("price_future_order"):
+        # Reuse the same two-read comparison at the nominal last pose
+        # and after a licensed provisional leg. Same grants and budgets.
+        from .landed_order import choose as pair
+        mode="nearest" if loop.options.get("nearest_only") else loop.policy_method
+        d=pair(state,goal,r.flight.goals,r.costs.prior,loop.options,mode)
     else:
         d=choose(state,goal,r.flight.goals,r.costs.prior,loop.options,loop.policy_method)
     new=d["selected"]

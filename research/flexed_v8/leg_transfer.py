@@ -77,6 +77,32 @@ def estimate(a,b,sites,goals,history,opt):
     stress=None
     if n>=minimum and groups>=2:
         stress=max(sum(pieces),matched)+len(pieces)*guard
+    piece_support=[]
+    # For an absent end-to-end route, require at least one complete
+    # same-direction translated transfer AND separate support for every
+    # constituent. Never synthesize evidence by summing group counts.
+    if opt.get("price_directed_parts") and stress is None and n and matched:
+        for x,y in zip(path,path[1:]):
+            similar=[]
+            for tag,r in routes.items():
+                u,v=tag.split(">")
+                if (u not in goals or v not in goals or (u[0],v[0])!=(x[0],y[0])
+                        or vector(u,v)!=vector(x,y)):
+                    continue
+                if r.get("failed"):
+                    return None
+                if (r.get("groups",0)>0 and r.get("n",0)>=r["groups"]
+                        and isfinite(r["max"]) and 0<r["min"]<=r["max"]):
+                    similar.append((tag,r))
+            if not similar:
+                break
+            piece_support.append(dict(edge=x+">"+y,observed=[k for k,_ in similar],
+                      groups=max(v["groups"] for _,v in similar),n=sum(v["n"] for _,v in similar),
+                      maximum=max(v["max"] for _,v in similar)))
+        if (len(piece_support)==len(pieces) and all(v["groups"]>=2 and v["n"]>=minimum
+                 for v in piece_support)):
+            stress=max(sum(pieces),matched,sum(v["maximum"] for v in piece_support))+len(pieces)*guard
     return dict(tag=a+">"+b,shifted=[k for k,_ in equivalents],samples=n,
+        **({"parts":piece_support} if piece_support else {}),
         distinct_at_least=groups,translated_s=matched,via=path,legs=pieces,via_s=sum(pieces),
         allowance_s=len(pieces)*guard,stress_s=stress)

@@ -11,6 +11,54 @@ def moved_to(q,target):
         and (action.get("goal")==target or target in poses and resolve_station(action.get("goal"),poses)==target))
 
 
+def replay_order(i,calls,receipts,work,decision,chosen,view,policy,strict):
+    """Reconstruct permission, payment and next feedback independently."""
+    from .arrival import matches
+    from .intent import Intention
+    from .mobile import State,claims,fields_in
+    from .released_order import capacity
+    sites=tuple(receipts[i]["offer"])
+    state=Intention()
+    facts={}
+    for step in range(1,i+1):
+        reply=calls[step-1]["output"]
+        r=receipts[step]
+        for record in claims(reply):
+            for k,val in fields_in(record,sites):
+                if k not in r["accepted"] or record.get("evidence_image_id") not in r["source_ids"]:
+                    continue
+                if k in facts and facts[k]!=val:
+                    raise ValueError("Conflicting release")
+                facts[k]=val
+        previous=state
+        state=previous.update(sites,reply,facts,r.get("conflict"))
+        flags=work[step]
+        if (tuple(flags["scope"])!=state.order or state.on_record!=flags["local"]
+                or state.on_finish!=flags["finish"] or state.on_owed!=flags.get("on_owed")
+                or state.on_order!=flags.get("on_order") or r["violations"] or r["conflict"]):
+            raise ValueError("Raw reply does not supply recorded grants")
+    if (not state.on_order or not state.on_owed or state!=previous or state.order!=sites
+            or set(facts)!=set(sites) or len(set(sites))!=len(sites)):
+        raise ValueError("Incomplete or changed actual order authority")
+    s=State(sites,facts,view,0.,decision["left_s"],decision["left_sends"],0,decision["left_motion"])
+    if (capacity(s,chosen,policy)!=decision["proof"] or not decision["proof"]["ok"]
+            or decision.get("due")!=s.work()):
+        raise ValueError("Joint capacity reconstruction differs")
+    if i>=len(calls):
+        if strict:
+            raise ValueError("Missing new observation after order change")
+        return
+    data=calls[i]["input"]
+    recent=(data.get("recent_actions") or [{}])[-1]
+    goal=data["scene_conditions"]["service_poses"][chosen]
+    feedback=recent.get("feedback") or {}
+    if (recent.get("action")!={"type":"move","goal":chosen}
+            or feedback.get("ok") is not True or feedback!=data.get("last_tool_feedback")
+            or not {"position","yaw"}<=set(feedback) or not matches(feedback,goal)
+            or data["geometry"].get("station")!=chosen or not matches(data["geometry"],goal)):
+        raise ValueError("The actual order did not enter the next GPT observation")
+
+
 def verify(log,timings,body,grade,receipts,calls,opt=None):
     entries={}
     for e in log:
@@ -69,11 +117,32 @@ def verify(log,timings,body,grade,receipts,calls,opt=None):
         if not grade["strict"] and ("landed" not in row or not leg):
             continue
         if (not leg or leg[2:]!=("move","via-"+via) or leg[1]>row["landed"]["t"]
-                or len(set(row).intersection(("continued","redirect","return")))!=1 or
+                or len(set(row).intersection(("continued","redirect","reordered","failed","return")))!=1 or
                 "restored" in row and "return" not in row):
             raise ValueError("Disputed approach or missing resolution")
+        decisions=[x for x in log if x["event"]=="landed-order" and x["step"]==i]
+        if decisions:
+            if len(decisions)!=1 or not opt or not opt.get("price_future_order"):
+                raise ValueError("Unregistered on-arrival decision")
+            info=decisions[0]
+            actual=row.get("reordered",{}).get("requested")
+            if (not max(receipts[i]["t"],leg[1],stop)<=info["checked"]<=info["t"]
+                    or info["compute_s"]<0 or info["suggested"]!=target
+                    or info["selected"]!=(None if "failed" in row else actual or target)
+                    or (info["compute_s"]>opt["compute_ms"]/1000. and
+                        (actual or info["why"]!="calculation-limit"))):
+                raise ValueError("Arrival decision was not settled")
+        if "failed" in row:
+            if (grade["strict"] or not decisions or i<len(calls) or
+                    decisions[0]["t"]>row["failed"]["t"] or
+                    decisions[0]["proposed"]!=row["failed"]["requested"]):
+                raise ValueError("Unconfirmed movement cannot support a later read")
+            result.append(dict(step=i,via=via,target=target,delivered=False,restored=False,
+                          unconfirmed=True,overlap_s=max(0.,min(leg[1],stop)-leg[0])))
+            continue
         redirected="redirect" in row
-        keep=redirected or "continued" in row
+        reordered="reordered" in row
+        keep=reordered or redirected or "continued" in row
         delivered=False
         if keep:
             same=all(work[i].get(k)==before.get(k) for k in ("scope","on_owed","on_order","local","finish"))
@@ -82,8 +151,41 @@ def verify(log,timings,body,grade,receipts,calls,opt=None):
                 z.get("object_id")==k and z.get("evidence_image_id")==name
                 and (z.get("facts") or {}).get("cracked") is True for z in claims)}
             due={k for k in old["remaining"] if k.startswith("D")}|added
-            event=row["redirect"] if redirected else row["continued"]
-            destination=event.get("requested") if redirected else target
+            event=row["reordered"] if reordered else row["redirect"] if redirected else row["continued"]
+            destination=event.get("requested") if (redirected or reordered) else target
+            if reordered:
+                checks=[x for x in log if x["event"]=="landed-order" and x["step"]==i]
+                if len(checks)!=1:
+                    raise ValueError("Missing or duplicated on-arrival decision")
+                item=checks[0]
+                certificate=item.get("proof") or {}
+                first=next((m for m in body if m[0]>=leg[1]),None)
+                bound=item["sources"]
+                valid=all(any(k in r["accepted"] and bound[d] in r["source_ids"] and j<=i and
+                        any(z.get("object_id")==k and z.get("evidence_image_id")==bound[d]
+                         and z.get("facts",{}).get("cracked") is True
+                         for z in calls[j-1]["output"].get("records",()))
+                        for j,r in receipts.items())
+                        for d in bound for k in ("S"+d[1:],))
+                if (not opt or not all(opt.get(k) for k in ("rejoin_on_reply","renew_return_budget",
+                       "released_order","price_future_order","packet_stage"))
+                        or opt.get("disable_released_order") or not before.get("on_order")
+                        or not work[i].get("on_order") or not work[i]["on_owed"]
+                        or added!={destination} or due!={target,destination} or len(due)!=2
+                        or not valid or set(bound)!=due or len(set(bound.values()))!=2
+                        or item.get("selected")!=destination or item["suggested"]!=target
+                        or item["at"]!=at or item["via"]!=via or not certificate.get("ok")
+                        or certificate.get("order")!=[destination,target]
+                        or not 6<=certificate["sends"]<=item["left_sends"]
+                        or not 0<certificate["motion"]<item["left_motion"]
+                        or not 0<certificate["seconds"]<item["left_s"]
+                        or not 0<=item["compute_s"]<=opt["compute_ms"]/1000.
+                        or not max(receipts[i]["t"],leg[1],stop)<=item["checked"]==event["began"]
+                        or not first or first[2:]!=("move",destination)
+                        or not event["began"]<=first[0]<=first[1]<=item["t"]<=event["t"]
+                        or any(k=="photo" and leg[1]<=l<event["t"] for l,_,k,_ in body)):
+                    raise ValueError("Unverified or unpaid released order after approach")
+                replay_order(i,calls,receipts,work,item,destination,via,opt,grade["strict"])
             if redirected:
                 checks=[x for x in log if x["event"]=="return-join-check" and x["step"]==i]
                 first=next((m for m in body if m[0]>=leg[1]),None)
@@ -97,7 +199,7 @@ def verify(log,timings,body,grade,receipts,calls,opt=None):
                         or not first or first[2:]!=("move",destination)
                         or not event["began"]<=first[0]<=first[1]<=event["t"]):
                     raise ValueError("Unverified first leg after a changed order")
-            if (not same or event["sources"]!=names or not moved_to(calls[i-1],destination)
+            if (not same or event["sources"]!=names or not moved_to(calls[i-1],target if reordered else destination)
                 or set(event.get("added",()))!=added
                 or set(event["owed"])!=due or set(receipts[i]["remaining"])!=due
                 or event["t"]<max(receipts[i]["t"],leg[1],stop) or
@@ -135,6 +237,7 @@ def verify(log,timings,body,grade,receipts,calls,opt=None):
                     raise ValueError("Unverified physical reversal")
         result.append(dict(step=i,via=via,target=target,delivered=delivered,restored="restored" in row,
                 **({"redirected":destination} if redirected else {}),
+                **({"reordered":destination} if reordered else {}),
                 overlap_s=max(0.,min(leg[1],stop)-leg[0])))
     return result
 def verify_intervening(log,timings,body,grade,receipts,calls,opt):

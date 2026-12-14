@@ -1,0 +1,82 @@
+"""One offline entry point for the rolling ordinary mobile history.
+
+Each stage consumes previously sealed outputs only, without testing or
+replacing a model. This command is for the original private development
+workspace; generated files are excluded from publication.
+"""
+from argparse import ArgumentParser
+from collections import Counter
+from pathlib import Path
+from research.flexed_v8.history import digest
+from research.flexed_v8.referee import read
+from scripts import (flexed_v8_mobile_prior as samples,flexed_v8_response_context as responses,
+      flexed_v8_detail_transfer as details,flexed_v8_front_photos as fronts,
+      flexed_v8_release_order as released,flexed_v8_role_history as roles,
+      flexed_v8_packet_history as packet,flexed_v8_return_experience as commands,
+      flexed_v8_double_reads as clocks)
+from scripts.flexed_v8_mobile_analysis import BASE
+from scripts.flexed_v8_diagnostics import write
+
+
+def build(last,root):
+    if not 16<=last<99 or BASE.resolve() not in root.resolve().parents:
+        raise ValueError("Expected a local ordinary mobile history")
+    groups=["row-dev%02d"%i for i in range(1,last+1)]
+    sealed={}
+    for g in groups:
+        folder=BASE/g
+        file=folder/"registration.json"
+        cfg=read(file)["config"]
+        if (cfg["study"]!="development" or cfg["id"]!=g or cfg.get("calibration_cracks") is not None
+                or cfg["effort"]!="medium" or cfg["model"]!="gpt-6.1-terra"):
+            raise ValueError("Mixed sources")
+        sealed[str(file)]=digest(file)
+        for k in cfg["order"]:
+            ep=folder/k
+            if not ep.exists() and g=="row-dev01" and k!="original":
+                continue  # explicitly closed with only the first dispatch
+            if read(ep/"start.json")["registration"]!=sealed[str(file)]:
+                raise ValueError("Historical registration mismatch")
+            sealed[str(ep/"digests.json")]=digest(ep/"digests.json")
+    root.mkdir(exist_ok=False)
+    cal=["row-cal%02d"%i for i in range(1,9)]
+    data=samples.prior(groups,cal)
+    data=samples.calibrated_surveys(data,BASE/"row-pair-dev01")
+    data=samples.include_returned_packets(data,groups)
+    data=samples.include_detail_history(data,groups)
+    data=samples.calibrated_details(data,BASE/"row-detail-dev01")
+    write(root/"both.json",data)
+    write(root/"context.json",responses.augment(root/"both.json",groups))
+    details.extend(root/"context.json",root/"transfer.json")
+    fronts.extend(root/"transfer.json",root/"width.json")
+    h,cuts=released.audit(root/"width.json",last)
+    write(root/"order.json",h)
+    write(root/"cut-review.json",cuts)
+    h,tail=roles.extend(root/"order.json",last)
+    write(root/"role.json",h)
+    write(root/"complete-returns.json",tail)
+    write(root/"packets.json",packet.extend(root/"role.json",last))
+    write(root/"qualified.json",commands.enrich(root/"packets.json"))
+    final=clocks.clocks(root/"qualified.json")
+    if any("row-pressure" in p or "row-d17-" in p or "row-landing-" in p
+            for p in final["sources"]):
+        raise ValueError("Only registered ordinary observations and earlier calibrations")
+    code=[Path(s.__file__) for s in (samples,responses,details,fronts,released,roles,packet,commands,clocks)]
+    manifest=dict(earlier=sealed,through=last,calls=Counter(r["status"] for r in final["read_pairs"]),
+        programs={str(k):digest(k) for k in code+[Path(__file__)]},
+        stages={str(k):digest(k) for k in sorted(root.glob("*.json"))})
+    write(root/"manifest.json",manifest)
+    # Bind every production price to its provenance without passing
+    # the held-out audit or any written semantic reports to the model.
+    final["sources"][str(root/"manifest.json")]=digest(root/"manifest.json")
+    write(root/"prior.json",final)
+    return final
+
+
+if __name__=="__main__":
+    p=ArgumentParser(description=__doc__)
+    p.add_argument("--through",type=int,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    a=p.parse_args()
+    h=build(a.through,a.out)
+    print(digest(a.out/"prior.json"),len(h["sources"]),Counter(t["status"] for t in h["read_pairs"]))

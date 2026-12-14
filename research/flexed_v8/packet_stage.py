@@ -274,7 +274,10 @@ def start(loop,job,task,signal,facts):
     now=monotonic()
     s=State(r.ledger.offer,facts,at,now-signal.sent_at,r.execution_deadline_monotonic-now,
             loop.model.request_budget.limit-loop.model.calls,4,r.motion_limit-flight.motion)
-    decision=selection(s,target,via,r.costs,loop.options,job.proof["tail"],loop.policy_method,
+    # Capture permissions at the decision point, before using any
+    # command from the outstanding request. Later changes are rechecked.
+    opt=dict(loop.options,order_at_dispatch=bool(r.intent.on_order))
+    decision=selection(s,target,via,r.costs,opt,job.proof["tail"],loop.policy_method,
             backups=not loop.options.get("disable_packet_spare_credit",False),
             concurrent=not loop.options.get("disable_packet_overlap_credit",False))
     decision.update(left_s=s.remaining,left_motion=s.motion_left,left_sends=s.sends,
@@ -332,6 +335,10 @@ def settlement(loop,job,reply,data,before):
     valid=(grounded and ordinary and job.valid(loop) and r.intent==before and requested==target
         and target not in ledger.facts and ledger.permits(target))
     if valid:
+        if loop.options.get("price_future_order"):
+            from .landed_order import apply
+            if apply(loop,job,reply,before,move,names):
+                return
         job.provisional=None
         added=[detail(k) for k in names if ledger.facts[k]]
         if added:

@@ -52,6 +52,13 @@ def benefit(state,via,h,opt):
     plain=defaultdict(list)
     factual=defaultdict(list)
     lost=live=switched=0
+    uncertain=[]
+    # The comparator at the original pose can itself change the visit
+    # order. Its later movements cannot be cancelled as a shared suffix
+    # merely because the first raw text command is unchanged.
+    order_sensitive=bool(opt.get("price_future_order") and opt.get("order_at_dispatch")
+                         and opt.get("released_order") and not opt.get("disable_released_order"))
+    original_debt=[k for k in state.work() if k.startswith("D")]
     for e in rows:
         if (e.get("source")!="mobile" or not e.get("prior_command") or
                 e.get("prior_command") not in {detail(k) for k in state.order[:3]}
@@ -85,10 +92,34 @@ def benefit(state,via,h,opt):
         elif role=="interrupted":
             lost+=1
             gain=old=-flight_high-undo-fee
+        if order_sensitive and role in ("same","changed"):
+            count=e.get("triggered")
+            # The survey is monotone, with all confirmations in the
+            # far half closer to the original terminal pose than any old
+            # item. For two releases a suggested nearest first cannot be
+            # displaced there. More than two may use a different rule.
+            coupled=(type(count) is not int or not 0<=count<=3
+                     or not original_debt or count+len(original_debt)>2
+                     or (role=="same" and count!=0)
+                     or (role=="changed" and count!=1))
+            if opt.get("uniform_pair_policy") and count is not None and type(count) is int:
+                # Unlike the earlier nearest-only candidate generator,
+                # either visit can now be proposed after the receipt.
+                coupled=coupled or len(original_debt)+count>=2
+            if coupled:
+                # V8 unknown suffix: the alternative may cost the entire
+                # remaining horizon. Do not price it as a local undo or
+                # transfer an additional success from sparse nominal data.
+                uncertain.append(dict(group=e["group"],raw=role,additional=count))
+                gain=old=-state.remaining
         paired[e["group"]].append(gain)
         plain[e["group"]].append(old)
         factual[e["group"]].append(role)
     minimum=max(4,opt["min_rows"])
+    if uncertain:
+        return dict(why="unpriced-future-order",layouts=len(paired),mobile=live,
+              uncertain=uncertain,lower_gain=-state.remaining,risk_upper=1.,
+              note="Same text need not imply the same executable first visit.")
     if len(paired)<minimum or live<2:
         return dict(why="insufficient-layouts",layouts=len(paired),mobile=live)
     extra=-flight_high-undo-fee
@@ -147,7 +178,7 @@ def redirect(loop,job,origin,via,goal,grounded,action):
                 and not l.conflict and not l.violations and job.valid(loop))
 
 
-def perform(loop,job,via,goal,grant):
+def perform(loop,job,via,goal,grant,*,admission=None):
     """Commit the admitted single hop. Do not fall through to an implicit detour."""
     from .arrival import unobserved
     r=loop.robot
@@ -159,7 +190,8 @@ def perform(loop,job,via,goal,grant):
         return (r.active()==via and matches(r.snapshot(),f.goals[via]) and
             r.fresh() and r.intent==grant and job.valid(loop) and l.facts==original
             and not l.conflict and not l.violations and l.permits(goal))
-    if not ready() or not r.single_leg(goal) or not ready():
+    if (not ready() or not r.single_leg(goal) or not ready()
+            or admission is not None and not admission()):
         return None
     try:
         current=r.move(goal,single=True)
