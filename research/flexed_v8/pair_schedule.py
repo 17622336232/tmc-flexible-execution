@@ -21,7 +21,7 @@ def frontier(state):
     return tuple(active)
 
 
-def capacity(s,options,*,sent=False):
+def serial_capacity(s,options,*,sent=False):
     """A joint upper schedule for both the before-request and waiting boundaries.
 
     Reserve two unreadable fields, including both independent fresh visits,
@@ -59,6 +59,23 @@ def capacity(s,options,*,sent=False):
          "time" if upper>s.remaining else "covered")
     return dict(ok=why=="covered",why=why,seconds=upper,motion=travel,sends=calls,
                 branches=len(totals),bound_route=list(forward),recover_both=True)
+
+
+def capacity(s,options,*,sent=False,unanswered=()):
+    """First use the old recovery. Try a different continuation on rejection."""
+    from .survey_reserve import reserve
+    if unanswered:
+        if not options.get("packet_reserve"):
+            return dict(ok=False,why="no-commitment")
+        return reserve(s,options,sent=sent,unanswered=unanswered)
+    prior=serial_capacity(s,options,sent=sent)
+    if (not options.get("packet_reserve") or prior["ok"]
+            or prior["why"] not in ("requests","motion","time")):
+        return prior
+    alt=reserve(s,options,sent=sent)
+    if alt["ok"]:
+        return dict(alt,serial=prior)
+    return dict(prior,alternative=alt)
 
 
 def estimate(s,costs,opt):
@@ -136,11 +153,20 @@ def estimate(s,costs,opt):
                 assumption="Same outage shock. Recoverable omissions budgeted separately.")
 
 
-def select(s,costs,opt,method):
+def select(s,costs,opt,method,*,recovery=None):
     started=perf_counter()
-    proof=capacity(s,opt)
+    missing=recovery["unanswered"] if recovery else ()
+    proof=capacity(s,opt,unanswered=missing)
     choice=dict(selected="single",at=s.at,why="joint-"+proof["why"],proof=proof)
-    if proof["ok"]:
+    if proof["ok"] and recovery:
+        forward=frontier(s)[len(missing):]
+        if (missing and tuple(forward)==recovery["forward"] and len(forward)>=2
+                and method in ("flexed","without-history")):
+            choice.update(selected="combine",why="conditional-recovery",target=forward[1],
+                          next_site=forward[2] if len(forward)>2 else None)
+        else:
+            choice["why"]="stale-recovery"
+    elif proof["ok"]:
         a,b,k=frontier(s)[:3]
         choice.update(target=b,next_site=k)
         if method=="without-history":
@@ -161,15 +187,17 @@ def select(s,costs,opt,method):
     return choice
 
 
-def overlap(s,expected,opt):
+def overlap(s,expected,opt,*,unanswered=()):
     """Recheck the original commitment after a real, dual-image dispatch."""
     start=perf_counter()
-    proof=capacity(s,opt,sent=True)
-    forward=frontier(s)
+    proof=capacity(s,opt,sent=True,unanswered=unanswered)
+    forward=frontier(s)[len(unanswered):]
     answer=dict(at=s.at,proof=proof,age=s.age,selected="wait",why="joint-"+proof["why"],
                 pending=s.work(),unpaid_seconds=s.remaining)
-    if proof["ok"] and tuple(forward[:3])==tuple(expected):
+    if proof["ok"] and len(forward)>=3 and tuple(forward[:3])==tuple(expected):
         answer.update(selected="defer",target=forward[2],why="paired-common-survey")
+    elif proof["ok"]:
+        answer["why"]="no-further-common-survey"
     answer["compute_s"]=perf_counter()-start
     if answer["compute_s"]>opt["compute_ms"]/1000:
         answer.update(selected="wait",why="calculation-limit")

@@ -189,6 +189,8 @@ class Loop:
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history"))
         self.model=None
         self.pair=None
+        self.standby=None
+        self.cover=None
         self.ledger=robot.ledger
         self.system=upstream().SYSTEM+"\n"+ADD
         if self.options.get("unique_closeup"):
@@ -220,13 +222,15 @@ class Loop:
         # The previous ordinary reply is complete. The first measured
         # picture exists, but has not been sent for its initial judgment.
         self.pair=None
+        self.cover=None
+        pending,self.standby=self.standby,None
         if (self.combine and self.model and not self.releases and self.held and self.ledger.offer
                 and self.robot.fresh() and not self.ledger.conflict and not self.ledger.violations):
-            self.consider_survey()
+            self.consider_survey(pending)
         items,self.releases=self.releases,[]
         return items
 
-    def consider_survey(self):
+    def consider_survey(self,pending=None):
         from .pair_schedule import select as pair_select
         one,geometry=self.held
         here=self.robot.active()
@@ -238,7 +242,11 @@ class Loop:
                    self.model.request_budget.limit-self.model.calls,3,
                    self.robot.motion_limit-self.robot.flight.motion,
                    verified_finish=self.robot.intent.on_finish)
-        choice=pair_select(state,self.robot.costs,self.options,self.method)
+        if pending and (pending["order"]!=state.order or pending["facts"]!=state.facts
+                or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
+            self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
+            return
+        choice=pair_select(state,self.robot.costs,self.options,self.method,recovery=pending)
         self.robot.log("survey-choice",step=self.step+1,first=one["exposure"],
                        method=self.method,pending=state.work(),**choice)
         if (choice["selected"]!="combine" or not self.robot.single_leg(choice["target"])
@@ -256,6 +264,8 @@ class Loop:
         self.held=self.robot.observe()
         self.pair=(dict(one,image_id=old),geometry,self.held[0],
                    (here,choice["target"],choice["next_site"]))
+        if choice["proof"].get("mode")=="survey-fallback":
+            self.cover=choice["proof"]
 
     def paired_input(self,data,images):
         from .survey_pair import bundle
@@ -357,7 +367,8 @@ class Loop:
                             verified_finish=bool(self.options.get("standing_offer") and prior.on_finish))
                         if paired:
                             from .pair_schedule import overlap
-                            selection=overlap(state,paired,self.options)
+                            debt=tuple((self.cover or {}).get("unanswered",()))
+                            selection=overlap(state,paired,self.options,unanswered=debt)
                         else:
                             selection=select(state,self.robot.costs,self.options,self.policy_method)
                         self.robot.log("selection",step=step,method=self.method,
@@ -390,10 +401,24 @@ class Loop:
         goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
         if early:
             now=self.robot.active()
+            if (paired and self.cover and self.held and self.robot.fresh()
+                    and self.held[0]["epoch"]==self.robot.epoch and self.held[0]["key"]==now
+                    and self.ledger.offer==offer and not self.ledger.conflict and not self.ledger.violations
+                    and not reply.get("report") and (goal==now or action.get("type")=="record")):
+                # A fresh positive is never inferred from an omission. Keep the
+                # still unpaid packet and recheck the contingent suffix at release.
+                future=tuple(k for packet in self.cover["packets"][1:] for k in packet)
+                missing=tuple(k for k in offer if k not in self.ledger.facts and k not in future)
+                if (0<len(missing)<=self.cover["recover_fields"] and len(future)>=2
+                        and future[0]==now and not set(future).intersection(self.ledger.facts)):
+                    self.standby=dict(forward=future,unanswered=missing,order=offer,
+                                      facts=self.ledger.facts,epoch=self.robot.epoch)
+                    self.robot.log("conditional-reserve",step=step,debt=missing,
+                                   due=future,at=now,source=self.held[0]["exposure"])
             if goal==now:
                 fb=dict(ok=True,**self.robot.snapshot())
                 self.robot.log("same-destination",step=step,site=now)
-            elif (action.get("type")=="record" and at in self.ledger.facts
+            elif (action.get("type")=="record" and (at in self.ledger.facts or self.standby)
                   and not self.ledger.conflict and self.held and self.robot.fresh()
                   and self.held[0]["key"]==now and self.held[0]["epoch"]==self.robot.epoch):
                 # record updates memory only. The arrival produced the next
