@@ -80,10 +80,11 @@ class Answers(Ordinary):
         return dict(action=dict(type="move",goal=target),records=rows)
 
 
-def episode(bits,loss,delay=0.,arm="without-history",details=False,history=None):
+def episode(bits,loss,delay=0.,arm="without-history",details=False,history=None,*,pair_motion=False):
     actor=Answers(bits,loss,delay)
     cfg=read(PROTOCOL)
-    cfg["policy"].update(pair_details=details,multi_detail=details,dispatch_clock=history is not None)
+    cfg["policy"].update(pair_details=details,multi_detail=details,dispatch_clock=history is not None,
+                         pair_motion=pair_motion)
     # The isolated test uses an artificial receipt delay, no flight clock.
     # Keep the real request count and mission budgets. Include budget overruns.
     with TemporaryDirectory() as tmp,patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
@@ -114,6 +115,8 @@ def episode(bits,loss,delay=0.,arm="without-history",details=False,history=None)
                 detail_pairs=[[f["station"] for f in r["fields"]] for r in ids],
                 detail_policy=[(r["at"],r["why"]) for r in log if r["event"]=="detail-choice"],
                 advances=sum(e["event"]=="advance" for e in log),
+                pair_steps=[(e["event"],e["origin"],e["via"],e["target"]) for e in log
+                            if e["event"] in ("id-leg-continued","id-leg-restore")],
                 omitted=len(actor.bursts),sent=actor.calls,delivered=submitted,protected=offered,
                 calls_left=cfg["per_arm"]-actor.calls,route=flight.route,
                 pairs=[(r["at"],r["target"]) for r in pairs],

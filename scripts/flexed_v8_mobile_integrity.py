@@ -240,6 +240,58 @@ def verify_transits(journal,timings,body,g,receipts):
     return result
 
 
+def verify_id_legs(journal,timings,body,g,receipts,details,calls):
+    """Require the two earlier readings and the new destination's later evidence."""
+    def keyed(name):
+        events=[x for x in journal if x["event"]==name]
+        found={r["step"]:r for r in events}
+        if len(found)!=len(events):
+            raise ValueError("Duplicate paired flight event")
+        return found
+    starts=keyed("id-leg-start")
+    choices=keyed("id-leg-choice")
+    cancelled=keyed("id-leg-cancelled")
+    continued=keyed("id-leg-continued")
+    rolled=keyed("id-leg-restore")
+    paired={q["step"]:q for q in details}
+    out=[]
+    for step,e in starts.items():
+        if step in cancelled:
+            continue
+        pick=choices[step]
+        u,v=timings[step]
+        ids=calls[step-1]["input"]["pending_details"]
+        goals=[e["first"],e["origin"],e["target"]]
+        before=receipts[step-1]
+        if (not pick["proof"]["ok"] or pick["selected"]!="travel"
+                or len(set(goals))!=3 or set(goals)-set(before["remaining"])
+                or not all(k.startswith("D") for k in goals)
+                or before["t"]>u or not u<=pick["t"]<=e["t"]
+                or goals[:2]!=[item["station"] for item in ids]):
+            raise ValueError("Unauthorized or late paired leg")
+        visit=next((q for q in body if q[0]>=e["t"]),None)
+        if not visit and not g["strict"]:
+            continue
+        goal=e["target"]
+        via=e["via"]
+        name=via if via==goal else "via-"+via
+        if not visit or visit[2:]!=("move",name) or visit[0]<u:
+            raise ValueError("Paired leg differs from actual flight")
+        dest=g["evidence"].get(goal,{})
+        job=paired[step]
+        action=(calls[step-1].get("output") or {}).get("action") or {}
+        changed=any(q[2]=="photo" and q[0]>=visit[1] and q[0]<dest.get("camera",0)
+                    and q[3]!=goal for q in body)
+        ok=bool(g["strict"] and visit[0]<v and step in continued and step not in rolled
+                and job["both_delivered"] and dest.get("call",0)>step and not changed
+                and dest.get("camera",0)>=max(v,visit[1]) and action.get("type")=="move"
+                and action.get("goal")==goal and continued[step]["target"]==goal)
+        out.append(dict(step=step,via=via,target=goal,continued=step in continued,delivered=ok,
+                        reverted=step in rolled,source_call=dest.get("call"),
+                        overlap_s=max(0.,min(visit[1],v)-visit[0])))
+    return out
+
+
 def timing_and_adoption(ep,cfg,g):
     """Measure the dispatch-to-motion interval, not only the selector call.
 
@@ -257,7 +309,7 @@ def timing_and_adoption(ep,cfg,g):
     preparations={e["step"]:e for e in journal if e["event"]=="collect-before-send"}
     scores={e["step"]:e for e in journal if e["event"]=="selection"}
     compute=[e["compute_s"] for e in journal if e["event"] in
-             ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection")]
+             ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection","id-leg-choice")]
     if abs(sum(compute)-g["compute_s"])>1e-6:
         raise ValueError("Incomplete decision overhead")
     for e in receipts.values():
@@ -373,9 +425,12 @@ def timing_and_adoption(ep,cfg,g):
                             both_delivered=len(cited)==2 and g["strict"],seconds=b-a))
     transits=verify_transits(journal,timings,body,g,receipts)
     credited=sum(q["overlap_s"] for q in transits if q["delivered"])
-    if credited+sum(q["real_overlap_s"] for q in travel)>g["overlap_s"]+.001:
+    id_legs=verify_id_legs(journal,timings,body,g,receipts,details,calls)
+    useful=sum(v["overlap_s"] for v in id_legs if v["delivered"])
+    if credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
     return dict(advances=travel,combined=paired,detail_pairs=details,transits=transits,transit_overlap_s=credited,
+                id_legs=id_legs,adopted_id_leg_overlap_s=useful,
                 permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
                 arrival_reviews=sum(q["event"]=="arrival-choice" for q in journal),
                 usable_overlaps=sum(q["real_overlap_s"] for q in travel if q["delivered"] and g["strict"]),

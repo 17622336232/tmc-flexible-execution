@@ -6,7 +6,7 @@ from unittest.mock import patch
 from scripts import flexed_v8_mobile_repair_loop as actor
 
 
-def missed(items,delay=0.,bits=(True,)*6,arm="without-history",history=None,details=True):
+def missed(items,delay=0.,bits=(True,)*6,arm="without-history",history=None,details=True,*,pair_motion=False):
     """Erase only authorized fields already requested by this execution."""
     pending=Counter(items)
     class Erase(actor.Answers):
@@ -33,7 +33,7 @@ def missed(items,delay=0.,bits=(True,)*6,arm="without-history",history=None,deta
                     dict(type="move",goal=goal))
             return dict(action=action,records=keep)
     with patch.object(actor,"Answers",Erase):
-        return actor.episode(bits,0,delay=delay,details=details,history=history,arm=arm)
+        return actor.episode(bits,0,delay=delay,details=details,history=history,arm=arm,pair_motion=pair_motion)
 
 
 class MultipleReleasedIDs(TestCase):

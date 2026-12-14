@@ -179,7 +179,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge"}
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return"}
 
 
 def fixture(cfg):
@@ -255,6 +255,15 @@ def controller_run(folder,reg,method):
         outcome["started"]=started
         flight=Flight(backend,folder/"private/flight",cfg["count"],started+timeout)
         controls=public_controls(cfg)
+        # One-bit ablations. All candidate generation, prompt and actual
+        # sensing remain those of the same parent procedure.
+        run_method=method
+        if method=="fixed-no-id-leg":
+            run_method="without-history"
+            controls["policy"]["pair_motion"]=False
+        if method=="without-joint-return":
+            run_method="flexed"
+            controls["policy"]["joint_return"]=False
         public=RowRobot(flight,history,controls,robot)
         def record(kind,**fields):
             append_json(robot/"events.jsonl",dict(kind=kind,t=monotonic(),**fields))
@@ -262,7 +271,7 @@ def controller_run(folder,reg,method):
         try:
             model=client(robot,{k:cfg[k] for k in ("per_arm","per_request")})
             report,stats=run(public,cfg["instruction"],robot,record,timeout,model=model,
-                trace=Timeline(robot/"timeline.jsonl"),method=method,settings=controls,started=started)
+                trace=Timeline(robot/"timeline.jsonl"),method=run_method,settings=controls,started=started)
             outcome.update(report=report,stats=stats)
         except Exception as exc:
             outcome["error"]=dict(type=type(exc).__name__,code=getattr(exc,"code",None),
