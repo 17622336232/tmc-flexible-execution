@@ -54,7 +54,7 @@ def replay(ep,index):
             accepted=set(earlier[i]["accepted"])
             data=r["input"]
             loc=data["geometry"]["station"]
-            if loc in accepted and not data.get("pending_surveys") and not data.get("pending_recheck"):
+            if loc in accepted and not data.get("pending_surveys") and not data.get("pending_recheck") and not data.get("pending_details"):
                 if cfg["policy"].get("dispatch_clock"):
                     seconds=r["return_monotonic_seconds"]-r["dispatched_monotonic_seconds"]
                     if earlier[i].get("feedback_s")!=seconds:

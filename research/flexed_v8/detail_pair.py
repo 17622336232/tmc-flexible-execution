@@ -56,3 +56,289 @@ def bundle(data,first,second,geometry,order,remaining,released,elapsed,anchor):
     return dict(data,geometry=geometry,execution_clock=update,last_tool_feedback=status,
                 current_image_id=second["image_id"],view_history=(data["view_history"]+[view(second)])[-80:],
                 recent_images=[anchor,view(first)],pending_details=ask)
+def route(state):
+    """Use the reached pose and the remaining order in this controller offer."""
+    if (not state.shutter or not state.order or len(state.order)!=len(set(state.order))
+            or any(type(state.facts.get(site)) is not bool for site in state.order)
+            or any("D"+site[1:] in state.facts and state.facts[site] is not True for site in state.order)):
+        return ()
+    left=tuple(state.work())
+    if (len(left)<2 or len(left)>6 or state.at!=left[0] or
+            any(not k.startswith("D") or state.facts.get(shell(k)) is not True for k in left)):
+        return ()
+    return left
+
+
+def layouts(stops):
+    """Contiguous partitions preserve every physical obligation and its order."""
+    if not stops:
+        yield ()
+    for size in (1,2):
+        if size<=len(stops):
+            for tail in layouts(stops[size:]):
+                yield (tuple(stops[:size]),)+tail
+
+
+def witness(s,groups,opt,misses=3):
+    """All released. Omitted second member first, then any omitted first member.
+
+    Recheck at the *actual* pose, stay for repeated omissions. An unobserved
+    omission cannot change any earlier movement. A later departure is from
+    the true post-repair pose, which can be the first cabinet of the pair.
+    """
+    from itertools import product
+    from .inbound import hops
+    valid=route(s)
+    if (not valid or not groups or any(len(g) not in (1,2) for g in groups)
+            or tuple(x for group in groups for x in group)!=valid or type(misses) is not int
+            or not 0<=misses<=3 or any(not isfinite(x) or x<0 for x in (s.sends,s.remaining,s.motion_left))):
+        return dict(ok=False,why="unreleased")
+    m,p,a,h,c=(opt[k+"_bound"] for k in ("move","photo","service","home","check"))
+    n=len(groups)+misses+1
+    # All readings are serial in this completion witness. Reacquiring
+    # at the current pose still occupies the camera, a call and a check.
+    frames=len(valid)-1+misses+1
+    legs=[]
+    pairs=[i for i,group in enumerate(groups) if len(group)==2]
+    for pattern in product((False,True),repeat=len(pairs)):
+        if sum(pattern)>misses:
+            continue
+        returns=dict(zip(pairs,pattern))
+        where=valid[0]
+        count=0
+        for i,group in enumerate(groups):
+            for site in group:
+                count+=hops(where,site)
+                where=site
+            if returns.get(i):
+                count+=hops(where,group[0])
+                where=group[0]
+        legs.append(count)
+    t=max(legs)*(m+c)+frames*(p+c)+n*(a+c)+h+2*c
+    motion=max(legs)*m+h
+    reason=("requests" if n>s.sends else "time" if t>=s.remaining else
+            "motion" if motion>=s.motion_left else "covered")
+    return dict(ok=reason=="covered",why=reason,seconds=t,motion=motion,sends=n,
+                branches=len(legs),legs=max(legs),extra_confirmation=True,
+                miss_allowance=misses,packets=[list(v) for v in groups])
+
+
+def timing(s,costs,opt):
+    """Counterfactual from this D exposure to the same return boundary.
+
+    Whole two-question clocks are used together. Give the single reader
+    all of the overlap with the already required next flight. We cannot
+    assume a reduction in outages from making fewer calls.
+    """
+    from collections import defaultdict
+    from statistics import median,mean
+    left=route(s)
+    if len(left)!=2:
+        # Only final two-ID responses are calibrated. No extrapolation to a
+        # nonterminal pair, even if the slot account would be attractive.
+        return dict(reason="no-nonterminal-price")
+    pairs=costs.prior.get("released_detail_pairs",[])
+    minimum=opt["min_rows"]
+    if (len(pairs)<minimum or len({r["group"] for r in pairs})!=len(pairs)
+            or any(not r["ok"] or not isfinite(r["duration"]) or r["duration"]<=0 for r in pairs)):
+        return dict(reason="no-quality-support")
+    # A changed condition, failed transport or missing answer is never
+    # treated as a favorable short observation.
+    clocks=defaultdict(list)
+    for row in costs.prior.get("mobile",[]):
+        if row["role"]=="D" and not row["block"].endswith("/original"):
+            clocks[row["block"]].append(row)
+    groups=defaultdict(list)
+    failed=0
+    for name,rows in clocks.items():
+        if any(r["status"] not in ("complete","network_error","timeout") for r in rows):
+            return dict(reason="unknown-detail-outcome")
+        if any(r["status"]!="complete" for r in rows):
+            failed+=1
+            continue
+        if (len(rows)!=2 or rows[0]["n"]!=s.images or rows[1]["n"] not in (3,4)
+                or not all(isfinite(r["duration"]) and r["duration"]>0 for r in rows)):
+            continue
+        groups[name.split("/")[0]].append(tuple(r["duration"] for r in rows))
+    if len(groups)<minimum:
+        return dict(reason="no-ordinary-support")
+    shot=median(costs.shots)
+    body=costs.travel(*left)+shot
+    if not isfinite(body) or body<=0:
+        return dict(reason="unknown-travel")
+    original=[]
+    for block in groups.values():
+        original.append(mean(max(0.,x-body)+y for x,y in block))
+    merged=[row["duration"] for row in pairs]
+    def leave_one(values):
+        return [mean(values)]+[(sum(values)-x)/(len(values)-1) for x in values]
+    floors=leave_one(original)
+    # Earlier receipts can make single reads cheaper. Use only observations
+    # already received, and the same-role median for shrinkage.
+    seen=[t for k,t in costs.feedback if k.startswith("D")]
+    samples=[v for group in groups.values() for item in group for v in item]
+    local=(3*median(samples)+sum(seen))/(3+len(seen))
+    floors.append(max(0.,local-body)+local)
+    low=min(floors)
+    high=max(leave_one(merged))
+    per_group=failed/(failed+sum(map(len,groups.values())))
+    shock=max(per_group,costs.prior.get("entry_outage",0.))
+    fee=opt["compute_ms"]/1000.
+    return dict(reason="matched",gain_s=(1-shock)*(low-high)-fee,risk_delta=0.,
+                ordinary_floor_s=low,paired_upper_s=high,body_s=body,shared_outage=shock,
+                single_groups=len(groups),paired_groups=len(pairs),failed=failed,
+                onset_stress_s=(1-shock)*(low-max(merged))-fee,
+                assumption="Common transport shock and calibrated source accuracy only. No population guarantee.")
+
+
+def select(s,costs,opt,method,*,committed=None,misses=3):
+    from time import perf_counter
+    t=perf_counter()
+    left=route(s)
+    result=dict(selected="single",why="scope",at=s.at)
+    if left and method in ("without-history","flexed"):
+        plans=[]
+        if committed:
+            candidates=[tuple(tuple(k) for k in committed)]
+        else:
+            candidates=layouts(left)
+        for plan in candidates:
+            if len(plan[0])!=2:
+                continue
+            proof=witness(s,plan,opt,misses if committed else 3)
+            if proof["ok"]:
+                plans.append(proof)
+        if plans:
+            # Fewest requests, then least return motion, then stable order.
+            proof=min(plans,key=lambda q:(q["sends"],q["motion"],q["packets"]))
+            result.update(proof=proof,target=left[1])
+            if committed or method=="without-history":
+                result.update(selected="combine",why="carry-over" if committed else "fixed-legal")
+            else:
+                price=timing(s,costs,opt)
+                result.update(value=price,why=price["reason"])
+                if price["reason"]=="matched":
+                    if price["gain_s"]>opt["margin"] and price["risk_delta"]<=0:
+                        result.update(selected="combine",why="paired-bound")
+                    else:
+                        result.update(why="preserve")
+        else:
+            result.update(why="no-admitted-layout")
+    result["compute_s"]=perf_counter()-t
+    if result["compute_s"]>opt["compute_ms"]/1000.:
+        result.update(selected="single",why="calculation-limit")
+    return result
+class DetailContinuation:
+    """Attach a released detail option to the next ordinary controller call."""
+    def __init__(self):
+        self.book=()
+        self.debt=()
+        self.misses=3
+        self.active=None
+        self.blocked=False
+
+    def clear(self):
+        self.book=()
+        self.debt=()
+        self.active=None
+
+    def consider(self,loop):
+        from hashlib import sha256
+        from time import monotonic
+        from .mobile import State
+        self.active=None
+        r=loop.robot
+        ledger=loop.ledger
+        at=r.active()
+        if (not loop.options.get("pair_details") or loop.method not in
+                ("flexed","without-history","without-transit","without-front-merge") or not loop.model
+                or loop.releases or loop.recovery_due or loop.retained or self.blocked or self.debt
+                or not at.startswith("D") or at in ledger.facts or not ledger.permits(at)
+                or not ledger.offer or not r.fresh() or ledger.conflict or ledger.violations
+                or r.scene["catalog"]["scene_conditions"].get("dynamic") is not False):
+            return
+        def state():
+            return State(ledger.offer,ledger.facts,at,0.,r.execution_deadline_monotonic-monotonic(),
+                      loop.model.request_budget.limit-loop.model.calls,3,r.motion_limit-r.flight.motion,
+                      verified_finish=r.intent.on_finish)
+        left=route(state())
+        if len(left)<2 or (len(left)>2 and not loop.options.get("multi_detail")):
+            return
+        if self.book and (tuple(k for g in self.book for k in g)!=left or len(self.book[0])!=2):
+            self.clear()
+        if not loop.held:
+            loop.held=r.observe()
+        frame,geometry=loop.held
+        if frame["epoch"]!=r.epoch or frame["key"]!=at or sha256(frame["data"]).hexdigest()!=frame["sha256"]:
+            raise ValueError("Reached detail has no matching exposure")
+        s=state()
+        choice=select(s,r.costs,loop.options,loop.policy_method,committed=self.book,misses=self.misses)
+        r.log("detail-choice",step=loop.step+1,first=frame["exposure"],pending=left,**choice)
+        if choice["selected"]!="combine":
+            return
+        target=choice["target"]
+        if (not r.single_leg(target) or not r.fresh() or s.facts!=ledger.facts or ledger.conflict
+                or ledger.violations or ledger.offer!=s.order or r.active()!=at
+                or loop.model.request_budget.limit-loop.model.calls!=s.sends
+                or choice["proof"]["seconds"]>=r.execution_deadline_monotonic-monotonic()
+                or choice["proof"]["motion"]>=r.motion_limit-r.flight.motion):
+            r.log("detail-cancelled",step=loop.step+1,site=target)
+            return
+        loop.archive()
+        old=loop.releases[-1]["image_id"]
+        r.log("collect-detail-before-send",step=loop.step+1,origin=at,site=target,source=old,
+              exposure=frame["exposure"])
+        r.move(target,single=True)
+        loop.held=r.observe()
+        self.active=(dict(frame,image_id=old),geometry,loop.held[0])
+        self.book=tuple(tuple(g) for g in choice["proof"]["packets"][1:])
+
+    def inputs(self,loop,data,images):
+        from hashlib import sha256
+        from .mobile_execution import shown_ids
+        first,geometry,second=self.active
+        new=dict(second,image_id=data["current_image_id"])
+        before=dict(data,geometry=geometry,current_image_id=first["image_id"],view_history=data["view_history"][:-1])
+        anchor=data["view_history"][0]
+        amended=bundle(before,first,new,data["geometry"],loop.ledger.offer,
+                    [r.name for r in loop.ledger.outstanding],loop.ledger.released,0.,anchor)
+        mapping=dict(zip(shown_ids(data),images))
+        attached=[mapping[name] for name in shown_ids(amended)]
+        if any(meta["sha256"]!=sha256(raw["data"]).hexdigest()
+               for meta,raw in zip((first,new),attached[1:])):
+            raise ValueError("Mismatched close-up images")
+        loop.robot.log("detail-input",step=loop.step,fields=amended["pending_details"],
+                       exposures=[first["exposure"],second["exposure"]])
+        return amended,attached,loop.system+NOTICE
+
+    def receipt(self,loop,reply,prior_offer,at):
+        """Never infer a missing identifier. Stop speculative travel until repaired."""
+        if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
+            self.clear()
+            return reply
+        action=reply["action"]
+        self.blocked=bool(action.get("immediate") is True)
+        if self.active:
+            expected=(self.active[0]["key"],self.active[2]["key"])
+            self.debt=tuple(k for k in reversed(expected) if k not in loop.ledger.facts)
+            self.misses-=len(self.debt)
+            loop.robot.log("detail-receipt",step=loop.step,accepted=[k for k in expected if k not in self.debt],
+                           missing=self.debt,remaining_repairs=self.misses)
+            self.active=None
+        elif self.debt and at in self.debt:
+            if at not in loop.ledger.facts:
+                self.misses-=1
+            self.debt=tuple(k for k in self.debt if k not in loop.ledger.facts)
+        if (self.blocked or prior_offer!=loop.ledger.offer or loop.ledger.violations or
+                loop.ledger.conflict or not loop.robot.fresh() or self.misses<0):
+            self.clear()
+            return reply
+        if self.debt and action.get("type")=="record" and not reply.get("report"):
+            due=self.debt[0]
+            if at!=due and loop.ledger.permits(due) and loop.model.calls<loop.model.request_budget.limit:
+                loop.robot.log("detail-repair",step=loop.step,origin=at,target=due)
+                return dict(reply,action=dict(type="move",goal=due))
+        if self.debt and action.get("type")=="move" and loop.robot.resolve(action.get("goal"))!=self.debt[0]:
+            # Explicit new control takes precedence over a conditional booking.
+            self.clear()
+        return reply

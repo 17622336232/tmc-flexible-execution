@@ -160,7 +160,7 @@ class RowRobot:
             source=shown.get(data.get("current_image_id"))
             seconds=None
             if (source and source["key"] in added and not data.get("pending_surveys")
-                    and not data.get("pending_recheck")):
+                    and not data.get("pending_recheck") and not data.get("pending_details")):
                 if not self.dispatch_clock:
                     seconds=now-t
                 else:
@@ -194,13 +194,15 @@ class Loop:
         self.robot=robot
         self.root=root
         self.method=method
-        self.policy_method="flexed" if method in ("without-merge","without-transit") else method
+        self.policy_method="flexed" if method in ("without-merge","without-transit","without-detail-merge") else method
         self.options=settings["policy"]
-        self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit"))
+        self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
         self.model=None
         self.pair=None
         self.standby=None
         self.cover=None
+        from .detail_pair import DetailContinuation
+        self.ids=DetailContinuation()
         self.recovery_due=None
         self.protected=0
         self.retained=[]
@@ -247,6 +249,7 @@ class Loop:
         self.ask_held=None
         if self.retained:
             self.release_retained()
+        self.ids.consider(self)
         # A normal GPT move can also reach the first source. Use the one
         # observation this iteration would take, with the same true pose.
         if (self.combine and self.model and not self.held and not self.releases and self.ledger.offer
@@ -573,6 +576,8 @@ class Loop:
         transit=None
         saved=[]
         prompt=self.pair_prompt if paired else self.system
+        if self.ids.active:
+            data,images,prompt=self.ids.inputs(self,data,images)
         if self.ask_held:
             if self.ask_held["image_id"] not in shown_ids(data)[:-1] or paired:
                 raise ValueError("Retained original must be attached as history")
@@ -583,7 +588,8 @@ class Loop:
         # The current evidence is frozen before making any motion decision.
         if self.recovery_due in self.ledger.facts:
             self.recovery_due=None
-        eligible=(self.method!="common" and not self.recovery_due and offer and at!="H" and not self.ledger.conflict
+        eligible=(self.method!="common" and not self.recovery_due and not self.ids.debt and not self.ids.active
+                  and offer and at!="H" and not self.ledger.conflict
                   and not self.ledger.violations and self.robot.fresh()
                   and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
         def ask():
@@ -662,6 +668,8 @@ class Loop:
                     reply=f.result()
             finally:
                 model.dispatch_signal=None
+        if self.options.get("pair_details"):
+            reply=self.ids.receipt(self,reply,offer,at)
         if self.ask_held:
             action=(reply.get("action") or {}) if isinstance(reply,dict) else {}
             target=self.ask_held["station"]

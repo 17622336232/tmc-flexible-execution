@@ -256,7 +256,15 @@ def timing_and_adoption(ep,cfg,g):
     survey={e["step"]:e for e in journal if e["event"]=="survey-choice"}
     preparations={e["step"]:e for e in journal if e["event"]=="collect-before-send"}
     scores={e["step"]:e for e in journal if e["event"]=="selection"}
-    compute=[e["compute_s"] for e in journal if e["event"] in ("survey-choice","selection","arrival-choice","transit-choice")]
+    compute=[e["compute_s"] for e in journal if e["event"] in
+             ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection")]
+    if abs(sum(compute)-g["compute_s"])>1e-6:
+        raise ValueError("Incomplete decision overhead")
+    for e in receipts.values():
+        if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
+            a,b=timings[e["call"]]
+            if abs(e["feedback_s"]-(b-a))>1e-9 or b>e["t"]:
+                raise ValueError("Service feedback precedes the answer or includes setup")
     adopted={g["evidence"][e["key"]]["exposure"] for e in g["adopted"]}
     travel=[]
     for step,a in sorted(actions.items()):
@@ -319,11 +327,55 @@ def timing_and_adoption(ep,cfg,g):
                both_delivered=len(cited)==2 and g["strict"],seconds=z-t,first_from_advance=photos[0]["exposure"] in adopted,
                second_in_preparation=photos[1]["received"]<=t,time_before_send_s=t-picked["t"],
                forecast=picked.get("value",{}).get("gain_s"),status=(q.get("error") or {}).get("code","complete")))
+    details=[]
+    for ev in journal:
+        if ev["event"]!="detail-input":
+            continue
+        step=ev["step"]
+        pick=next(v for v in journal if v["event"]=="detail-choice" and v["step"]==step)
+        begin=next(v for v in journal if v["event"]=="collect-detail-before-send" and v["step"]==step)
+        prev=receipts[step-1]
+        targets=[r["station"] for r in ev["fields"]]
+        ids=[v["image_id"] for v in ev["fields"]]
+        if (not pick["proof"]["ok"] or pick["selected"]!="combine" or prev["t"]>pick["t"]
+                or pick["t"]>begin["t"] or begin["t"]>ev["t"] or set(targets)-set(prev["remaining"])
+                or any(k.startswith("S") for k in prev["remaining"])
+                or len(set(ids))!=2 or len(set(targets))!=2
+                or targets!=[begin["origin"],begin["site"]]):
+            raise ValueError("Undocumented or unapproved detail pair")
+        if step not in timings and not g["strict"]:
+            details.append(dict(step=step,status="not-dispatched"))
+            continue
+        q=calls[step-1]
+        a,b=timings[step]
+        if q["input"].get("pending_details")!=ev["fields"] or ev["t"]>a:
+            raise ValueError("Missing detail sources")
+        proof=[]
+        for site,pic,exposure in zip(targets,ids,ev["exposures"]):
+            frame=read(ep/"private/robot"/(pic+".json"))
+            positive="S"+site[1:]
+            before=[j for j,r in receipts.items() if j<step and positive in r["accepted"] and
+                    any(k.get("object_id")==positive and k.get("facts",{}).get("cracked") is True
+                        for k in (calls[j-1].get("output") or {}).get("records",[]))]
+            if (not before or max(timings[min(before)][1],receipts[min(before)]["t"])>frame["camera_begin"]
+                    or frame["key"]!=site or frame["received"]>a or frame["exposure"]!=exposure
+                    or frame["sha256"] not in q["image_sha256"]):
+                raise ValueError("Close-up before positive release")
+            proof.append(frame)
+        if proof[0]["received"]>pick["t"] or proof[1]["camera_begin"]<begin["t"]:
+            raise ValueError("Reordered detail evidence")
+        accepted=[k for k in targets if k in receipts.get(step,{}).get("accepted",())]
+        cited=[k for k,pic in zip(targets,ids) if g["evidence"].get(k,{}).get("source")==pic
+               and g["evidence"][k]["call"]==step]
+        if set(cited)-set(accepted):
+            raise ValueError("Unsupported paired ID")
+        details.append(dict(step=step,fields=targets,answered=accepted,in_report=cited,
+                            both_delivered=len(cited)==2 and g["strict"],seconds=b-a))
     transits=verify_transits(journal,timings,body,g,receipts)
     credited=sum(q["overlap_s"] for q in transits if q["delivered"])
     if credited+sum(q["real_overlap_s"] for q in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
-    return dict(advances=travel,combined=paired,transits=transits,transit_overlap_s=credited,
+    return dict(advances=travel,combined=paired,detail_pairs=details,transits=transits,transit_overlap_s=credited,
                 permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
                 arrival_reviews=sum(q["event"]=="arrival-choice" for q in journal),
                 usable_overlaps=sum(q["real_overlap_s"] for q in travel if q["delivered"] and g["strict"]),

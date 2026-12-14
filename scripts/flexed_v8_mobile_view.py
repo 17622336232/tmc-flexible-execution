@@ -15,11 +15,11 @@ from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
 NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
-       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","flexed":"FlexED"}
+       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问","flexed":"FlexED"}
 GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
         "row-dev04":"第 4 组 · 6 台","row-dev05":"第 5 组 · 6 台","row-dev06":"第 6 组 · 6 台",
         "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
-        "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台"}
+        "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台"}
 
 
 def record(root,cfg,blobs):
@@ -100,7 +100,7 @@ def record(root,cfg,blobs):
     missing=[k[8:] for k in g["failures"] if k.startswith("missing:")]
     summary_loss=bool(missing and all(k in accepted for k in missing) and g["return_home"])
     unsupported=any(v.startswith("unsupported:") for v in g["failures"])
-    requested={v["step"] for v in timeline if v["event"]=="paired-input"}
+    requested={v["step"] for v in timeline if v["event"] in ("paired-input","detail-input")}
     credited={}
     for field,proof in g["evidence"].items():
         credited.setdefault(proof["call"],[]).append(field)
@@ -111,7 +111,7 @@ def record(root,cfg,blobs):
     switches=[]
     partial=[]
     for v in timeline:
-        if v["event"]=="survey-choice" and v.get("value",{}).get("gain_s") is not None:
+        if v["event"] in ("survey-choice","detail-choice") and v.get("value",{}).get("gain_s") is not None:
             switches.append(dict(step=v["step"],site=v["at"],target=v["target"],
                 gain=v["value"]["gain_s"],choice=v["selected"],reason=v["why"]))
         if v["event"]=="transit-continued":
@@ -261,8 +261,8 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge','without-transit'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge','without-transit'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';

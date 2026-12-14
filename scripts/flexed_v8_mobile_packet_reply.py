@@ -73,7 +73,7 @@ def reconstruct(ep):
             packet=q["input"].get("pending_surveys")
             if not packet:
                 current=q["input"]["geometry"]["station"]
-                if current in accepted:
+                if current in accepted and not q["input"].get("pending_details") and not q["input"].get("pending_recheck"):
                     costs.feedback.append((current,q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"]
                                        if cfg["policy"].get("dispatch_clock") else q["wall_seconds"]))
                 continue
@@ -176,7 +176,8 @@ def decision_before_first_packet(ep,*,state_only=False):
                 raise ValueError("Changed observations")
             intent=intent.update(ledger.sites,q["output"],ledger.facts,ledger.conflict)
             current=q["input"]["geometry"]["station"]
-            if current in added and not q["input"].get("pending_surveys"):
+            if (current in added and not q["input"].get("pending_surveys") and
+                    not q["input"].get("pending_details") and not q["input"].get("pending_recheck")):
                 costs.feedback.append((current,q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"]
                                        if cfg["policy"].get("dispatch_clock") else q["wall_seconds"]))
     s=State(intent.order,ledger.facts,at,0.,start["until"]-choice["t"],cfg["per_arm"]-step+1,

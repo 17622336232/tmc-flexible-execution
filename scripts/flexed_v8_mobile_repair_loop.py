@@ -51,17 +51,17 @@ class Answers(Ordinary):
         at=data["geometry"]["station"]
         if at=="H":
             return dict(action=dict(type="submit"),report=dict(outcome="accepted",include_verified=True))
-        if self.loss and self.queue and at==self.queue[-1]:
-            self.bursts.append(data["current_image_id"])
-            self.loss-=1
-            return dict(action=dict(type="record"))
         rows=[]
         names=control.shown_ids(data)
-        sources=data.get("pending_surveys") or [dict(station=at,image_id=data["current_image_id"])]
+        sources=data.get("pending_surveys") or data.get("pending_details") or [dict(station=at,image_id=data["current_image_id"])]
         for item in sources:
             key,src=item["station"],item["image_id"]
             if src not in names or len(names)!=len(images):
                 raise ValueError("Unattached answer")
+            if self.loss and self.queue and key==self.queue[-1]:
+                self.bursts.append(src)
+                self.loss-=1
+                continue
             if key.startswith("S"):
                 value=self.labels[key]
             else:
@@ -75,18 +75,21 @@ class Answers(Ordinary):
         # hidden fault list or a future route to the policy.
         details=["D"+k[1:] for k in reversed(SITES) if self.done.get(k) is True]
         target=next(k for k in list(SITES)+details+["H"] if k not in self.done)
+        if target==at:
+            return dict(action=dict(type="record"),records=rows)
         return dict(action=dict(type="move",goal=target),records=rows)
 
 
-def episode(bits,loss,delay=0.,arm="without-history"):
+def episode(bits,loss,delay=0.,arm="without-history",details=False,history=None):
     actor=Answers(bits,loss,delay)
     cfg=read(PROTOCOL)
+    cfg["policy"].update(pair_details=details,multi_detail=details,dispatch_clock=history is not None)
     # The isolated test uses an artificial receipt delay, no flight clock.
     # Keep the real request count and mission budgets. Include budget overruns.
     with TemporaryDirectory() as tmp,patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
         root=Path(tmp)
         flight=Row(root/"photos")
-        bot=control.RowRobot(flight,HISTORY,cfg,root)
+        bot=control.RowRobot(flight,history if history is not None else HISTORY,cfg,root)
         report,stats=control.run(bot,cfg["instruction"],root,lambda *a,**kw:None,cfg["deadline"],
             model=actor,trace=Timeline(root/"timeline.jsonl"),method=arm,settings=cfg,started=monotonic())
         log=lines(root/"scheduler.jsonl")
@@ -99,7 +102,10 @@ def episode(bits,loss,delay=0.,arm="without-history"):
                 and bot.ledger.facts==actor.done and bound and not bot.ledger.violations and not bot.intent.on_finish)
         if stats["calls"]>cfg["per_arm"] or not bound or bot.ledger.violations:
             raise ValueError("Invalid control or accounting")
+        ids=[r for r in log if r["event"]=="detail-input"]
         return dict(mask="".join("1" if b else "0" for b in bits),algorithm=arm,loss=loss,delayed=bool(delay),
+                detail_pairs=[[f["station"] for f in r["fields"]] for r in ids],
+                detail_policy=[(r["at"],r["why"]) for r in log if r["event"]=="detail-choice"],
                 omitted=len(actor.bursts),sent=actor.calls,delivered=submitted,protected=offered,
                 calls_left=cfg["per_arm"]-actor.calls,route=flight.route,
                 pairs=[(r["at"],r["target"]) for r in pairs],
@@ -107,11 +113,14 @@ def episode(bits,loss,delay=0.,arm="without-history"):
                 overruns=sum(e.get("why")=="calculation-limit" for e in log),conditions=len(actor.queue))
 
 
-def study(arm,delay):
+def study(arm,delay,details=False,prior=None):
     results=[]
+    h=read(prior) if prior else None
+    if h is not None:
+        h["leg_span"]=read(PROTOCOL)["policy"]["leg_span"]
     for bits in product((False,True),repeat=6):
         for loss in range(4 if any(bits) else 1):
-            results.append(episode(bits,loss,delay,arm))
+            results.append(episode(bits,loss,delay,arm,details,h))
     summary=[]
     for n in range(4):
         for reserve in (True,False):
@@ -124,7 +133,8 @@ def study(arm,delay):
                             renewed=sum(r["renewed"] for r in group),
                             ceiling_hits=sum(r["overruns"] for r in group)))
     return dict(source=digest(Path(__file__)),config=digest(PROTOCOL),
-                implementation=digest(Path(control.__file__)),arm=arm,delay=delay,summary=summary,events=results,
+                implementation=digest(Path(control.__file__)),arm=arm,delay=delay,detail_control=details,
+                prior=digest(prior) if prior else None,summary=summary,events=results,
                 scope="Synthetic answer-omission stress on a static aligned row. A single-field witness reserves one omission. A survey fallback reserves three. Each run requires H confirmation. No performance or reliability estimate.")
 
 
@@ -133,10 +143,12 @@ if __name__=="__main__":
     p.add_argument("--arm",choices=["without-history","flexed"],required=True)
     p.add_argument("--delay",type=float,default=0.)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--details",action="store_true")
+    p.add_argument("--prior",type=Path)
     a=p.parse_args()
     if not 0<=a.delay<=.2:
         p.error("Small bounded stub time only")
-    result=study(a.arm,a.delay)
+    result=study(a.arm,a.delay,a.details,a.prior)
     write(a.out,result)
     for row in result["summary"]:
         print(row)

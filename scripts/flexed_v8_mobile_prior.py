@@ -46,7 +46,7 @@ def prior(groups,calibrations):
                 h["sources"][str(file)]=digest(file)
             # Use only observations on ordinary controller turns for a
             # forecast of its own next response. No site index enters the sample.
-            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit"):
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge"):
                 continue
             seen_keys=set()
             for call in receipts:
@@ -65,7 +65,7 @@ def prior(groups,calibrations):
                     raise ValueError("Duplicate observation")
                 seen.add(token)
                 data=call["input"]
-                if data.get("pending_surveys") or data.get("pending_recheck"):
+                if data.get("pending_surveys") or data.get("pending_recheck") or data.get("pending_details"):
                     # A paired duration is not a new independent single-image reading.
                     continue
                 key=data["geometry"]["station"]
@@ -232,7 +232,8 @@ def pending_details(folder):
         previous=receipts.get(i-1,{})
         todo=previous.get("remaining",[])
         origin=q["input"]["geometry"]["station"]
-        if (not previous.get("offer") or origin not in todo or len(todo)!=2
+        if (q["input"].get("pending_details") or q["input"].get("pending_recheck")
+                or not previous.get("offer") or origin not in todo or len(todo)!=2
                 or len(set(todo))!=2 or not all(k.startswith("D") for k in todo)):
             continue
         target=next(k for k in todo if k!=origin)
@@ -265,6 +266,30 @@ def include_detail_history(h,groups):
     return h
 
 
+def calibrated_details(h,directory):
+    """Only return timing, prefix grouping and aggregate validation, never identities."""
+    from scripts.flexed_v8_detail_photos import metered,ROOT
+    if directory.resolve()!=ROOT.resolve():
+        raise ValueError("Expected the registered released-detail assay")
+    path=directory/"registration.json"
+    frozen=read(path)
+    record=directory/"summary.json"
+    if not record.exists():
+        raise ValueError("No closed calibration")
+    grades=read(record)
+    calls=metered(frozen)
+    if (len(grades)!=frozen["max_sends"] or len(grades)!=len(calls)
+            or any(q["group"]!=g or q["elapsed"]!=r["return_monotonic_seconds"]-r["dispatched_monotonic_seconds"]
+                   or q["error"]!=(r.get("error") or {}).get("code") for q,(g,r) in zip(grades,calls))):
+        raise ValueError("Detail calibration is incomplete or has drifted")
+    h["sources"].update({str(p):digest(p) for p in (path,record)})
+    # Do not include target names, expected answers, photos, or any trial-specific
+    # labels. Failure quality is a common veto on this class, never per sample.
+    h["released_detail_pairs"]=[dict(group=i,duration=q["elapsed"],ok=q["strict"])
+                                for i,q in enumerate(grades)]
+    return h
+
+
 if __name__=="__main__":
     parser=ArgumentParser()
     parser.add_argument("groups",nargs="+")
@@ -273,6 +298,7 @@ if __name__=="__main__":
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--online-packets",action="store_true")
     parser.add_argument("--detail-history",action="store_true")
+    parser.add_argument("--detail-root",type=Path)
     args=parser.parse_args()
     data=prior(args.groups,args.calibration)
     if args.paired_root:
@@ -284,6 +310,9 @@ if __name__=="__main__":
         print("Paired timing observations",len(data["adjacent_surveys"]))
     if args.detail_history:
         data=include_detail_history(data,args.groups)
+    if args.detail_root:
+        data=calibrated_details(data,args.detail_root)
+        print("Terminal detail clocks",len(data["released_detail_pairs"]))
     write(args.out,data)
     print("Clocks",len(data["legs"]),len(data["photos"]),len(data["failures"]))
     print(Counter((r["role"],r["n"],r["status"]) for r in data["mobile"]))
