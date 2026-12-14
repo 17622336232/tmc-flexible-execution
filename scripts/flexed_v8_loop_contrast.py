@@ -39,7 +39,8 @@ class Rejoin(OnPath):
 
 
 def replay(ep,cfg,h,variant):
-    method="without-history" if variant in ("fixed-fewest","fixed-separate") else ep.name
+    method=("without-history" if variant in ("fixed-fewest","fixed-separate")
+            else "flexed" if variant=="flexed" else ep.name)
     hold_d=variant in ("hold-both","hold-number")
     hold_s=variant in ("hold-both","hold-front")
     class Conditional(Recorded):
@@ -106,13 +107,13 @@ def replay(ep,cfg,h,variant):
             row.update(reason=str(e)[:160])
         journal=lines(root/"scheduler.jsonl")
         active=[(x["step"],x.get("site") or x.get("via")) for x in journal
-               if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start")]
+               if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start")]
         # Retain compact payment checks at the actual stage boundary.
         log=lines(tape.check("private/robot/scheduler.jsonl"))
         reserves=[]
         for x in journal:
             if x["event"] not in ("sweep-renew","selection","transit-choice","released-order",
-                                   "detail-choice","survey-choice") or not (x.get("proof") or {}).get("ok"):
+                                   "detail-choice","survey-choice","id-leg-choice") or not (x.get("proof") or {}).get("ok"):
                 continue
             live=[v for v in log if (v["event"],v.get("step"))==(x["event"],x.get("step"))]
             if len(live)!=1:
@@ -166,7 +167,7 @@ def study(ep,*,fixed=False):
         delays[station[0]]+=amount
         placements.append(dict(step=n,at=station,seconds=amount))
     expected=[(x["step"],x.get("site") or x.get("via")) for x in lines(ep/"private/robot/scheduler.jsonl")
-              if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start")]
+              if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start")]
     for v in results:
         filt={"hold-both":("S","D"),"hold-front":("S",),"hold-number":("D",)}.get(v["setting"],())
         match=[(i,k) for i,k in expected if questions[i-1]["input"]["geometry"]["station"][:1] not in filt]

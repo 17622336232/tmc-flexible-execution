@@ -13,7 +13,7 @@ from research.flexed_v8.history import digest
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
-NAMES={"priority-first":"建议近拍优先","stationary-first":"首组原位等候","nearest-release":"获准后就近","without-many-order":"保持多项原序","original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
+NAMES={"fixed-separate":"固定分读","priority-first":"建议近拍优先","stationary-first":"首组原位等候","nearest-release":"获准后就近","without-many-order":"保持多项原序","original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
        "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问",
        "without-survey-transit":"关闭末台等待期回查","marginal-survey":"不区分已确认状态",
@@ -24,7 +24,8 @@ GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台"
         "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
         "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台",
         "row-pressure01":"高负荷校准 1 · 单独报告","row-pressure02":"高负荷校准 2 · 单独报告",
-        "row-pressure03":"四项近拍 · 压力 3","row-pressure04":"多项许可 · 压力 4"}
+        "row-pressure03":"四项近拍 · 压力 3","row-pressure04":"多项许可 · 压力 4",
+        "row-pressure05":"六台都要读号 · 压力 5"}
 
 
 def record(root,cfg,blobs):
@@ -171,6 +172,14 @@ def record(root,cfg,blobs):
             desc="收到回包后，在 "+v["via"]+" 改去 "+v["requested"]
         elif event=="packet-stage-restored":
             desc="现场条件变化，已退回 "+v["at"]
+        elif event=="id-leg-continued":
+            desc="等待两项编号时已飞到 "+v["via"]+"，回包确认继续查 "+v["target"]
+        elif event=="id-leg-cancelled":
+            desc="出发前情况改变，未执行到 "+v["via"]+" 的预约"
+        elif event=="id-leg-restored":
+            desc="两项尚未全部确认或指令改变，已复位到 "+v["origin"]
+        elif event=="detail-partner-change":
+            desc="现场复查后，更换合问的另一台为 "+v["selected"]
         elif event=="detail-route-start":
             desc="首张近照暂不发问，经 "+v["via"]+" 前往 "+v["target"]
         elif event=="detail-route-restored":
@@ -253,6 +262,8 @@ def collect(groups):
         root=BASE/name
         cfg=read(root/"registration.json")["config"]
         items=[]
+        if set(cfg["order"])-set(NAMES):
+            raise ValueError("Cannot silently omit a registered method")
         for arm in NAMES:
             folder=root/arm
             if arm not in cfg["order"] or not folder.exists():
@@ -411,8 +422,8 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','fixed-separate','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','fixed-separate','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '推迟近拍 '+x.changed+' 次，另做现场复核 '+x.reconsidered+' 次。':''):'';
