@@ -49,7 +49,8 @@ class Gate:
             return False
         # No IO between reading this gate and issuing the command.
         t=monotonic()
-        if boundary(self.loop) is not None or self.task.done():
+        if (boundary(self.loop) is not None or self.task.done()
+                or ("valid_until" in fee and not t<fee["valid_until"])):
             return False
         self.committed=t
         return True

@@ -107,13 +107,13 @@ def replay(ep,cfg,h,variant):
             row.update(reason=str(e)[:160])
         journal=lines(root/"scheduler.jsonl")
         active=[(x["step"],x.get("site") or x.get("via")) for x in journal
-               if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start")]
+               if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start","common-route-start")]
         # Retain compact payment checks at the actual stage boundary.
         log=lines(tape.check("private/robot/scheduler.jsonl"))
         reserves=[]
         for x in journal:
             if x["event"] not in ("sweep-renew","selection","transit-choice","released-order",
-                                   "detail-choice","survey-choice","id-leg-choice") or not (x.get("proof") or {}).get("ok"):
+                                   "detail-choice","survey-choice","id-leg-choice","common-route-choice") or not (x.get("proof") or {}).get("ok"):
                 continue
             live=[v for v in log if (v["event"],v.get("step"))==(x["event"],x.get("step"))]
             if len(live)!=1:
@@ -132,7 +132,7 @@ def replay(ep,cfg,h,variant):
                 available_motion=cfg["motion_budget"]-used-proof["motion"]))
         row.update(calls=tape.calls,path=flight.route,heard=tape.reached,advances=active,balances=reserves,
             policy=method,choices=[(x["event"],x.get("step"),x.get("selected"),x.get("why"))
-               for x in journal if x["event"] in ("survey-choice","released-order","detail-choice","transit-choice")],
+               for x in journal if x["event"] in ("survey-choice","released-order","detail-choice","transit-choice","common-route-choice")],
             postponed=[q["site"] for q in journal if q["event"]=="postponed"])
     return row
 
@@ -167,7 +167,7 @@ def study(ep,*,fixed=False):
         delays[station[0]]+=amount
         placements.append(dict(step=n,at=station,seconds=amount))
     expected=[(x["step"],x.get("site") or x.get("via")) for x in lines(ep/"private/robot/scheduler.jsonl")
-              if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start")]
+              if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start","common-route-start")]
     for v in results:
         filt={"hold-both":("S","D"),"hold-front":("S",),"hold-number":("D",)}.get(v["setting"],())
         match=[(i,k) for i,k in expected if questions[i-1]["input"]["geometry"]["station"][:1] not in filt]

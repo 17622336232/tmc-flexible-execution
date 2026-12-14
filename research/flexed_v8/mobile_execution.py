@@ -608,6 +608,9 @@ class Loop:
                 or task.done() or not self.robot.fresh() or not state.at.startswith("D")):
             return None
         from dataclasses import replace
+        if self.options.get("shared_transit") and len(state.work())>=3:
+            from .shared_transit import attempt
+            return attempt(self,state,target,signal,task)
         from .transit import ready,select as choose
         from .arrival import first_observed
         robot=self.robot
@@ -657,6 +660,10 @@ class Loop:
 
     def after_transit(self,step_taken,reply,current_image):
         """A completed read plus the matching instruction commits the rest."""
+        if self.options.get("shared_transit"):
+            from .shared_transit import Prefix,settle
+            if isinstance(step_taken,Prefix):
+                return settle(self,step_taken,reply,current_image)
         origin,via,target=step_taken
         action=reply.get("action") if isinstance(reply,dict) else None
         goal=self.robot.resolve(action.get("goal")) if isinstance(action,dict) and action.get("type")=="move" else None
@@ -962,7 +969,14 @@ class Loop:
                             # the shorter reversible prefix. It has its own proof.
                             transit=self.consider_transit(state,selection["target"],signal,f)
                     from .insert_ready import receive
-                    reply,early=receive(self,f,early,data,prior)
+                    try:
+                        reply,early=receive(self,f,early,data,prior)
+                    except Exception:
+                        if transit and self.options.get("shared_transit"):
+                            from .shared_transit import Prefix,undo
+                            if isinstance(transit,Prefix):
+                                undo(self,transit)
+                        raise
             finally:
                 model.dispatch_signal=None
         if survey_move:

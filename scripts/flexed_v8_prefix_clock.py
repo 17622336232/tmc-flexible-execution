@@ -91,7 +91,7 @@ def branch(ep,mode="unchanged",*,charge=True,settings=None):
         raise ValueError("Unsupported branch")
     expected=[(v["step"],v.get("site") or v.get("via"))
               for v in lines(ep/"private/robot/scheduler.jsonl")
-              if v["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start")]
+              if v["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start","common-route-start")]
     if mode=="unchanged" and ep.name=="without-approach":
         mode="flexed"
         settings=dict(settings or {},measured_approach=False)

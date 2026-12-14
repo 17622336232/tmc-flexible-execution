@@ -250,6 +250,20 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
     credits=tuple(v and i not in withhold for i,v in enumerate(requested))
     best={}
     count=0
+    band=None
+    if opt.get("service_envelope") and not transfers:
+        from .service_band import envelope,difference
+        band=envelope(history,opt)
+    # The old all-durations stress is logged even when the empirical
+    # estimate is in use. No prospective map admission is inferred.
+    memo={}
+    def delta(cheap,dear,parallel):
+        if not band:
+            return simultaneous(cheap,dear,*clocks,parallel)
+        key=(cheap,dear,parallel)
+        if key not in memo:
+            memo[key]=difference(cheap,dear,parallel,band)
+        return memo[key]
     # A pending two-bay jump can require a map-specific detour. Favor
     # the suggestion with full overlap, but erase the competing overlap
     # on every such uncertain flight in another simultaneous stress.
@@ -265,17 +279,23 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
         proposed=[u[1]+photos[1] for u in trial[1:-1]]+[0.]
         flags=[u[2] and can for u,can in zip(trial[1:-1],credits)]+[True]
         for alignment,current in (("slot",previous),("identity",[by_id[k] for k in order])):
-            nominal=blocked=serial=start
+            nominal=blocked=serial=extreme=start
             penalty=0.
             for i,(cheap,dear,parallel) in enumerate(zip(current,proposed,flags)):
-                active=simultaneous(cheap,dear,*clocks,parallel)
-                hold=simultaneous(cheap,dear,*clocks,False)
+                active=delta(cheap,dear,parallel)
+                hold=delta(cheap,dear,False)
                 nominal+=active
                 serial+=hold
                 jump=i<len(long_legs) and long_legs[i]
+                if band:
+                    extreme+=simultaneous(cheap,dear,*clocks,parallel and not jump)
                 if jump:
                     penalty=max(penalty,active-hold)
                 blocked+=hold if jump else active
+            if band:
+                key=alignment+"_extreme"
+                if key not in best or extreme<best[key][0]:
+                    best[key]=(extreme,seq)
             for label,val in (("full",nominal),("lost_one",nominal-penalty),("blocked",blocked),("serial",serial)):
                 name=alignment+"_"+label
                 if name not in best or val<best[name][0]:
@@ -284,7 +304,12 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
     # Use no reliability bonus from reducing distance or reordering.
     retained=(1-outage)**len(order)
     fee=(1+len(order))*opt["compute_ms"]/1000.
-    cases={k:retained*v[0]-fee for k,v in best.items()}
+    if band:
+        # A common disruption forfeits any time saving. Give no bonus
+        # to a worse plan when that happens. Union bound on the stressed
+        # per-read rate, without assuming independent outages.
+        retained=max(0.,1.-len(order)*max(outage,band["stress_outage"]))
+    cases={k:(1. if band and v[0]<0 else retained)*v[0]-fee for k,v in best.items()}
     robust=min(("slot_blocked","identity_blocked"),key=cases.get)
     guarded=cases[robust]
     # A transferred edge is supported by other places, not the target.
@@ -295,7 +320,11 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
     extra=opt.get("ordering_extra_risk",0.)
     if not isfinite(extra) or not 0<=extra<=1:
         return dict(why="invalid-risk")
-    return dict(why="measured",gain_s=gross-extra*s.remaining,extra_risk=extra,
+    info={}
+    if band:
+        info.update(service_envelope=band,old_extreme_s=min((1-outage)**len(order)*best[x+"_extreme"][0]
+                             for x in ("slot","identity"))-fee-extra*s.remaining)
+    return dict(why="measured",gain_s=gross-extra*s.remaining,extra_risk=extra,**info,
           serial_s=min(cases[k+"_serial"] for k in ("slot","identity")),
           sensitivities=cases,pricing_rule=robust,unconfirmed_jumps=long_legs,
           transfers=transfers,conditional_gain_s=guarded-extra*s.remaining,
@@ -305,9 +334,10 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
           raw_difference_s=best[robust][0],retained=retained,failed=failed,
           break_even_risk=max(0.,gross)/s.remaining,
           decision_extra_risk=max(0.,gross-opt["margin"])/s.remaining,
-          exposure=photos,fee_s=fee,assumption="Matched single-ID service by slot and by identity. "
-          "No overlap credit on unconfirmed non-adjacent flights. Same service and physical risk. "
-          "Historical interpolation, not a physical guarantee.")
+          exposure=photos,fee_s=fee,assumption=(
+          ("Completed-read means in a historical width envelope. Equal interruption and movement risks. "
+           if band else "Matched single-ID service by slot and by identity. Same service and physical risk. ")+
+          "No overlap credit on unconfirmed non-adjacent flights. Historical interpolation, not a physical guarantee."))
 
 def choose(s,suggested,goals,history,opt,mode):
     begin=perf_counter()
