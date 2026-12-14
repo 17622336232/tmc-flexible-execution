@@ -1152,11 +1152,19 @@ class Loop:
                             **self.robot.snapshot())
         if (self.options.get("released_order") and not self.options.get("disable_released_order")
                 and not early and not transit and not survey_move and not fb and at not in facts and goal):
-            from .released_order import release
-            selected=release(self,model,prior,reply,at,goal,data["current_image_id"])
+            if self.options.get("revisit_order") and at.startswith("D"):
+                from .remaining_order import offer as reconsider_tail
+                selected=reconsider_tail(self,model,prior,reply,at,goal,data)
+                if selected:
+                    # Verified optional movement has already run. Preserve
+                    # the normal arrival feedback, never execute it twice.
+                    reached=self.robot.snapshot()
+                    fb=dict(ok=True,position=reached["position"],yaw=reached["yaw"])
+            else:
+                from .released_order import release
+                selected=release(self,model,prior,reply,at,goal,data["current_image_id"])
             if selected:
-                # Raw reply stays in the signed request log. Let the ordinary
-                # actuator apply the same permission checks and move feedback.
+                # The original reply stays in the signed request log.
                 action=dict(type="move",goal=selected)
                 goal=selected
                 reply={**reply,"action":action}

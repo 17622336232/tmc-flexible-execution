@@ -426,6 +426,94 @@ def order_audit(journal,calls,body,receipts,strict,policy=None):
     return steps
 
 
+def remaining_checks(log,calls,body,receipts,cfg,grade,begin):
+    """Only the actual authorized arrival followed by a delivered photo earns credit."""
+    from research.flexed_v8.mobile import resolve_station
+    from research.flexed_v8.inbound import hops
+    opt=cfg["policy"]
+    plan={r["step"]:r for r in log if r["event"]=="remaining-order"}
+    settled=[v for v in log if v["event"] in ("remaining-order-restored","remaining-order-arrived",
+                                             "remaining-order-declined")]
+    if (len(plan)!=sum(r["event"]=="remaining-order" for r in log)
+            or len(settled)!=len({v["step"] for v in settled})
+            or any(v["step"] not in plan for v in settled)):
+        raise ValueError("Inconsistent numbered-read decisions")
+    work={v["call"]:v for v in log if v["event"]=="work-update"}
+    rows=[]
+    for i,x in plan.items():
+        q=calls[i-1]
+        cmd=q["output"]["action"]
+        goals=q["input"]["scene_conditions"]["service_poses"]
+        r=receipts[i]
+        old,new=x["suggested"],x["selected"]
+        due=set(x["due"])
+        at=x["at"]
+        if (not opt.get("revisit_order") or not opt.get("many_order") or opt.get("disable_many_order")
+                or i<2 or not all(all(work[z].get(k) for k in ("many_order","on_order","on_owed")) for z in (i-1,i))
+                or work[i]["scope"]!=work[i-1]["scope"] or q["output"].get("report")
+                or set(cmd)-{"type","goal","immediate"} or cmd["type"]!="move"
+                or cmd.get("immediate",False) is not False or resolve_station(cmd["goal"],goals)!=old
+                or len(due)!=2 or set(x["releases"])!=due or due!=set(r["remaining"])
+                or not {old,new}<=due or at in due or not at.startswith("D") or at not in r["accepted"]
+                or r["violations"] or r["conflict"] or q["input"]["geometry"]["station"]!=at
+                or x["source"]!=q["input"]["current_image_id"] or x["source"] not in r["source_ids"]
+                or not q["return_monotonic_seconds"]<=r["t"]<=x["t"]
+                or not any(item.get("evidence_image_id")==x["source"] and item.get("object_id")=="S"+at[1:]
+                    and (item.get("facts") or {}).get("asset_id") for item in q["output"].get("records",[]))):
+            raise ValueError("No matching detail receipt and instruction")
+        for k,src in x["releases"].items():
+            parent="S"+k[1:]
+            if not k.startswith("D") or not any(j<i and parent in one["accepted"] and src in one["source_ids"]
+                   and any(item.get("evidence_image_id")==src and item.get("object_id")==parent
+                        and (item.get("facts") or {}).get("cracked") is True
+                        for item in calls[j-1]["output"].get("records",[])) for j,one in receipts.items()):
+                raise ValueError("Missing earlier release")
+        finish=next((e for e in settled if e["step"]==i),None)
+        if new==old:
+            if finish:
+                raise ValueError("Unchanged action cannot claim a switch")
+            continue
+        proof=x["proof"]
+        m,p,s,h,c=(opt[k+"_bound"] for k in ("move","photo","service","home","check"))
+        d=lambda k:abs(int(k[1:])-int(new[1:]))
+        first=proof["first_leg"]
+        count=max(hops(at,old)+hops(old,new),hops(at,new)+hops(new,old))
+        if first!="direct":
+            if first not in r["offer"] or d(first)>=d(at):
+                raise ValueError("Unverified first waypoint")
+            for k in r["offer"]:
+                if k==first or d(k)<d(first):
+                    count=max(count,1+d(first)-d(k)+hops(k,at)+hops(at,old)+hops(old,new))
+        elapsed=sum(u-l for l,u,k,_ in body if u<=x["t"] and k=="move")
+        if (not proof["ok"] or first!=x["first_leg"] or not 6<=proof["sends"]<=cfg["per_arm"]-i
+                or not count*m+h<=proof["motion"]<cfg["motion_budget"]-elapsed
+                or not count*(m+c)+6*(p+s+2*c)+h+2*c<=proof["seconds"]<begin+cfg["deadline"]-x["t"]
+                or x["compute_s"]*1000>opt["compute_ms"]):
+            raise ValueError("No joint return budget")
+        if not finish:
+            if grade["strict"]:
+                raise ValueError("No settlement")
+            continue
+        moved=[v for v in body if v[1]>q["dispatched_monotonic_seconds"] and v[0]<finish["t"]]
+        changed=finish["event"]=="remaining-order-arrived"
+        restored=finish["event"]=="remaining-order-restored"
+        if (finish["t"]<x["t"] or any(l<x["t"] or u>finish["t"] or k!="move" for l,u,k,_ in moved)
+                or any(not v[3].startswith("via-") or v[3][4:] not in r["offer"] for v in moved[:-1])
+                or bool(moved)!=(changed or restored)):
+            raise ValueError("Unaccounted intermediate action")
+        if moved and (moved[-1][3]!=(new if changed else at)
+                     or moved[0][3]!=(new if first=="direct" else "via-"+first)):
+            raise ValueError("Wrong actual position after a remaining-order decision")
+        proof_image=grade["evidence"].get(new,{})
+        camera=next((v for v in body if v[0]>=finish["t"]),None)
+        if changed and (finish["site"]!=new or (camera and camera[2:]!=("photo",new))):
+            raise ValueError("Wrong photograph after arrival")
+        used=bool(changed and grade["strict"] and camera and proof_image.get("camera")==camera[0]
+                  and proof_image.get("call",0)>i)
+        rows.append(dict(call=i,suggested=old,selected=new,arrived=changed,restored=restored,delivered=used))
+    return rows
+
+
 def paused_evidence(ep,cfg,strict):
     """Only the registered corrected protocol can submit a cross-turn release."""
     from research.flexed_v8.pause_audit import audit as verify
@@ -483,8 +571,9 @@ def timing_and_adoption(ep,cfg,g):
     if abs(sum(compute)-g["compute_s"])>1e-6:
         raise ValueError("Incomplete decision overhead")
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
+    remaining=remaining_checks(journal,calls,body,receipts,cfg,g,read(ep/"result.json")["started"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check","common-route-choice"))
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("remaining-order","remaining-order-check","packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check","common-route-choice"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]
@@ -687,7 +776,7 @@ def timing_and_adoption(ep,cfg,g):
     if common+packet+cover+credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
     return dict(advances=travel,combined=paired,detail_pairs=details,detail_paths=decision_paths,transits=transits,transit_overlap_s=credited,
-                order_checks=orders,intervening=inserted,packet_paths=new,adopted_packet_overlap_s=packet,
+                order_checks=orders,remaining_checks=remaining,intervening=inserted,packet_paths=new,adopted_packet_overlap_s=packet,
                 id_legs=id_legs,adopted_id_leg_overlap_s=useful,
                 common_routes=shared,adopted_common_s=common,
                 survey_transfers=last,adopted_survey_transfer_s=cover,

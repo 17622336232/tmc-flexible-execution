@@ -174,6 +174,9 @@ def record(root,cfg,blobs):
         name="固定少问"
     go_home=sum(end-begin for begin,end,mode,k in b if mode=="move" and (k=="H" or k.startswith("home-leg-")))
     revised=[v for v in timeline if v["event"]=="released-order" and v["selected"]!=v["suggested"]]
+    revised.extend(v for v in timeline if v["event"]=="remaining-order-arrived")
+    tail={v["step"]:v for v in timeline if v["event"] in ("remaining-order-arrived",
+        "remaining-order-restored","remaining-order-declined")}
     checkpoints=[]
     for v in timeline:
         event=v["event"]
@@ -215,6 +218,10 @@ def record(root,cfg,blobs):
             desc="按指令优先读号后复查余项，保留 "+str(len(v["carried"]))+" 张正面照"
         elif event=="postponed":
             desc="保留 "+v["site"]+"，稍后再读号"
+        elif event=="remaining-order-arrived":
+            desc="已改序到达 "+v["site"]+"，原建议 "+v["original"]+" 仍需检查"
+        elif event=="remaining-order-restored":
+            desc="中转后已退回 "+v["at"]+"，继续原来的 "+v["original"]
         elif event=="released-order" and v["selected"]!=v["suggested"]:
             desc="已获许可，从 "+v["suggested"]+" 改为先查 "+v["selected"]
         else:
@@ -232,7 +239,7 @@ def record(root,cfg,blobs):
         goal=cmd.get("goal")
         if cmd.get("type")!="move" or goal not in due:
             continue
-        decision=next((v for v in timeline if v["event"] in ("released-order","landed-order") and
+        decision=next((v for v in timeline if v["event"] in ("released-order","landed-order","remaining-order") and
                        v.get("step")==step),None)
         if len(due)>2 and not (decision and decision.get("expanded")):
             continue
@@ -251,6 +258,10 @@ def record(root,cfg,blobs):
             price=(decision.get("price") or {}).get("gain_s")
             if price is not None and decision.get("expanded"):
                 desc+="，当时估计改序会"+("省" if price>=0 else "多用")+("%.2f 秒"%abs(price))
+            if decision["event"]=="remaining-order" and chosen!=goal:
+                event=tail.get(step,{}).get("event")
+                if event!="remaining-order-arrived":
+                    desc="已恢复原方案" if event=="remaining-order-restored" else "未确认改序到站"
         elif g["method"]=="without-released-order":
             desc="本趟关闭读号重排"
         else:

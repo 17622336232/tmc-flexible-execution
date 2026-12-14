@@ -38,6 +38,41 @@ class Rejoin(OnPath):
             self.pose=pose
 
 
+def held_order_boundary(proposal,journal,request,body):
+    """Post-hoc timing cut for a new check that retained an old command.
+
+    Pre-feature logs have no dedicated reservation event. Only a matching
+    current receipt, idle body and actually executed next movement support a
+    clock. This cut never creates a substitute reply for a changed order.
+    """
+    i=proposal["step"]
+    q=request[i-1]
+    src=q["input"]["current_image_id"]
+    action=(q.get("output") or {}).get("action") or {}
+    at=q["input"]["geometry"]["station"]
+    selected=proposal["selected"]
+    if (proposal["event"]!="remaining-order" or proposal["suggested"]!=selected
+            or proposal["source"]!=src or proposal["at"]!=at
+            or not at.startswith("D") or action.get("type")!="move" or action.get("goal")!=selected
+            or action.get("immediate",False) is not False):
+        return []
+    events=[r for r in journal if r["event"]=="receipt" and r.get("call")==i]
+    if len(events)!=1:
+        return []
+    item=events[0]
+    t=item["t"]
+    if (not q["return_monotonic_seconds"]<=t or at not in item["accepted"]
+            or set(proposal["due"])!=set(item["remaining"]) or item["conflict"] or item["violations"]
+            or any(u>q["dispatched_monotonic_seconds"] and l<t for l,u,_,_ in body)):
+        return []
+    moves=[r for r in body if r[0]>=t]
+    actual=next((v for v in moves if not (v[2]=="move" and v[3].startswith("via-"))),None)
+    if (not actual or actual[2:]!=("move",selected) or i>=len(request)
+            or actual[1]>request[i]["dispatched_monotonic_seconds"]):
+        return []
+    return [dict(t=moves[0][0],post_receipt=True)]
+
+
 def replay(ep,cfg,h,variant,*,held_survey=None):
     method=("without-history" if variant in ("fixed-fewest","fixed-separate")
             else "flexed" if variant=="flexed" else ep.name)
@@ -114,10 +149,12 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
         log=lines(tape.check("private/robot/scheduler.jsonl"))
         reserves=[]
         for x in journal:
-            if x["event"] not in ("sweep-renew","selection","transit-choice","released-order",
+            if x["event"] not in ("sweep-renew","selection","transit-choice","released-order","remaining-order",
                                    "detail-choice","survey-choice","id-leg-choice","common-route-choice") or not (x.get("proof") or {}).get("ok"):
                 continue
             live=[v for v in log if (v["event"],v.get("step"))==(x["event"],x.get("step"))]
+            if not live and x["event"]=="remaining-order" and row["supported"]:
+                live=held_order_boundary(x,log,tape.tape,clock_data(ep)[1])
             if len(live)!=1:
                 if row["supported"]:
                     row.update(supported=False,reason="No matching reservation")
@@ -128,13 +165,13 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
             at=sum(v["dispatched_monotonic_seconds"]<=t for v in tape.tape)
             # For a suppressed early sweep, account from the original
             # boundary with all earlier motion charged. This overstates used motion.
-            reserves.append(dict(event=x["event"],step=x["step"],t=t,
+            reserves.append(dict(event=x["event"],step=x["step"],t=t,post_receipt=live[0].get("post_receipt",False),
                 slack_s=flight.flight[0]["until"]-t-proof["seconds"],
                 available_sends=cfg["per_arm"]-at-proof["sends"],
                 available_motion=cfg["motion_budget"]-used-proof["motion"]))
         row.update(calls=tape.calls,path=flight.route,heard=tape.reached,advances=active,balances=reserves,
             policy=method,choices=[(x["event"],x.get("step"),x.get("selected"),x.get("why"))
-               for x in journal if x["event"] in ("survey-choice","released-order","detail-choice","transit-choice","common-route-choice")],
+               for x in journal if x["event"] in ("survey-choice","released-order","remaining-order","detail-choice","transit-choice","common-route-choice")],
             postponed=[q["site"] for q in journal if q["event"]=="postponed"])
     return row
 

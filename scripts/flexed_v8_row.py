@@ -92,6 +92,10 @@ class Flight:
             raise
         finally:
             self.motion+=monotonic()-begin
+        # A later map query can reject the next hop. Preserve the last
+        # physically confirmed station even on a partial multi-leg move.
+        if key.startswith("via-") and key[4:] in self.visited:
+            self.active=key[4:]
         self.event("move_end",key=key,actual=reached)
         return reached
 

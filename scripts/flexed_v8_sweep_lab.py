@@ -135,6 +135,8 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             questions=actor.issued,held=actor.repairs,
             advances=[(v["step"],v["site"]) for v in log if v["event"] in ("advance","advance-followup")],
             transfers=[v for v in log if v["event"].startswith("survey-transfer-")],
+            remaining_orders=[v for v in log if v["event"]=="remaining-order"],
+            order_outcomes=[v for v in log if v["event"].startswith("remaining-order-")],
             released_orders=[v for v in log if v["event"]=="released-order"],
             intervening=[v for v in log if v["event"].startswith("intervening-") or
                          v["event"]=="selection" and (v.get("inserted") or v.get("direct_alternative"))],
