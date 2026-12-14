@@ -57,13 +57,13 @@ def traces(ep,n,h):
             break
     if tuple(active)!=entry:
         return incomplete("interleaved")
-    if not all(u[0]==1 for u in requests) and [u[0] for u in requests]!=[3,3]:
-        return incomplete("other-partition")
+    sizes=[u[0] for u in requests]
     last=jobs[len(requests)]
     overlap=sum(max(0.,min(b,last[1])-max(a,last[0])) for a,b,_,site in body
                 if site.startswith(("D","via-")))
-    return dict(group=name,count=n,status="single" if len(requests)==n else "two-triples",
-            duration=[q[1] for q in requests],credit=overlap)
+    return dict(group=name,count=n,status="single" if len(requests)==n else
+                "two-triples" if sizes==[3,3] else "other-partition",widths=sizes,
+                duration=[q[1] for q in requests],credit=overlap)
 
 
 def terminal():
@@ -122,16 +122,21 @@ def extend(source,through):
     terminals=list(terminal())
     packet=[]
     for r in controls:
-        if r["status"]=="two-triples":
+        if r.get("widths",[-1])[-1]==3:
             packet.append(dict(group=r["group"],source="mobile",terminal=True,
                                duration=r["duration"][-1],ok=True))
     for v in terminals:
         packet.append(dict(group=v["group"],source="fixed",terminal=True,
                            duration=v["elapsed"],ok=v["strict"]))
-    if (sum(1 for r in h["triple_surveys"] if r["source_kind"]=="returned-packet")
-            !=2*sum(r["source"]=="mobile" for r in packet)):
-        # Generalize support only after explicit confirmation of new contexts.
-        raise ValueError("New grouping pattern needs a matching history definition")
+    for row in packet:
+        if row["source"]=="mobile" and not any(r.get("group")==row["group"] and r.get("binding")
+                and r.get("ok") and r["duration"]==row["duration"] for r in h["triple_surveys"]):
+            raise ValueError("Unconfirmed terminal triple")
+    # A triple used mid-survey must not become a terminal duration.
+    # Incomplete packets still enter the original quality/risk veto.
+    if not all(r.get("ok") for r in h["triple_surveys"]):
+        recorded=[r for r in h["triple_surveys"] if not r.get("ok")]
+        h["unsettled_triples"]=len(recorded)
     for p in (source,ROOT/"registration.json",ROOT/"summary.json",front.ROOT/"summary.json",*ROOT.glob("*/digests.json")):
         checked[str(p)]=digest(p)
     h["sources"].update(checked)

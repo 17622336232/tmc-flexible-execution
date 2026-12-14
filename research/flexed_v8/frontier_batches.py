@@ -102,6 +102,7 @@ def shape(s,opt,widths,rest):
          "motion" if f>=s.motion_left else "covered")
     return dict(ok=why=="covered",why=why,seconds=t,motion=f,sends=q,
          mode="variable-fronts",cases=rest["cases"],packets=groups,initial_s=initial,
+         owed=[k for k in s.work() if k.startswith("D")],
          stage_s=stages,first_bound=front,tail=rest,extra_confirmation=True,
          recover_fields=3,preserve=True)
 

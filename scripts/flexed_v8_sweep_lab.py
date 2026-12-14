@@ -137,6 +137,11 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             transfers=[v for v in log if v["event"].startswith("survey-transfer-")],
             released_orders=[v for v in log if v["event"]=="released-order"],
             transits=[v for v in log if v["event"].startswith("transit-")],
+            packet_stages=[v for v in log if v["event"].startswith(("packet-stage-","packet-repair-"))],
+            packet_events=[v for v in log if v["event"] in ("adopt-exposure","sweep-spare",
+                "sweep-repair","paired-input","receipt","return-protection","advance",
+                "sweep-local-repair","sweep-repair-revoked","postponed","packet-repair-ready","selection")]
+                if policy.get("packet_stage") else [],
             opened=[v["group"] for v in log if v["event"]=="sweep-ready"],
             renewed=[(v["packet"],v["carried"],v["proof"]["ok"]) for v in log if v["event"]=="sweep-renew"],
             priced=[v["proof"]["packets"] for v in log if v["event"]=="survey-choice"

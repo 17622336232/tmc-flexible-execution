@@ -1,0 +1,111 @@
+"""Post-seal audit only. No runtime access to a referee or future clocks."""
+
+
+def moved_to(q,target):
+    answer=q.get("output") or {}
+    action=answer.get("action") or {}
+    poses=q.get("input",{}).get("scene_conditions",{}).get("service_poses",{})
+    return (isinstance(action,dict) and action.get("type")=="move" and
+        action.get("immediate",False) is False and not answer.get("report")
+        and (action.get("goal")==target or target in poses and action.get("goal")==poses[target]))
+
+
+def verify(log,timings,body,grade,receipts,calls):
+    entries={}
+    for e in log:
+        if e["event"].startswith("packet-stage-"):
+            part=e["event"][13:]
+            slot=entries.setdefault(e["step"],{})
+            if part in slot:
+                raise ValueError("Duplicate packet transfer event")
+            slot[part]=e
+    work={e["call"]:e for e in log if e["event"]=="work-update"}
+    result=[]
+    for i,row in entries.items():
+        pick=row.get("choice")
+        if not pick or "start" not in row and len(row)>1:
+            raise ValueError("No transfer proposal")
+        if "start" not in row:
+            continue
+        action=row["start"]
+        at,via,target=(action[k] for k in ("at","via","target"))
+        t,stop=timings[i]
+        inputs=calls[i-1]["input"]
+        names={e["station"]:e["image_id"] for e in inputs["pending_surveys"]}
+        old=receipts[i-1]
+        needed=[k for k in old["remaining"] if k.startswith("S")]
+        old_site="S"+target[1:]
+        before=work[i-1]
+        proposal=next((e for e in log if e["event"]=="postponed" and e["step"]==i-1 and
+             e.get("reason")=="confirmed-forward-sweep" and e["site"]==target),None)
+        released=any(j<i and old_site in r["accepted"] and any(
+             f.get("object_id")==old_site and f["evidence_image_id"] in r["source_ids"]
+             and (f.get("facts") or {}).get("cracked") is True
+             for f in (calls[j-1].get("output") or {}).get("records",[]))
+             for j,r in receipts.items())
+        proof=pick["proof"]
+        if (not proposal or not released or not before["on_owed"] or old["conflict"] or old["violations"]
+                or target not in old["remaining"] or via not in old["offer"] or target[0]!="D"
+                or not moved_to(calls[i-2],target) or not old["t"]<=proposal["t"]<=t
+                or len(names)!=len(inputs["pending_surveys"]) or list(names)!=needed
+                or not 2<=len(names)<=3 or len(set(names.values()))!=len(names) or at!=needed[-1]
+                or not t<=pick["t"]<=action["t"] or pick["selected"]!="stage" or not proof["ok"]
+                or proof["seconds"]>=pick["left_s"] or proof["motion"]>=pick["left_motion"]
+                or proof["sends"]>pick["left_sends"]
+                or any(e[k]!=action[k] for e in row.values() for k in ("at","via","target"))
+                or not any(v[2:]==("photo",via) and v[1]<t for v in body)):
+            raise ValueError("Missing conditional transfer release, budget or attachment")
+        for k in names:
+            if not any(v["event"]=="sweep-spare" and v["site"]==k and
+                       v["exposure"]==pick["exposures"][k] and v["original"]!=v["exposure"]
+                       and v["t"]<=pick["t"] for v in log):
+                raise ValueError("Spare credit without a distinct camera event")
+        if "cancel" in row:
+            if set(row)!={"choice","start","cancel"}:
+                raise ValueError("Cancelled flight also executed")
+            continue
+        leg=next((x for x in body if x[0]>=action["t"]),None)
+        if not grade["strict"] and ("landed" not in row or not leg):
+            continue
+        if (not leg or leg[2:]!=("move","via-"+via) or leg[1]>row["landed"]["t"]
+                or ("continued" in row)==("return" in row) or
+                "restored" in row and "return" not in row):
+            raise ValueError("Disputed approach or missing resolution")
+        keep="continued" in row
+        delivered=False
+        if keep:
+            same=all(work[i].get(k)==before.get(k) for k in ("scope","on_owed","on_order","local","finish"))
+            claims=(calls[i-1].get("output") or {}).get("records",())
+            added={"D"+k[1:] for k,name in names.items() if any(
+                z.get("object_id")==k and z.get("evidence_image_id")==name
+                and (z.get("facts") or {}).get("cracked") is True for z in claims)}
+            due={k for k in old["remaining"] if k.startswith("D")}|added
+            if (not same or row["continued"]["sources"]!=names or not moved_to(calls[i-1],target)
+                or set(row["continued"].get("added",()))!=added
+                or set(row["continued"]["owed"])!=due or set(receipts[i]["remaining"])!=due
+                or row["continued"]["t"]<max(receipts[i]["t"],leg[1],stop) or
+                receipts[i]["violations"] or receipts[i]["conflict"] or
+                any(k not in receipts[i]["accepted"] or name not in receipts[i]["source_ids"] or
+                    not any(z.get("object_id")==k and z.get("evidence_image_id")==name
+                       and (z.get("facts") or {}).get("cracked") is ("D"+k[1:] in added) for z in claims)
+                    for k,name in names.items())):
+                raise ValueError("Prospective leg adopted without the actual reply")
+            proof=grade["evidence"]
+            dest=proof.get(target,{})
+            delivered=bool(grade["strict"] and all(proof.get(k,{}).get("call")==i
+                 and proof[k]["source"]==name for k,name in names.items())
+                 and all(proof.get(k,{}).get("call",0)>i and proof[k]["camera"]>stop for k in due)
+                 and dest.get("call",0)>i and dest["camera"]>row["continued"]["t"] and leg[0]<stop)
+            if delivered and any(v[2]=="photo" and leg[0]<v[0]<dest["camera"] for v in body):
+                raise ValueError("Unaccounted exposure before authorized close-up")
+        else:
+            end=row.get("restored",{}).get("t")
+            if grade["strict"] or end is not None:
+                if (not end or row["return"]["t"]<leg[1] or
+                        not any(q[2:]==("move",at) and row["return"]["t"]<=q[0]<=q[1]<=end for q in body)
+                        or end>timings.get(i+1,(float("inf"),))[0] or
+                        any(q[2]=="photo" and leg[0]<q[0]<end for q in body)):
+                    raise ValueError("Unverified physical reversal")
+        result.append(dict(step=i,via=via,target=target,delivered=delivered,restored="restored" in row,
+                overlap_s=max(0.,min(leg[1],stop)-leg[0])))
+    return result

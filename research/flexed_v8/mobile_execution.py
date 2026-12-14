@@ -282,6 +282,7 @@ class Loop:
         self.repair_front=None
         self.survey_retry=None
         self.survey_tail=frozenset()
+        self.packet_repairs=self.repair_at=self.packet_tail=self.repair_grant=None
         self.current_geometry=None
 
     def release(self):
@@ -319,9 +320,14 @@ class Loop:
         pending,self.standby=self.standby,None
         self.ask_held=None
         self.repair_front=None
+        if self.packet_repairs:
+            from .packet_stage import offer_spares
+            offer_spares(self)
         if self.front_repairs:
-            from .sweep_runtime import release_front
-            return release_front(self)
+            from .sweep_runtime import release_front,authorized_repairs
+            if authorized_repairs(self):
+                return release_front(self)
+            self.repair_at=None
         if self.retained:
             self.release_retained()
         self.ids.consider(self)
@@ -816,9 +822,15 @@ class Loop:
                         f=pool.submit(ask)
                         while not f.done() and not signal.wait(.005):
                             pass
-                        if signal.is_set() and not f.done():
-                            self.sweep.pending(self,f,signal,facts)
-                        reply=f.result()
+                        reply=None
+                        try:
+                            if signal.is_set() and not f.done():
+                                self.sweep.pending(self,f,signal,facts)
+                            reply=f.result()
+                        finally:
+                            if getattr(self.sweep,"provisional",None):
+                                from .packet_stage import settlement
+                                settlement(self,self.sweep,reply,data,prior)
                 finally:
                     model.dispatch_signal=None
             else:
@@ -890,6 +902,11 @@ class Loop:
                         if self.protected and not paired and not rescue and at.startswith("D"):
                             from .released_order import protect
                             selection=protect(state,selection,self.protected,self.options)
+                        if (not paired and self.packet_tail and self.packet_tail==offer
+                                and self.sweep_return==offer and prior.on_owed):
+                            from .packet_stage import preserve_reverse
+                            if preserve_reverse(state):
+                                selection=dict(selection,selected="wait",why="preserve-return-witness",target=None)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if (self.options.get("survey_transit") and not paired and not rescue and not f.done()
@@ -1021,14 +1038,23 @@ class Loop:
         action=reply["action"]
         goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
         if self.repair_front:
+            from .sweep_runtime import authorized_repairs
+            current_grant=authorized_repairs(self)
             if self.repair_front["station"] not in self.ledger.facts:
                 self.protected=max(0,self.protected-1)
-            if (action["type"]=="record" and not reply.get("report") and self.front_repairs
+            if (current_grant and action["type"]=="record" and not reply.get("report") and self.front_repairs
                     and self.ledger.offer==offer and self.robot.fresh() and not self.ledger.conflict
                     and not self.ledger.violations):
                 self.held=self.represent
                 return reply,dict(ok=True,note="保留其余未决项。",**self.robot.snapshot())
             self.front_repairs=[]
+            self.repair_grant=None
+            if self.repair_at:
+                if (action["type"]=="record" and not reply.get("report") and self.robot.active()==self.repair_at
+                        and self.repair_at not in self.ledger.facts and self.robot.fresh() and self.represent
+                        and not self.ledger.conflict and not self.ledger.violations):
+                    self.held=self.represent
+                self.repair_at=None
         if paired and self.sweep:
             fb=self.sweep.answer(self,reply,prior,goal)
             if fb:

@@ -140,6 +140,10 @@ class Booking:
             return
         if not self.plain:
             self.backup[group[-1]]=spare(loop,self.current(loop))
+        if not following and self.variable and loop.options.get("packet_stage") and live():
+            from .packet_stage import start
+            start(loop,self,future,signal,facts)
+            return
         for i,site in enumerate(following):
             if not live():
                 break
@@ -199,7 +203,7 @@ class Booking:
             # Explicit reinspection, a plan change and return instructions
             # are never converted into a reading of archived data.
             if action.get("type")=="record" and all(k in self.backup for k in self.lost):
-                loop.front_repairs=[self.backup[k] for k in self.lost]
+                queue_repairs(loop,[self.backup[k] for k in self.lost])
                 loop.held=self.current(loop)
                 return dict(ok=True,note="尚欠正面判读。请按实际备用照片逐项确认。",**r.snapshot())
             if action.get("type")=="record" and self.plain:
@@ -217,6 +221,7 @@ class Booking:
                 or action.get("type")=="record" or deferred):
             self.abandon(loop,"new-controller-order")
             return None
+        self.deferred=goal if deferred else None
         if deferred:
             r.log("postponed",step=loop.step,site=goal,now=r.active(),reason="confirmed-forward-sweep",
                   exposure=self.staged[0][0]["exposure"])
@@ -292,9 +297,34 @@ class Booking:
                 self.notice(loop,"late-rebooking")
 
 
+def queue_repairs(loop,items):
+    r=loop.robot
+    loop.front_repairs=list(items)
+    loop.repair_grant=(r.intent,r.epoch,r.active())
+
+
+def authorized_repairs(loop):
+    """A valid exposure may outlive permission to schedule its use."""
+    r=loop.robot
+    if (loop.repair_grant==(r.intent,r.epoch,r.active()) and stable(loop,loop.ledger.offer)
+            and all(v[0]["key"] in loop.ledger.offer and v[0]["key"] not in loop.ledger.facts
+                    for v in loop.front_repairs)):
+        return True
+    r.log("sweep-repair-revoked",step=loop.step,pending=[x.name for x in loop.ledger.outstanding],
+          cancelled=[v[0]["key"] for v in loop.front_repairs])
+    loop.front_repairs=[]
+    loop.sweep_return=loop.packet_tail=loop.packet_repairs=loop.repair_grant=None
+    # The held D, when still current, has only been context for an S.
+    # A held S would be a repeated failed primary if used for a new read.
+    if loop.held and (not r.fresh() or not loop.repair_at or r.active()!=loop.repair_at
+            or loop.repair_at in loop.ledger.facts or not loop.ledger.permits(loop.repair_at)):
+        loop.held=None
+    return False
+
+
 def release_front(loop):
     r=loop.robot
-    backup=loop.front_repairs.pop(0)
+    backup=loop.front_repairs[0]
     obs=backup[0]
     k=obs["key"]
     if (not loop.held or not stable(loop,loop.ledger.offer) or not loop.ledger.offer
@@ -303,6 +333,7 @@ def release_front(loop):
             or sha256(obs["data"]).hexdigest()!=obs["sha256"] or loop.releases
             or obs["ros_stamp"]<=obs["after"]):
         raise RuntimeError("Invalid supplemental camera source")
+    loop.front_repairs.pop(0)
     here=loop.held
     loop.held=backup
     loop.archive()
