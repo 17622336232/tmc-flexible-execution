@@ -211,6 +211,10 @@ def attempt(manager,loop,s,frame,geometry):
     start=perf_counter()
     r=loop.robot
     cfg=loop.options
+    if cfg.get("match_image_width"):
+        from dataclasses import replace
+        from .attachments import ordinary_width
+        s=replace(s,images=ordinary_width(loop.native_views,frame))
     origin,dest=route(s)[:2]
     step=loop.step+1
     grant=r.intent
@@ -250,6 +254,8 @@ def attempt(manager,loop,s,frame,geometry):
     choice["compute_s"]=perf_counter()-start
     if choice["compute_s"]>cfg["compute_ms"]/1000.:
         choice.update(selected="single",why="calculation-limit")
+    if cfg.get("match_image_width"):
+        choice["single_images"]=s.images
     r.log("detail-choice",step=step,first=frame["exposure"],pending=route(s),via=via,
           contingency=contingency,**choice)
     manager.clear()

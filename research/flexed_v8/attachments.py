@@ -138,3 +138,29 @@ def pause_shown(loop,state,choice,grant,future,data,images):
         return dict(choice,compute_s=used)
     return dict(choice,selected="wait",why="already-shown-unresolved",target=None,
                 pending_source=old,replaced=choice["selected"],proof=proof,compute_s=used)
+
+
+def ordinary_width(history,frame):
+    """Image count of a prospective ordinary single-site request.
+
+    For the unseeded row, before any new release, the native selector
+    keeps the departure, the most distant previous pose and the latest
+    view (stable ties, distinct image IDs). We must know the entire
+    untrimmed archive and the CURRENT shutter to price a single reading.
+    We neither attach any image nor inspect any future request here.
+    """
+    from math import isfinite
+    if not isinstance(history,(list,tuple)) or not history or len(history)>12:
+        return None
+    def score(v):
+        return sum((v["position"][k]-frame["position"][k])**2 for k in "xyz")+(v["yaw"]-frame["yaw"])**2
+    try:
+        ids=[q["image_id"] for q in history]
+        if (ids[0]!="onboard_0001" or len(set(ids))!=len(ids)
+                or any(not isinstance(k,str) or not k.startswith("onboard_") for k in ids)
+                or not all(isfinite(score(q)) for q in history)):
+            return None
+        farthest=max(history,key=score)
+        return 1+len({ids[0],farthest["image_id"],ids[-1]})
+    except (TypeError,ValueError,KeyError,OverflowError):
+        return None

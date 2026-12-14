@@ -132,7 +132,7 @@ def witness(s,groups,opt,misses=3,*,partner=None):
                 miss_allowance=misses,packets=[list(v) for v in groups])
 
 
-def live_support(history,minimum):
+def live_support(history,minimum,*,first_images=3):
     """Descriptive paired loss stress for terminal reads in ordinary layouts.
 
     Classify by the question form and information known at issue. Do not
@@ -162,7 +162,7 @@ def live_support(history,minimum):
                 totals["other_phase"]+=1
                 continue
             if (arm and x["images"]!=3 or not arm and
-                    (not x["images"] or x["images"][0]!=3 or any(n not in (3,4) for n in x["images"]))):
+                    (not x["images"] or x["images"][0]!=first_images or any(n not in (3,4) for n in x["images"]))):
                 totals["other_inputs"]+=1
                 continue
             key=x.get("status","unknown")
@@ -225,7 +225,10 @@ def timing(s,costs,opt,*,via=None):
         return dict(reason="no-quality-support")
     # A changed condition, failed transport or missing answer is never
     # treated as a favorable short observation.
-    live=live_support(costs.prior,minimum)
+    width=s.images if opt.get("match_image_width") else 3
+    if width not in (3,4):
+        return dict(reason="unknown-single-context")
+    live=live_support(costs.prior,minimum,first_images=width)
     clocks=defaultdict(list)
     for row in (() if live else costs.prior.get("mobile",[])):
         if row["role"]=="D" and not row["block"].endswith("/original"):
@@ -236,7 +239,7 @@ def timing(s,costs,opt,*,via=None):
     # Reading twice somewhere in a trip is insufficient to establish this.
     if live:
         from .clock_support import checked
-        if not checked(costs.prior,s.order,opt):
+        if not checked(costs.prior,s.order,opt,allow_four=bool(opt.get("match_image_width"))):
             return dict(reason="unverified-live-inputs",live_comparison=live)
         for row in costs.prior["read_pairs"]:
             if row["images"][0]!=s.images:

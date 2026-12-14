@@ -25,7 +25,18 @@ GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台"
         "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台",
         "row-pressure01":"高负荷校准 1 · 单独报告","row-pressure02":"高负荷校准 2 · 单独报告",
         "row-pressure03":"四项近拍 · 压力 3","row-pressure04":"多项许可 · 压力 4",
-        "row-pressure05":"六台都要读号 · 压力 5","row-pressure06":"第一段估价复测 · 压力 6"}
+        "row-pressure05":"六台都要读号 · 压力 5","row-pressure06":"第一段估价复测 · 压力 6",
+        "row-pressure07":"六台中三台需要读号 · 第 7 组"}
+
+
+def first_detail(body,due,dispatch,receipt,arrivals):
+    """Count only a reached pose, including a move begun during the request."""
+    for begin,end,kind,key in body:
+        if kind!="move" or begin<dispatch or key not in due or (key,end) not in arrivals:
+            continue
+        stage="after" if begin>=receipt else "arrived" if end<=receipt else "flying"
+        return key,stage
+    return None,None
 
 
 def record(root,cfg,blobs):
@@ -70,7 +81,8 @@ def record(root,cfg,blobs):
             call=bound.get("call"),advanced=source in early,within=early.get(source,{}).get("exposure_before_return",False)))
     comments={}
     timeline=lines(root/"private/robot/scheduler.jsonl")
-    reserves={e["exposure"] for e in timeline if e["event"]=="sweep-spare"}
+    reserves={e["exposure"] for e in timeline if e["event"] in ("sweep-spare","retain-before-departure")}
+    arrivals={(e["key"],e["t"]) for e in archive if e["event"]=="move_end"}
     for item in pictures:
         item["spare"]=any(e["event"]=="camera_end" and e["name"] in reserves and
                 e["sha256"]==item["hh"] and abs(e["t"]-start-item["at"])<.00051 for e in archive)
@@ -215,7 +227,9 @@ def record(root,cfg,blobs):
             continue
         decision=next((v for v in timeline if v["event"] in ("released-order","landed-order") and
                        v.get("step")==step),None)
-        dest=next((key for a,z,t,key in b if t=="move" and a>=receipt["t"] and key.startswith("D")),None)
+        response=normalized[step-1]
+        dest,stage=first_detail(b,due,response["dispatched_monotonic_seconds"],
+                                response["return_monotonic_seconds"],arrivals)
         if cmd.get("immediate") is True:
             desc="要求立即执行，保留命令"
         elif decision:
@@ -227,7 +241,12 @@ def record(root,cfg,blobs):
             desc="本趟关闭读号重排"
         else:
             desc="没有新的顺序决定"
-        approvals.append(dict(time=receipt["t"]-start,call=step,asked=goal,executed=dest,text=desc,
+        if stage=="arrived":
+            desc="答复返回时已先到第 "+dest[1:]+" 台"
+        elif stage=="flying":
+            desc="答复返回时已在飞往第 "+dest[1:]+" 台"
+        approvals.append(dict(time=response["return_monotonic_seconds"]-start,call=step,asked=goal,
+               executed=dest,text=desc,stage=stage,
                bound=bool(g["strict"] and dest in g["evidence"] and g["evidence"][dest]["call"]>step)))
     # Use full-precision times for the conditional clock control.
     from scripts.flexed_v8_clock_range import segment,blocked
@@ -345,12 +364,12 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <button type="button" id="resetClock">恢复 6 秒</button></div>
 <p class="memo" id="estimate" role="status"></p></div></section>
 <section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
-<p class="memo" id="receipt"></p><div id="handoff"></div><div id="route"></div><div id="choices" class="strip"></div>
+<p class="small" id="meaning"></p><p class="memo" id="receipt"></p><div id="handoff"></div><div id="route"></div><div id="choices" class="strip"></div>
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
 <div class="ruler" id="ruler"></div>
 <div class="controls"><button type="button" id="play">回放 ×4</button><input id="scrub" type="range" min="0" step=".01" aria-label="回合内时间"><output id="stamp"></output></div>
 <div id="phasehint" class="small"></div><div id="activity"></div><p class="small" id="decision"></p>
-<div class="hgroup"><h2>实际相机画面</h2><div class="small">点图看原图、拍摄和判读时刻。橙色短条代表拍照。</div></div>
+<div class="hgroup"><h2>仿真机载相机画面</h2><div class="small">点图看原图、拍摄和判读时刻。橙色短条代表拍照。</div></div>
 <div id="photos"></div>
 <p class="memo">编号只认确认裂纹后取得的下方近照。图中偶然出现的邻柜没有计入覆盖。已采用按最终报告引用的原片核对。只有实际发出后才计算模型等待。</p>
 </section>
@@ -421,6 +440,15 @@ function choose(x){
     row.onclick=()=>choose(r); return row;
   }));
   by('selected').textContent=x.name+' · 逐步核对';
+  const meaning={
+    'original':'GPT 每次选择一个动作，返航后另行提交报告。',
+    'common':'保留相同的照片记录、授权和交付接口，关闭额外的执行调度。',
+    'without-approach':'使用与新版相同的执行器，把首段最坏情况的时间预留也用于估价。',
+    'fixed-separate':'获准改序后，在预算允许时逐台问编号，等待中可以去下一台。',
+    'without-history':'优先选择合法且问数较少的安排，符合条件时合并两张编号近照。',
+    'flexed':'GPT 负责理解和判断。程序只在已获许可且能保留后续交付时，按历史耗时和风险调整执行。'
+  };
+  by('meaning').textContent=meaning[x.key]||'';
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
@@ -433,7 +461,8 @@ function choose(x){
   by('receipt').textContent=face+extra+cover+(x.order_updates?' 获准重排编号 '+x.order_updates+' 次。':'')+' 实耗包含飞行、拍摄、单独等待及其他开销。';
   by('handoff').textContent=x.approvals.map(q=>
     f(q.time)+' 秒，两项近拍都已获准。GPT 建议先去第 '+q.asked.slice(1)+' 台。'+q.text+'。'+
-    (q.executed?'实际先到第 '+q.executed.slice(1)+' 台'+(q.bound?'，近照进入了最终报告。':'，未确认最终采用。'):'未完成近拍。')).join(' ');
+    (q.executed?(q.stage==='after'?'随后到第 '+q.executed.slice(1)+' 台。':'')+
+     (q.bound?'这张近照进入了最终报告。':'未确认这张近照被采用。'):'没有对应的到站记录。')).join(' ');
   const marks=[];
   function jump(step,text,kind){
     const span=x.model.find(z=>z[3]===step);if(!span)return;

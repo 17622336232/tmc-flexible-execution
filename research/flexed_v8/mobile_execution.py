@@ -207,6 +207,7 @@ class Loop:
         self.cover=None
         from .detail_pair import DetailContinuation
         self.ids=DetailContinuation()
+        self.native_views=()
         self.recovery_due=None
         self.protected=0
         self.retained=[]
@@ -763,6 +764,8 @@ class Loop:
 
     def decide(self,model,data,images,*,execute,trace,step,image_sha256):
         self.step=step
+        if self.options.get("match_image_width"):
+            self.native_views=tuple(data.get("view_history",()))
         paired=None
         if self.pair:
             data,images,paired=self.paired_input(data,images)

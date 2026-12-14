@@ -9,7 +9,7 @@ from math import isfinite
 from statistics import mean
 
 
-def checked(history,order,opt):
+def checked(history,order,opt,*,allow_four=False):
     """Match every exposed pair to one prior opportunity, including aborts."""
     rows=history.get("read_pairs",())
     heads=history.get("two_released",())
@@ -40,7 +40,7 @@ def checked(history,order,opt):
                 or names[0]==other or names!=[names[0],other][:len(times)]
                 or type(sizes) is not list or len(sizes)!=len(times)
                 or any(type(n) is not int for n in sizes)
-                or sizes[0]!=3 or sizes[-1] not in (3,4)):
+                or sizes[0] not in ((3,4) if allow_four else (3,)) or sizes[-1] not in (3,4)):
             return False
         seen.add(key)
     return True
