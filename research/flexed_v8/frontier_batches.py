@@ -193,6 +193,9 @@ def valuation(s,costs,opt,rows):
     from statistics import median,mean
     from .mobile import certificate,distance
     from .sweep import observed_prices
+    if opt.get("symmetric_packets"):
+        from .packet_risk import adjust
+        return adjust(s,costs,opt,rows)
     history=costs.prior
     minimum=max(4,opt["min_rows"])
     ordinary=defaultdict(lambda:defaultdict(list))

@@ -21,7 +21,7 @@ from research.flexed_v8.history import digest
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_sealed_flight import Recorded,Cameras
 from scripts.flexed_v8_attached_photos import ROOT,CAL,assess,metered
-from scripts.flexed_v8_pending_motion import summary,design
+from scripts.flexed_v8_pending_motion import summary
 from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_mobile_analysis import BASE
 
@@ -210,7 +210,10 @@ def run():
     (account,)=metered(reg,ROOT)
     if read(ROOT/"summary.json")!=assess(reg) or not assess(reg)["same_continuation"]:
         raise ValueError("No equivalent terminal response")
-    measured=summary(design())
+    # Verify against the sealed motion study, not a later revision of the flight runner.
+    revised=CAL.parent/"isolation.json"
+    motion=read(revised)["revised"] if revised.is_file() else read(CAL.parent/"registration.json")
+    measured=summary(motion)
     if read(CAL)!=measured:
         raise ValueError("Changed motion observations")
     rows=[exercise(reg,account,measured,bound=b,hold=d) for b,d in ((False,False),(True,False),(True,True))]

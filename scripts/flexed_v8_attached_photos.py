@@ -259,6 +259,25 @@ if __name__=="__main__":
     args=p.parse_args()
     with (BASE/"service.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if args.mode=="verify":
+            # The sealed prompt, images, model and reservation must match their
+            # original registration even after the controller has evolved.
+            reg=read(ROOT/"registration.json")
+            group,=reg["order"]
+            spec=reg["inputs"][group]
+            if (reg["model"]!="gpt-6.1-terra" or reg["effort"]!="medium" or
+                    reg["max_sends"]!=1 or reg["config"]!=dict(per_arm=1,per_request=45) or
+                    digest(CAL)!=reg["sources"][str(CAL)] or
+                    digest(BASE/group/spec["arm"]/"digests.json")!=spec["receipts"]):
+                raise ValueError("Invalid fixed comparison")
+            (_,q),=metered(reg,ROOT)
+            if q["model"]!=reg["model"] or q["reasoning_effort"]!=reg["effort"]:
+                raise ValueError("Wrong response class")
+            result=assess(reg)
+            if read(ROOT/"summary.json")!=result:
+                raise ValueError("Changed fixed result")
+            print(result)
+            raise SystemExit
         reg,text,images=registration()
         if args.mode=="register":
             ROOT.mkdir(exist_ok=False)
