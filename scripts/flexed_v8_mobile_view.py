@@ -163,7 +163,7 @@ def record(root,cfg,blobs):
             switches.append(dict(step=v["step"],site=v["at"],target=v["target"],
                 gain=v["value"]["gain_s"],choice=v["selected"],reason=v["why"],
                 pattern=v["value"].get("widths")))
-        if v["event"]=="transit-continued":
+        if v["event"] in ("transit-continued","common-route-continued"):
             comments[v["step"]]="先途经 "+v["via"]+"，得到回执后继续前往 "+v["target"]
             a,z,_,i=next(r for r in q if r[3]==v["step"])
             amount=sum(max(0.,min(e,z)-max(s,a)) for s,e,k,n in b if k=="move" and n=="via-"+v["via"])
@@ -198,7 +198,7 @@ def record(root,cfg,blobs):
         elif event=="common-route-continued":
             desc="核对本次答复后经 "+v["via"]+" 继续去 "+v["target"]
         elif event=="common-route-start":
-            desc="各目标需先经过 "+v["via"]+"，先行到此等待，不拍照"
+            desc="各目标都经过 "+v["via"]+"，先飞这一段，不拍照"
         elif event=="common-route-restored":
             desc="未获准续行，返回 "+v["origin"]
         elif event=="detail-route-start":
@@ -244,7 +244,9 @@ def record(root,cfg,blobs):
         elif decision:
             chosen=decision.get("selected")
             desc=("已授权改序" if chosen and chosen!=goal else "比较后保留建议")
-            if decision.get("nearest")==chosen:
+            if decision.get("why")=="aligned":
+                desc="原建议已是最近的一台，没有改序"
+            elif decision.get("nearest")==chosen:
                 desc+="，与就近相同"
             price=(decision.get("price") or {}).get("gain_s")
             if price is not None and decision.get("expanded"):
@@ -403,7 +405,7 @@ function chooseGroup(i){
   }));
   by('mission').textContent=page.count+' 台机柜 · 同场景对照';
   by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
-  by('cap').textContent='本组失败按 '+page.limit+' 秒计。固定每问 6 秒只重算已有路线的时钟，不代表重新实验。'+
+  by('cap').textContent='本组失败按 '+page.limit+' 秒计。未通过的实际秒数表示停止时刻。只对完成的路线按每问 6 秒重算，结果仅供参考。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
   for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
@@ -448,7 +450,7 @@ function choose(x){
     const row=document.createElement('tr');row.className=r===x?'pick':'';
     row.innerHTML='<td><button type="button">'+r.name+'</button></td><td class="'+(r.pass_ok?'yes':'no')+'">'+(r.pass_ok?'通过':r.reason)+'</td><td><b>'+f(r.seconds)+'</b></td>'+
     '<td class="bar"><div class="track"><span class="duration" style="width:'+100*r.body/max+'%"></span><span class="waiting" style="width:'+100*r.wait/max+'%"></span><span style="background:#76818d;width:'+100*r.other/max+'%"></span></div></td>'+
-    '<td>'+f(r.body)+'</td><td>'+f(r.wait)+'</td><td>'+f(r.other)+'</td><td>'+r.calls+'</td><td>'+f(r.cost)+'</td><td>'+f(r.sim)+'</td>';
+    '<td>'+f(r.body)+'</td><td>'+f(r.wait)+'</td><td>'+f(r.other)+'</td><td>'+r.calls+'</td><td>'+f(r.cost)+'</td><td>'+(r.pass_ok?f(r.sim):'—')+'</td>';
     row.onclick=()=>choose(r); return row;
   }));
   by('selected').textContent=x.name+' · 逐步核对';

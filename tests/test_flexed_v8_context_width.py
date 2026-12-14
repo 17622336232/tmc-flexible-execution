@@ -57,3 +57,47 @@ class Inputs(TestCase):
         self.assertEqual(delay_leg(3.,7.,8.),4.)
         with self.assertRaises(ValueError):
             delay_leg(3.,7.,3.)
+
+    def test_two_front_moves_charged_as_one_wait_with_no_spare_at_origin(self):
+        from scripts.flexed_v8_after_receipt import front_delay
+        body=[(1.,1.2,"photo","S3"),(1.3,4.8,"move","S4"),(4.81,5.1,"photo","S4"),
+              (5.2,8.8,"move","S5"),(8.82,9.1,"photo","S5")]
+        got=front_delay("S3",1.,8.,["S4","S5"],body)
+        self.assertAlmostEqual(got["joined_delay_s"],6.7)
+        self.assertAlmostEqual(got["moved_s"],3.5+.29+2.8)
+        for bad in (body[:3],body[:2]+[(4.82,5.15,"photo","S2")]+body[3:],
+                    [(0.,1.1,"move","S3")]+body,body[:2]+[(4.6,5.,"photo","S4")]+body[3:]):
+            with self.assertRaises(ValueError):
+                front_delay("S3",1.,8.,["S4","S5"],bad)
+        for steps in (["S4"],["S4","S4"],["S4","D5"],[],["S5","S4"]):
+            with self.assertRaises(ValueError):
+                front_delay("S3",1.,8.,steps,body)
+
+    def test_public_pressure_ledger_preserves_whole_group_and_failed_deadline(self):
+        from scripts.flexed_v8_pressure_flights import check_csv
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import csv
+        src=Path("docs/FLEXED_V8_PRESSURE_METRICS.csv")
+        totals=check_csv(src)
+        self.assertEqual(totals[7],dict(group="row-pressure08",started=7,passed=4,dispatches=34))
+        with src.open() as stream:
+            rows=list(csv.DictReader(stream))[:41]
+        with TemporaryDirectory() as d:
+            p=Path(d)/"trial.csv"
+            def put(group):
+                with p.open("w") as stream:
+                    out=csv.DictWriter(stream,fieldnames=list(rows[0]))
+                    out.writeheader()
+                    out.writerows(group)
+                with self.assertRaises(ValueError):
+                    check_csv(p)
+            put(rows[:-1])
+            put(rows[:34]+rows[35:])
+            put(rows[:-1]+[rows[-2]])
+            for pos,key,val in ((34,"restricted_s",rows[34]["elapsed_s"]),(35,"decision_ms","nan"),
+                                (35,"wait_s","0"),(35,"route","S1"),(35,"delivered","8"),
+                                (36,"errors",""),(40,"dispatched","15")):
+                broken=rows[:]
+                broken[pos]=dict(rows[pos],**{key:val})
+                put(broken)

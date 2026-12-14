@@ -38,11 +38,11 @@ class Rejoin(OnPath):
             self.pose=pose
 
 
-def replay(ep,cfg,h,variant):
+def replay(ep,cfg,h,variant,*,held_survey=None):
     method=("without-history" if variant in ("fixed-fewest","fixed-separate")
             else "flexed" if variant=="flexed" else ep.name)
     hold_d=variant in ("hold-both","hold-number")
-    hold_s=variant in ("hold-both","hold-front")
+    hold_s=held_survey is not None or variant in ("hold-both","hold-front")
     class Conditional(Recorded):
         def request(self,prompt,data,images):
             if hold_d and data["geometry"]["station"].startswith("D"):
@@ -78,6 +78,8 @@ def replay(ep,cfg,h,variant):
         with patch.object(loop.robot,"single_leg",return_value=False):
             return pending(job,loop,future,event,facts)
     def receipt(job,loop,reply,before,goal):
+        if held_survey is not None:
+            held_survey(loop,goal)
         if (not keep_schedule and variant=="no-postponement" and goal and goal.startswith("D") and job.following()
                 and loop.ledger.permits(goal) and goal not in loop.ledger.facts and job.staged):
             job.abandon(loop,"no-postponement")

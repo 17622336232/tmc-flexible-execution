@@ -184,13 +184,85 @@ def public_table(series):
     return output.getvalue()
 
 
+def check_csv(path,*,config=Path("config")):
+    """Check the public pressure table without any receipts or simulator.
+
+    The ordering, deadline, question count and number of required items
+    come from the corresponding registration. This verifies arithmetic
+    and completeness, not evidence quality or individual grant decisions.
+    """
+    with path.open(encoding="utf-8",newline="") as stream:
+        table=csv.DictReader(stream)
+        rows=list(table)
+    keys=("group method passed elapsed_s restricted_s service_s wait_s overlap_s body_s "
+          "flight_s shutter_s other_s dispatched delivered required decision_ms errors route "
+          "id_pairs pending_more paired_adopted before_read_complete useful_motion_s restored").split()
+    if not rows or table.fieldnames!=keys:
+        raise ValueError("Unknown pressure table")
+    counts=("dispatched","delivered","required","id_pairs","pending_more","paired_adopted",
+            "before_read_complete","restored")
+    offset=0
+    totals=[]
+    for i in range(1,len(rows)+1):
+        if offset==len(rows):
+            break
+        label="row-pressure%02d"%i
+        cfg=read(config/("flexed_v8_pressure_%02d.json"%i))
+        chosen=cfg["order"]
+        group=rows[offset:offset+len(chosen)]
+        if (not chosen or len(chosen)!=len(set(chosen)) or [r["method"] for r in group]!=chosen
+                or cfg["study"]!="development" or cfg["id"]!=label or cfg["count"]!=6
+                or cfg["model"]!="gpt-6.1-terra" or cfg["effort"]!="medium"):
+            raise ValueError("Missing or reordered position in "+label)
+        sent=0
+        good=0
+        for r in group:
+            if (set(r)!=set(keys) or any(x is None for x in r.values()) or r["group"]!=label
+                    or r["passed"] not in ("True","False") or not all(r[k].isdigit() for k in counts)):
+                raise ValueError("Invalid position in "+label)
+            valid=r["passed"]=="True"
+            values={k:float(r[k]) for k in keys if k.endswith("_s") or k=="decision_ms"}
+            values.update({k:int(r[k]) for k in counts})
+            v=values
+            tol=.00001
+            if (not all(isfinite(x) and x>=0 for x in v.values())
+                    or v["dispatched"]>cfg["per_arm"] or v["required"]!=6+cfg["calibration_cracks"]
+                    or v["delivered"]>v["required"] or valid==bool(r["errors"])
+                    or valid and (v["delivered"]!=v["required"] or r["route"].split()[-1:]!=["H"]
+                                  or v["elapsed_s"]>cfg["deadline"] or not v["dispatched"])
+                    or abs(v["restricted_s"]-(v["elapsed_s"] if valid else cfg["deadline"]))>tol
+                    or abs(v["elapsed_s"]-v["wait_s"]-v["body_s"]-v["other_s"])>tol
+                    or abs(v["body_s"]-v["flight_s"]-v["shutter_s"])>tol
+                    or abs(v["service_s"]-v["wait_s"]-v["overlap_s"])>tol
+                    or v["overlap_s"]>v["body_s"]+tol or v["useful_motion_s"]>v["overlap_s"]+tol
+                    or v["id_pairs"]>v["dispatched"] or v["paired_adopted"]>v["id_pairs"]
+                    or v["pending_more"]>v["id_pairs"] or v["before_read_complete"]>v["pending_more"]):
+                raise ValueError("Inconsistent measurement in "+label+"/"+r["method"])
+            good+=int(valid)
+            sent+=v["dispatched"]
+        if sent>cfg["max_sends"]:
+            raise ValueError("Registration overrun in "+label)
+        totals.append(dict(group=label,started=len(group),passed=good,dispatches=sent))
+        offset+=len(group)
+    return totals
+
+
 if __name__=="__main__":
     p=ArgumentParser()
-    p.add_argument("groups",nargs="+")
+    p.add_argument("groups",nargs="*")
+    p.add_argument("--public-check",type=Path)
     p.add_argument("--prior",type=Path)
-    p.add_argument("--out",required=True,type=Path)
+    p.add_argument("--out",type=Path)
     p.add_argument("--csv",type=Path)
     args=p.parse_args()
+    if args.public_check:
+        if args.groups or args.prior or args.out or args.csv:
+            p.error("Public checks require only a table path")
+        for row in check_csv(args.public_check):
+            print(row["group"],row["passed"],"/",row["started"],row["dispatches"],"calls")
+        raise SystemExit(0)
+    if not args.groups or not args.out:
+        p.error("Supply groups and --out")
     if args.out.exists() or (args.csv and args.csv.exists()):
         p.error("Existing evidence")
     if args.prior:
