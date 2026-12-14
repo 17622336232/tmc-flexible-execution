@@ -164,7 +164,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early"}
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge"}
 
 
 def registration(path,cfg):

@@ -157,7 +157,7 @@ class RowRobot:
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed)
             source=shown.get(data.get("current_image_id"))
-            if source and source["key"] in added:
+            if source and source["key"] in added and not data.get("pending_surveys"):
                 self.costs.feedback.append((source["key"],now-t))
             self.log("receipt",call=model.calls,source_ids=list(shown),accepted=added,
                      offer=self.ledger.offer,remaining=[v.name for v in self.ledger.outstanding],
@@ -184,7 +184,11 @@ class Loop:
         self.robot=robot
         self.root=root
         self.method=method
+        self.policy_method="flexed" if method=="without-merge" else method
         self.options=settings["policy"]
+        self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history"))
+        self.model=None
+        self.pair=None
         self.ledger=robot.ledger
         self.system=upstream().SYSTEM+"\n"+ADD
         if self.options.get("unique_closeup"):
@@ -204,13 +208,72 @@ class Loop:
 仅在已经取得另一项必查正面实拍时，才可调整你后续建议的这类回访。未完成的编号始终欠查，
 必须在飞回 H 前逐一近拍读号。如果必须立即回访，在 work 中将 on_owed 改为 cancel。可省略未变的 work。
 """)
+        if self.options.get("pair_survey"):
+            from .survey_pair import NOTICE
+            self.pair_prompt=self.system+NOTICE
+            self.system+="\n你已明确给出的整排必查计划，可按实际时间在同一问前依次取得两个必查正面，再等待你的判读。所有近拍仍须等到对应裂纹判读已返回。\n"
         self.held=None
         self.releases=[]
         self.step=0
 
     def release(self):
+        # The previous ordinary reply is complete. The first measured
+        # picture exists, but has not been sent for its initial judgment.
+        self.pair=None
+        if (self.combine and self.model and not self.releases and self.held and self.ledger.offer
+                and self.robot.fresh() and not self.ledger.conflict and not self.ledger.violations):
+            self.consider_survey()
         items,self.releases=self.releases,[]
         return items
+
+    def consider_survey(self):
+        from .pair_schedule import select as pair_select
+        one,geometry=self.held
+        here=self.robot.active()
+        if (here not in self.ledger.offer or here in self.ledger.facts or one["key"]!=here
+                or one["epoch"]!=self.robot.epoch or sha256(one["data"]).hexdigest()!=one["sha256"]):
+            return
+        state=State(self.ledger.offer,self.ledger.facts,here,0.,
+                   self.robot.execution_deadline_monotonic-monotonic(),
+                   self.model.request_budget.limit-self.model.calls,3,
+                   self.robot.motion_limit-self.robot.flight.motion,
+                   verified_finish=self.robot.intent.on_finish)
+        choice=pair_select(state,self.robot.costs,self.options,self.method)
+        self.robot.log("survey-choice",step=self.step+1,first=one["exposure"],
+                       method=self.method,pending=state.work(),**choice)
+        if (choice["selected"]!="combine" or not self.robot.single_leg(choice["target"])
+                or not self.robot.fresh() or state.facts!=self.ledger.facts or state.order!=self.ledger.offer
+                or state.sends!=self.model.request_budget.limit-self.model.calls
+                or choice["proof"]["seconds"]>self.robot.execution_deadline_monotonic-monotonic()):
+            return
+        # Archive the first source before moving. The native loop registers
+        # it as actual history and issues the second frame as current.
+        self.archive()
+        old=self.releases[-1]["image_id"]
+        self.robot.log("collect-before-send",step=self.step+1,origin=here,site=choice["target"],
+                       source=old,exposure=one["exposure"])
+        self.robot.move(choice["target"],single=True)
+        self.held=self.robot.observe()
+        self.pair=(dict(one,image_id=old),geometry,self.held[0],
+                   (here,choice["target"],choice["next_site"]))
+
+    def paired_input(self,data,images):
+        from .survey_pair import bundle
+        first,prior_geometry,second,expected=self.pair
+        new=dict(second,image_id=data["current_image_id"])
+        previous=dict(data,geometry=prior_geometry,current_image_id=first["image_id"],
+                      view_history=data["view_history"][:-1])
+        lookup=dict(zip(shown_ids(data),images))
+        anchor=data["view_history"][0]
+        amended=bundle(previous,first,new,data["geometry"],self.ledger.offer,
+                       [r.name for r in self.ledger.outstanding],0.,anchor)
+        chosen=[lookup[name] for name in shown_ids(amended)]
+        if any(meta["sha256"]!=sha256(blob["data"]).hexdigest()
+               for meta,blob in zip((first,new),chosen[1:])):
+            raise ValueError("Changed survey material")
+        self.robot.log("paired-input",step=self.step,fields=amended["pending_surveys"],
+                       exposures=[first["exposure"],new["exposure"]])
+        return amended,chosen,expected
 
     def observe(self):
         if self.held:
@@ -239,7 +302,7 @@ class Loop:
 
     def reconsider(self,model,prior,facts,at,goal,reply,n):
         """Only the next inference on a real held survey may be committed here."""
-        if not self.options.get("reconsider_owed") or self.method not in ("flexed","without-history"):
+        if not self.options.get("reconsider_owed") or self.policy_method not in ("flexed","without-history"):
             return False
         from .recourse import eligible,decide
         current=self.robot.active()
@@ -251,7 +314,7 @@ class Loop:
         state=State(intent.order,self.ledger.facts,current,0.,
                     self.robot.execution_deadline_monotonic-monotonic(),available,n,
                     self.robot.motion_limit-self.robot.flight.motion,verified_finish=intent.on_finish)
-        choice=decide(state,goal,self.robot.costs,self.options,self.method)
+        choice=decide(state,goal,self.robot.costs,self.options,self.policy_method)
         self.robot.log("arrival-choice",step=self.step,method=self.method,
                        exposure=self.held[0]["exposure"],pending=state.work(),**choice)
         return (choice["selected"]=="later" and self.robot.fresh() and self.robot.active()==current
@@ -261,6 +324,9 @@ class Loop:
 
     def decide(self,model,data,images,*,execute,trace,step,image_sha256):
         self.step=step
+        paired=None
+        if self.pair:
+            data,images,paired=self.paired_input(data,images)
         at=self.robot.active()
         offer=self.ledger.offer
         prior=self.robot.intent
@@ -273,7 +339,7 @@ class Loop:
                   and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
         def ask():
             with trace.measure("model_request",step,image_id=data["current_image_id"]):
-                return model.request(self.system,data,images)
+                return model.request(self.pair_prompt if paired else self.system,data,images)
         if not eligible:
             reply=ask()
         else:
@@ -289,7 +355,11 @@ class Loop:
                             model.request_budget.limit-model.calls,len(images),
                             self.robot.motion_limit-self.robot.flight.motion,
                             verified_finish=bool(self.options.get("standing_offer") and prior.on_finish))
-                        selection=select(state,self.robot.costs,self.options,self.method)
+                        if paired:
+                            from .pair_schedule import overlap
+                            selection=overlap(state,paired,self.options)
+                        else:
+                            selection=select(state,self.robot.costs,self.options,self.policy_method)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if selection["selected"]!="wait" and not f.done() and self.robot.fresh():
@@ -309,6 +379,10 @@ class Loop:
                     reply=f.result()
             finally:
                 model.dispatch_signal=None
+        if paired:
+            done=[k for k in paired[:2] if k in self.ledger.facts]
+            self.robot.log("paired-receipt",step=step,accepted=done,
+                           missing=[k for k in paired[:2] if k not in done])
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
             return reply,None
         fb=None
@@ -386,6 +460,7 @@ def run(robot,task,root,event,timeout,*,model,trace,method,settings,started):
         from .mobile_baselines import run as run_baseline
         return run_baseline(robot,task,root,model,trace,method,started)
     loop=Loop(robot,root,method,settings)
+    loop.model=model
     return run_agent(robot,task,root,event,timeout,model=model,trace=trace,episode_started=started,
                      observe_next=loop.observe,released_views=loop.release,record_adapter=lambda v:v,
                      decision_pipeline=loop.decide)

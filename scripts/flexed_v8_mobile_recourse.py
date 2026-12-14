@@ -244,6 +244,96 @@ def sweep(cfg):
     return rows
 
 
+def pair_boundaries(opt):
+    """Event replay of the full loss of both answers at both decision boundaries."""
+    from scripts.flexed_v8_mobile_limits import enumerate_recoursed
+    from research.flexed_v8.pair_schedule import capacity as packet
+    current=checks=lost=unsafe=naive=0
+    m,p,a,c=(opt[x+"_bound"] for x in ("move","photo","service","check"))
+    for count in (3,4,5,6):
+        order=tuple("S%d"%(i+1) for i in range(count))
+        for i in range(count-2):
+            for settled in product((False,True),repeat=i):
+                first,second,third=order[i:i+3]
+                for sent in (False,True):
+                    base=State(order,dict(zip(order,settled)),first,0.,3000.,30,3,500.)
+                    s=replace(base,at=second if sent else first,age=3. if sent else 0.)
+                    # Price a paid first exposure, the actual pending read, and
+                    # two missing outcomes. Lose all progress from the pair.
+                    clock=flight=asks=0
+                    if not sent:
+                        clock+=m+p+c
+                        flight+=m
+                        asks+=1
+                    done=clock+a-s.age
+                    clock+=m+p+c
+                    flight+=m
+                    clock=max(clock,done)+c
+                    for hop in (second,first):
+                        clock+=m+c
+                        flight+=m
+                    clock+=p+c
+                    asks+=1  # the replay below counts the first recovery as already sent
+                    cases={}
+                    for bits in product((False,True),repeat=count-i):
+                        t0,f0,n0=enumerate_recoursed(base,second,opt,dict(zip(order[i:],bits)))
+                        cases[bits]=(clock+t0,flight+f0,asks+n0)
+                    worst=tuple(map(max,zip(*cases.values())))
+                    proof=packet(s,opt,sent=sent)
+                    predicted=proof["seconds"],proof["motion"],proof["sends"]
+                    if worst!=predicted:
+                        raise ValueError(("Unequal contingency budgets",worst,predicted))
+                    current+=1
+                    for axis,gap in product(range(3),(-1,0,1)):
+                        limit=list(worst)
+                        limit[axis]+=gap
+                        trial=replace(s,remaining=limit[0],motion_left=limit[1],sends=limit[2])
+                        chosen=packet(trial,opt,sent=sent)["ok"]
+                        def passes(v):
+                            return all(x<=cap for x,cap in zip(v,limit))
+                        all_ok=all(map(passes,cases.values()))
+                        single=all(passes(v) for bits,v in cases.items() if sum(bits)<=1)
+                        checks+=1
+                        lost+=all_ok and not chosen
+                        unsafe+=not all_ok and chosen
+                        naive+=single and not all_ok
+    return dict(contexts=current,checks=checks,unsafe=unsafe,lost=lost,per_item_false_accept=naive)
+
+
+def paired_photos(opt):
+    """Assess a choice neighborhood, not imputed successful counterfactual missions."""
+    from scripts.flexed_v8_mobile_clocks import clock_data
+    from scripts.flexed_v8_mobile_pairs import ROOT as calibration,TRIAL
+    jobs,body,_=clock_data(TRIAL)
+    calls=lines(TRIAL/"private/robot/model_calls.jsonl")
+    results=[]
+    for row in read(calibration/"summary.json"):
+        code=row["pair"]
+        i=int(code[1])
+        first="S%d"%i
+        second="S%d"%(i+1)
+        next_site="S%d"%(i+2)
+        if not row["strict"] or next_site not in calls[0]["input"]["scene_conditions"]["service_poses"]:
+            results.append(dict(pair=code,why="unsupported-or-no-common-survey"))
+            continue
+        a,b=jobs[i],jobs[i+1]
+        if any(calls[q[3]-1]["input"]["geometry"]["station"]!=id_
+               for q,id_ in ((a,first),(b,second))):
+            raise ValueError("Unaligned raw questions")
+        def segment(q,k):
+            end=next(e for start,e,kind,site in body if kind=="photo" and site==k and start>q[0])
+            if end>q[1]:
+                raise ValueError("Unobserved simultaneous job")
+            return end-q[0]
+        leg=segment(a,second)
+        next_leg=segment(b,next_site)
+        original=max(a[1]-a[0],leg)+max(b[1]-b[0],next_leg)
+        joined=leg+max(row["elapsed"],next_leg)
+        results.append(dict(pair=code,single=original,paired=joined,saved_s=original-joined,
+                            saved_after_check_s=original-joined-opt["compute_ms"]/1000))
+    return results
+
+
 def main():
     ap=ArgumentParser()
     ap.add_argument("--config",type=Path,default=CFG)
@@ -251,6 +341,17 @@ def main():
     args=ap.parse_args()
     cfg=read(args.config)
     opt=cfg["policy"]
+    if opt.get("pair_survey"):
+        checks=pair_boundaries(opt)
+        actual=paired_photos(opt)
+        write(args.out,dict(config=digest(args.config),controls=checks,paired_clock=actual,
+                    history=digest(Path(cfg["history"])),program=digest(Path(__file__)),
+                    code=digest(Path("research/flexed_v8/pair_schedule.py")),
+                    scope="Controlled local windows with the next mandatory survey. Not whole mission savings."))
+        print(checks,actual)
+        if checks["unsafe"] or checks["lost"]:
+            raise ValueError("Non-causal resource admission")
+        return
     checks=boundaries(opt)
     earlier=[prefix(ROOT/"row-dev05"/m,opt) for m in ("prefetch","without-history","flexed")]
     timed=sensitivity(opt)

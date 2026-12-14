@@ -1,0 +1,176 @@
+"""Preserve a serial fallback when delaying one eligible survey request.
+
+Admission never consumes a future label. A first failed paired *reading*
+can fall back to separate visits. A transport outage remains terminal.
+"""
+from collections import defaultdict
+from itertools import product
+from statistics import mean,median
+from time import perf_counter
+
+from .inbound import chain,hops,tail_order
+from .mobile import distance
+
+
+def frontier(state):
+    """Material order comes from the live proposal. Require a common third stop."""
+    active=[k for k in state.order if k not in state.facts]
+    if (not state.shutter or len(active)<3 or len(active)>6 or len(set(state.order))!=len(state.order)
+            or any(not k.startswith("S") for k in active)):
+        return ()
+    return tuple(active)
+
+
+def capacity(s,options,*,sent=False):
+    """A joint upper schedule for both the before-request and waiting boundaries.
+
+    Reserve two unreadable fields, including both independent fresh visits,
+    plus one ordinary recovery and a final response after returning home.
+    """
+    forward=frontier(s)
+    if (not forward or s.at!=forward[int(sent)] or
+            any(hops(a,b)!=1 for a,b in zip(forward[:2],forward[1:3]))):
+        return dict(ok=False,why="no-common-prefix")
+    m,p,a,h,c=[options[v+"_bound"] for v in ("move","photo","service","home","check")]
+    leg=m+p+c
+    # First photos are already bound at the second boundary. Both possible
+    # arrival positions have a return of at most two adjacent legs to S1.
+    physical=int(not sent)*leg
+    prefix=physical+max(max(0.,a-s.age),leg)+c
+    retreat=max(hops(k,forward[0]) for k in forward[1:3])
+    time=prefix+retreat*(m+c)+p+c
+    motion=(int(not sent)+1+retreat)*m
+    requests=int(not sent)
+    # Ignore any successes in the paired reply for this resource witness.
+    # A first unreadable exposure must not let the other obligation vanish.
+    t0,f0,n0=chain(forward,options,in_flight=False)
+    time+=t0+2*(m+p)+a+4*c+h+p+a+2*c
+    motion+=f0+2*m+h
+    requests+=n0+2
+    totals=[]
+    for bits in product((False,True),repeat=len(forward)):
+        revealed=dict(zip(forward,bits))
+        inbound=tail_order(s,revealed,forward)
+        legs=hops(forward[-1],inbound[0]) if inbound else 0
+        t,f,n=chain(inbound,options,in_flight=False)
+        totals.append((time+legs*(m+c)+(p if inbound else 0.)+t,motion+legs*m+f,requests+n))
+    upper,travel,calls=map(max,zip(*totals))
+    why=("requests" if calls>s.sends else "motion" if travel>s.motion_left else
+         "time" if upper>s.remaining else "covered")
+    return dict(ok=why=="covered",why=why,seconds=upper,motion=travel,sends=calls,
+                branches=len(totals),bound_route=list(forward),recover_both=True)
+
+
+def estimate(s,costs,opt):
+    """Compare at the next common arrival with both answers received.
+
+    At that point both continuations have the same required surveys, camera
+    pose and released actions conditional on each outcome. Reserve the next
+    *unconditional* movement on both routes. This is an empirical comparison
+    for the calibrated fixed settings, not a distributional guarantee.
+    """
+    forward=frontier(s)
+    if not forward:
+        return dict(reason="scope")
+    a,b,k=forward[:3]
+    service=costs.prior.get("mobile",[])
+    static=costs.prior.get("adjacent_surveys",[])
+    if (len(static)<opt["min_rows"] or any(not r["ok"] or r["duration"]<=0 for r in static)
+            or len({r["case"] for r in static})!=len(static)):
+        return dict(reason="unsupported-pair")
+    ordinary=defaultdict(list)
+    for r in service:
+        if r["role"]!="S" or r["n"]!=s.images:
+            continue
+        if r["status"]!="complete":
+            return dict(reason="uncertain-single")
+        ordinary[r["block"]].append(r["duration"])
+    if len(ordinary)<max(2,opt["min_rows"]):
+        return dict(reason="no-role-clocks")
+    # The input size is unchanged. Unknown pictures are never substituted
+    # for the second body segment or for an additional conditional close-up.
+    overhead=opt["compute_ms"]/1000
+    photo=median(costs.shots)
+    t1=costs.travel(a,b)+photo+overhead
+    t2=costs.travel(b,k)+photo+overhead
+    if max(distance(costs.goals[x],costs.goals[y]) for x,y in ((a,b),(b,k)))>opt["leg_span"]:
+        return dict(reason="distant-stop")
+    # Give the immediate reference both overlaps even on brief services.
+    def separate(t,u):
+        return max(t,t1)+max(u,t2)
+    def combined(t):
+        return t1+max(t,t2)
+    source_scores=[]
+    for rows in ordinary.values():
+        source_scores.append(mean(separate(x,y) for x,y in zip(rows,rows[1:]))
+                              if len(rows)>1 else separate(rows[0],rows[0]))
+    # The last observed same-role clocks may disagree with the full history.
+    med=median([t for v in ordinary.values() for t in v])
+    local=[v for site,v in costs.feedback if site.startswith("S")]
+    speed=(3*med+sum(local))/(3+len(local))
+    single_prices=[mean(source_scores),separate(med,med),separate(speed,speed)]
+    single_prices.append((sum(source_scores)-max(source_scores))/(len(source_scores)-1))
+    # Each original view can be in two adjacent pairs. Drop all uses together.
+    visible=sorted({key for row in static for key in row["sources"]})
+    paired=[mean(combined(row["duration"]) for row in static)]
+    for key in visible:
+        remaining=[combined(row["duration"]) for row in static if key not in row["sources"]]
+        if len(remaining)<2:
+            return dict(reason="no-stable-pair-support")
+        paired.append(mean(remaining))
+    # Charge shared outages to both strategies. Do not infer a low failure
+    # rate from ten overlapping fields of a single archived row.
+    gross=min(single_prices)-max(paired)
+    outage=costs.prior.get("entry_outage",0.)
+    # Estimate exposure to additional failed readings under the observed
+    # role-specific support. Any incomplete result above already vetoes the
+    # proposal. An unmeasured semantic error is not guaranteed impossible.
+    failures=sum(not v["ok"] for v in static)/len(static)
+    single=[r for r in service if r["role"]=="S" and r["n"]==s.images]
+    per_call=sum(r["status"]!="complete" for r in single)/len(single)
+    change=(1-outage)*(failures-(1-(1-per_call)**2))
+    return dict(reason="matched",gain_s=gross*(1-outage)-overhead,
+                group_floor=min(single_prices),pair_upper=max(paired),legs=[t1,t2],
+                joint_support=len(static),distinct_sources=len(visible),blocks=len(ordinary),
+                probability_shared_outage=outage,risk_delta=change,
+                assumption="Same outage shock. Recoverable omissions budgeted separately.")
+
+
+def select(s,costs,opt,method):
+    started=perf_counter()
+    proof=capacity(s,opt)
+    choice=dict(selected="single",at=s.at,why="joint-"+proof["why"],proof=proof)
+    if proof["ok"]:
+        a,b,k=frontier(s)[:3]
+        choice.update(target=b,next_site=k)
+        if method=="without-history":
+            choice.update(selected="combine",why="fixed-legal")
+        elif method=="flexed":
+            value=estimate(s,costs,opt)
+            choice["value"]=value
+            if value["reason"]=="matched":
+                if value["gain_s"]>opt["margin"] and value["risk_delta"]<=0:
+                    choice.update(selected="combine",why="paired-bound")
+                else:
+                    choice["why"]="preserve"
+            else:
+                choice["why"]=value["reason"]
+    choice["compute_s"]=perf_counter()-started
+    if choice["compute_s"]>opt["compute_ms"]/1000:
+        choice.update(selected="single",why="calculation-limit")
+    return choice
+
+
+def overlap(s,expected,opt):
+    """Recheck the original commitment after a real, dual-image dispatch."""
+    start=perf_counter()
+    proof=capacity(s,opt,sent=True)
+    forward=frontier(s)
+    answer=dict(at=s.at,proof=proof,age=s.age,selected="wait",why="joint-"+proof["why"],
+                pending=s.work(),unpaid_seconds=s.remaining)
+    if proof["ok"] and tuple(forward[:3])==tuple(expected):
+        answer.update(selected="defer",target=forward[2],why="paired-common-survey")
+    answer["compute_s"]=perf_counter()-start
+    if answer["compute_s"]>opt["compute_ms"]/1000:
+        answer.update(selected="wait",why="calculation-limit")
+    return answer

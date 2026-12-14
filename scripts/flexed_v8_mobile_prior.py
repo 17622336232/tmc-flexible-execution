@@ -46,7 +46,7 @@ def prior(groups,calibrations):
                 h["sources"][str(file)]=digest(file)
             # Use only observations on ordinary controller turns for a
             # forecast of its own next response. No site index enters the sample.
-            if method not in ("original","common","prefetch","without-history","without-defer","flexed"):
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge"):
                 continue
             seen_keys=set()
             for call in receipts:
@@ -58,6 +58,9 @@ def prior(groups,calibrations):
                     raise ValueError("Duplicate observation")
                 seen.add(token)
                 data=call["input"]
+                if data.get("pending_surveys"):
+                    # A paired duration is not a new independent single-image reading.
+                    continue
                 key=data["geometry"]["station"]
                 if key=="H" and num==1:
                     entries.append(dict(block=group+"/"+method,
@@ -98,13 +101,55 @@ def prior(groups,calibrations):
     return h
 
 
+def calibrated_surveys(h,directory):
+    """Only sealed, historical aggregate field quality and service times.
+
+    No simulator targets, verdict text, site identity, object values or source
+    image are passed to the cost estimator. Repeated exposures share a token.
+    """
+    reg=read(directory/"registration.json")
+    rows=read(directory/"summary.json")
+    if (not reg.get("order") or [r["pair"] for r in rows]!=reg["order"]
+            or len(rows)!=reg["max_sends"] or reg["model"]!="gpt-6.1-terra" or reg["effort"]!="medium"):
+        raise ValueError("Incomplete calibration block")
+    h["adjacent_surveys"]=[]
+    for name in ("registration.json","summary.json"):
+        h["sources"][str(directory/name)]=digest(directory/name)
+    source_ids={}
+    for row in rows:
+        name=row["pair"]
+        path=directory/name
+        for rel,expected in read(path/"digests.json").items():
+            if digest(path/rel)!=expected:
+                raise ValueError("Changed paired calibration")
+        h["sources"][str(path/"digests.json")]=digest(path/"digests.json")
+        sends=lines(path/"sends.jsonl")
+        records=lines(path/"model_calls.jsonl")
+        errors=check_attempts(sends,records,1)
+        r=records[0]
+        spec=reg["inputs"][name]
+        if (r["input"]!=spec["payload"] or r["image_sha256"]!=spec["images"]
+                or r["instructions_sha256"]!=spec["prompt"] or len(spec["images"])!=3
+                or abs(row["elapsed"]-r["return_monotonic_seconds"]+r["dispatched_monotonic_seconds"])>1e-5):
+            raise ValueError("Unexpected paired request")
+        tags=[source_ids.setdefault(hh,len(source_ids)) for hh in spec["images"][-2:]]
+        if len(set(tags))!=2:
+            raise ValueError("Duplicate image")
+        h["adjacent_surveys"].append(dict(case=len(h["adjacent_surveys"]),sources=tags,duration=row["elapsed"],
+                                           ok=not errors and row["strict"] and row["valid"]==2))
+    return h
+
+
 if __name__=="__main__":
     parser=ArgumentParser()
     parser.add_argument("groups",nargs="+")
     parser.add_argument("--calibration",nargs="*",default=[])
+    parser.add_argument("--paired-root",type=Path)
     parser.add_argument("--out",type=Path,required=True)
     args=parser.parse_args()
     data=prior(args.groups,args.calibration)
+    if args.paired_root:
+        data=calibrated_surveys(data,args.paired_root)
     write(args.out,data)
     print("Clocks",len(data["legs"]),len(data["photos"]),len(data["failures"]))
     print(Counter((r["role"],r["n"],r["status"]) for r in data["mobile"]))

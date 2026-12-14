@@ -15,10 +15,10 @@ from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
 NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly","srdrone":"SRDrone",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
-       "without-early":"关闭提前行动","flexed":"FlexED"}
-GROUPS={"row-dev01":"首次中断","row-dev02":"第一排 · 3 台","row-dev03":"第二排 · 3 台",
-        "row-dev04":"第三排 · 6 台","row-dev05":"第四排 · 6 台","row-dev06":"第五排 · 6 台",
-        "row-dev07":"第六排 · 6 台","row-dev08":"第七排 · 6 台"}
+       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","flexed":"FlexED"}
+GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
+        "row-dev04":"第 4 组 · 6 台","row-dev05":"第 5 组 · 6 台","row-dev06":"第 6 组 · 6 台",
+        "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台"}
 
 
 def record(root,cfg,blobs):
