@@ -126,7 +126,7 @@ def witness(s,groups,opt,misses=3):
                 miss_allowance=misses,packets=[list(v) for v in groups])
 
 
-def timing(s,costs,opt):
+def timing(s,costs,opt,*,via=None):
     """Counterfactual from this D exposure to the same return boundary.
 
     Whole two-question clocks are used together. Give the single reader
@@ -166,7 +166,9 @@ def timing(s,costs,opt):
     if len(groups)<minimum:
         return dict(reason="no-ordinary-support")
     shot=median(costs.shots)
-    body=costs.travel(*left)+shot
+    # A via is the only action currently releasable while awaiting
+    # the first ID. A direct advance also commits the destination shot.
+    body=costs.travel(left[0],via) if via else costs.travel(*left)+shot
     if not isfinite(body) or body<=0:
         return dict(reason="unknown-travel")
     original=[]
@@ -195,13 +197,14 @@ def timing(s,costs,opt):
     robust=bool(opt.get("detail_latency_stress"))
     return dict(reason="matched",gain_s=min(average,slow) if robust else average,risk_delta=0.,
                 mean_gain_s=average,max_observed_s=max(merged),stress_required=robust,
-                ordinary_floor_s=low,paired_upper_s=high,body_s=body,shared_outage=shock,
+                ordinary_floor_s=low,paired_upper_s=high,body_s=body,shared_outage=shock,overlap_to=via or left[1],
+                includes_shutter=not via,
                 single_groups=len(groups),paired_groups=len(pairs),failed=failed,
                 onset_stress_s=slow,
                 assumption="Common transport shock and calibrated source accuracy only. No population guarantee.")
 
 
-def select(s,costs,opt,method,*,committed=None,misses=3):
+def select(s,costs,opt,method,*,committed=None,misses=3,via=None):
     from time import perf_counter
     t=perf_counter()
     left=route(s)
@@ -225,7 +228,7 @@ def select(s,costs,opt,method,*,committed=None,misses=3):
             if committed or method=="without-history":
                 result.update(selected="combine",why="carry-over" if committed else "fixed-legal")
             else:
-                price=timing(s,costs,opt)
+                price=timing(s,costs,opt,via=via)
                 result.update(value=price,why=price["reason"])
                 if price["reason"]=="matched":
                     if price["gain_s"]>opt["margin"] and price["risk_delta"]<=0:
@@ -284,6 +287,11 @@ class DetailContinuation:
         if frame["epoch"]!=r.epoch or frame["key"]!=at or sha256(frame["data"]).hexdigest()!=frame["sha256"]:
             raise ValueError("Reached detail has no matching exposure")
         s=state()
+        if loop.options.get("guarded_detail_route"):
+            from .detail_route import attempt
+            attempt(self,loop,s,frame,geometry)
+            return
+        # Archived direct-only configuration. Disabled in live dispatch.
         choice=select(s,r.costs,loop.options,loop.policy_method,committed=self.book,misses=self.misses)
         r.log("detail-choice",step=loop.step+1,first=frame["exposure"],pending=left,**choice)
         if choice["selected"]!="combine":
@@ -337,6 +345,11 @@ class DetailContinuation:
                 self.clear()
                 return reply
             self.attached_grant=grant
+        if loop.options.get("guarded_detail_route") and (self.active or self.debt or attached):
+            from .detail_route import may_repair
+            if not may_repair(self,loop,reply,prior_offer,at):
+                self.clear()
+                return reply
         if (self.attached_grant is not None
                 and (self.attached_grant!=loop.robot.intent or reply.get("report")
                      or action.get("type") not in ("record","move")

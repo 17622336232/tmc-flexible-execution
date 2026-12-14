@@ -205,6 +205,8 @@ def registration(path,cfg):
     from experiments.flexible_execution.adapters.original_controller import upstream
     from experiments.task_attack import MODEL
     fixture(cfg)
+    if cfg["policy"].get("pair_details") and not cfg["policy"].get("guarded_detail_route"):
+        raise ValueError("A new live pair requires explicit consent. Prior trials keep their recorded code.")
     if (cfg["model"]!=MODEL or MODEL!="gpt-6.1-terra" or cfg["effort"]!="medium"
             or cfg["study"]!="development" or cfg["count"] not in (3,4,5,6)
             or not 0<cfg["deadline"]<=720 or not 0<cfg["per_request"]<=60

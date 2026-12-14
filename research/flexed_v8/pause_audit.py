@@ -148,7 +148,27 @@ def audit(journal,calls,frames,aliases,body,opt,*,limit,motion,deadline,strict):
                 or row["motion"]>motion-active+.002 or row["remaining"]>deadline-row["t"]+.04):
             raise ValueError("Unverified intervening request or arrival")
         proof=one("survey-choice",i)
-        tables=[v for v in catalogue(state,opt) if v["ok"] and v["packets"]==[list(group)]]
+        tables=[v for v in catalogue(state,opt) if v["packets"]==[list(group)]
+                and (v["ok"] or opt.get("reprice_paused"))]
+        if opt.get("reprice_paused") and len(tables)==1:
+            # Recount directly from exposed stations rather than the live
+            # planner's incremental charges.
+            full=tables[0]
+            have=group[:len(row["carried"])]
+            reserved=set(cut["reserved"])
+            if (not reserved.issubset(have) or len(have)>1 and set(have)!=reserved
+                    or len(set(cut["reserved"].values()))!=len(reserved)):
+                raise ValueError("Missing or repeated backup")
+            legs=sum(k not in have for k in group[1:])
+            photos=sum(k not in have for k in group)+sum(k not in reserved for k in group[:-1])
+            initial=legs*opt["move_bound"]+photos*(opt["photo_bound"]+opt["check_bound"])
+            front=initial+sum(full["stage_s"])
+            cost=front+full["tail"]["seconds"]
+            travel=legs*opt["move_bound"]+full["tail"]["motion"]
+            if state.remaining<=cost or state.motion_left<=travel or state.sends<full["sends"]:
+                raise ValueError("No capacity after prioritizing the close-up")
+            tables=[dict(full,ok=True,why="covered",initial_s=initial,first_bound=front,seconds=cost,
+                         motion=travel,carried=len(have),reserved=sorted(reserved),new_shutters=photos)]
         if (len(tables)!=1 or proof["why"]!="resume-released-group" or proof["proof"]!=tables[0]
                 or proof["selected"]!="combine" or proof["compute_s"]>opt["compute_ms"]/1000.
                 or proof["t"]<row["t"] or proof["t"]>=issued(i)):

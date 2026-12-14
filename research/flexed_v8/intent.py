@@ -41,6 +41,7 @@ class Intention:
     on_finish: bool = False
     on_owed: bool = False
     on_order: bool = False
+    on_pair: bool = False
 
     def update(self,sites,reply,known,conflict):
         if conflict or not isinstance(reply,dict):
@@ -62,7 +63,8 @@ class Intention:
              self.on_finish if "on_finish" not in work else final=="return_verified",
              self.on_owed if "on_owed" not in work else work["on_owed"]=="on_return",
              (self.on_order if "on_order" not in work else work["on_order"]=="any_released")
-             and not any(k.startswith("D") for k in work.get("sweep",())))
+             and not any(k.startswith("D") for k in work.get("sweep",())),
+             self.on_pair if "on_pair" not in work else work["on_pair"]=="released_pair")
 
 
 def local_action(intent,prior,at,reply,ledger,source):

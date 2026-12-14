@@ -187,7 +187,7 @@ class RowRobot:
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
-                         on_order=self.intent.on_order,many_order=self.many_order)
+                         on_order=self.intent.on_order,many_order=self.many_order,on_pair=self.intent.on_pair)
             source=shown.get(data.get("current_image_id"))
             seconds=None
             if (source and source["key"] in added and not data.get("pending_surveys")
@@ -281,6 +281,9 @@ class Loop:
                 self.system+="\n你已明确给出的整排计划，可按时间依次拍好一至三个必查正面，再一起判读。所有近拍仍须等到对应裂纹判读已返回。\n"
             else:
                 self.system+="\n你已明确给出的整排必查计划，可按实际时间在同一问前依次取得两个必查正面，再等待你的判读。所有近拍仍须等到对应裂纹判读已返回。\n"
+        if self.options.get("guarded_detail_route"):
+            from .detail_route import NOTICE
+            self.system+=NOTICE
         self.held=None
         self.releases=[]
         self.step=0

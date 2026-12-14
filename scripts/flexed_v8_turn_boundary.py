@@ -26,7 +26,7 @@ WORDS=("ordinary","urgent","withdraw","continue")
 
 
 def check(history,stop,word,*,strict=True,fix=False,no_defer=False,method="without-history",
-          first=2,later=5,alter=None):
+          first=2,later=5,alter=None,reprice=False):
     if stop not in (*STOPS,"held-first") or word not in WORDS:
         raise ValueError("Unknown test event")
     signal=Event()
@@ -38,7 +38,7 @@ def check(history,stop,word,*,strict=True,fix=False,no_defer=False,method="witho
     raw={}
     index={}
     opt=dict(read(CFG)["policy"],strict_sweep_receipt=strict,resume_paused_sweep=fix,
-             disable_sweep_deferral=no_defer,hold_sweep_start=stop=="held-first")
+             disable_sweep_deferral=no_defer,hold_sweep_start=stop=="held-first",reprice_paused=reprice)
     committed="D"+str(first)
     def gate(label):
         if stop==label and not signal.is_set():

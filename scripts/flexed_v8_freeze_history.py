@@ -18,6 +18,26 @@ from scripts.flexed_v8_mobile_analysis import BASE
 from scripts.flexed_v8_diagnostics import write
 
 
+def append_calibration(h):
+    # This is a service/quality calibration. Its answers, route, names,
+    # IDs and sequence-level advantages are never features for a new job.
+    from scripts import flexed_v8_released_pair_probe as pair
+    plan=read(pair.ROOT/"registration.json")
+    results=pair.verify(plan)
+    if (results!=read(pair.ROOT/"summary.json") or results["not_dispatched"] or
+            plan["order"]!=list(pair.GROUPS) or plan["max_sends"]!=5):
+        raise ValueError("Unsettled fixed-photo measurements")
+    samples=h["released_detail_pairs"]
+    if len(samples)!=6:
+        raise ValueError("Unexpected earlier calibration")
+    for i,v in enumerate(results["rows"],len(samples)):
+        samples.append(dict(group=i,duration=v["seconds"],ok=bool(v["usable"])))
+    for path in [pair.ROOT/"registration.json",pair.ROOT/"summary.json",Path(pair.__file__),
+                 Path(pair.fixed.__file__),*pair.ROOT.glob("*/digests.json")]:
+        k=str(path.resolve().relative_to(Path.cwd()))
+        h["sources"][k]=digest(path)
+
+
 def build(last,root):
     if not 16<=last<99 or BASE.resolve() not in root.resolve().parents:
         raise ValueError("Expected a local ordinary mobile history")
@@ -58,6 +78,8 @@ def build(last,root):
     write(root/"packets.json",packet.extend(root/"role.json",last))
     write(root/"qualified.json",commands.enrich(root/"packets.json"))
     final=clocks.clocks(root/"qualified.json")
+    if last>=19:
+        append_calibration(final)
     if any("row-pressure" in p or "row-d17-" in p or "row-landing-" in p
             for p in final["sources"]):
         raise ValueError("Only registered ordinary observations and earlier calibrations")

@@ -11,11 +11,40 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_report import check_attempts
 
 
+def settled_turn(data,prior,receipt):
+    """Classify by the input visible at issue, never by the new reply.
+
+    After a record-only action the next picture can be from the same
+    pose. A bound earlier field is no longer a new reading obligation.
+    Explicit rechecks and conflicting evidence do not use this route.
+    """
+    if (not prior or not receipt or receipt["conflict"] or receipt["violations"]
+            or any(data.get(k) for k in ("pending_surveys","pending_recheck","pending_details"))
+            or (prior.get("output") or {}).get("action")!={"type":"record"}):
+        return False
+    k=data["geometry"]["station"]
+    if (not k or not k.startswith(("S","D")) or k!=prior["input"]["geometry"]["station"]
+            or k not in receipt["accepted"] or k in receipt["remaining"]):
+        return False
+    field="cracked" if k[0]=="S" else "asset_id"
+    obj="S"+k[1:]
+    def evidence(rows):
+        return [(r["evidence_image_id"],r["facts"][field]) for r in rows if
+                r.get("object_id")==obj and field in r.get("facts",{})]
+    before=evidence(prior["output"].get("records",[]))
+    if len(before)!=1 or before!=evidence(data.get("records",[])):
+        return False
+    image,value=before[0]
+    return bool(image in receipt["source_ids"] and image!=data.get("current_image_id")
+        and (type(value) is bool if field=="cracked" else isinstance(value,str) and value.strip()))
+
+
 def prior(groups,calibrations):
     path=BASE/"row-history-01.json"
     h=read(path)
     h["sources"][str(path)]=digest(path)
     mobile=[]
+    continuations=[]
     entries=[]
     seen=set()
     clock_files=[BASE/c/"simulation/private/robot/flight.jsonl" for c in calibrations]
@@ -50,7 +79,8 @@ def prior(groups,calibrations):
                               "nearest-release","priority-first","stationary-first"):
                 continue
             seen_keys=set()
-            for call in receipts:
+            prior_steps={s["call"]:s for s in lines(robot/"scheduler.jsonl") if s["event"]=="receipt"}
+            for index,call in enumerate(receipts):
                 code=(call.get("error") or {}).get("code")
                 if code=="network_error":
                     from scripts.flexed_v8_mobile_resume import terminal_disconnect
@@ -70,6 +100,17 @@ def prior(groups,calibrations):
                     # A paired duration is not a new independent single-image reading.
                     continue
                 key=data["geometry"]["station"]
+                prior_step=prior_steps.get(index)
+                if index and settled_turn(data,receipts[index-1],prior_step):
+                    if (prior_step["t"]>call["dispatched_monotonic_seconds"] or
+                            receipts[index-1]["return_monotonic_seconds"]>prior_step["t"]):
+                        raise ValueError("Continuation before its receipt")
+                    continuations.append(dict(block=group+"/"+method,call=num,
+                        duration=call["return_monotonic_seconds"]-call["dispatched_monotonic_seconds"],
+                        role=key[0],n=len(call["image_sha256"]),status=code or "returned",
+                        still_due=len(prior_step["remaining"]),previously_counted=key not in seen_keys))
+                    seen_keys.add(key)
+                    continue
                 if key=="H" and num==1:
                     entries.append(dict(block=group+"/"+method,
                          elapsed=call["return_monotonic_seconds"]-call["dispatched_monotonic_seconds"],
@@ -102,6 +143,7 @@ def prior(groups,calibrations):
     h["photos"].extend(photos)
     h["failures"].extend(failures)
     h["mobile"]=mobile
+    h["continuation_turns"]=continuations
     h["mobile_entries"]=entries
     if entries:
         h["entry_outage"]=max(h["entry_outage"],sum(v["outcome"]=="timeout" for v in entries)/len(entries))

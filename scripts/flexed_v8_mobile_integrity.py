@@ -484,7 +484,7 @@ def timing_and_adoption(ep,cfg,g):
         raise ValueError("Incomplete decision overhead")
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied"))
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]
@@ -668,6 +668,9 @@ def timing_and_adoption(ep,cfg,g):
             raise ValueError("Unsupported paired ID")
         details.append(dict(step=step,fields=targets,answered=accepted,in_report=cited,reused=reused,
                             both_delivered=len(cited)==2 and g["strict"],seconds=b-a))
+    from research.flexed_v8.detail_audit import validate as check_detail_route
+    decision_paths=check_detail_route(journal,calls,body,cfg["policy"],slots=cfg["per_arm"],
+         until=read(ep/"result.json")["started"]+cfg["deadline"],motion=cfg["motion_budget"],strict=g["strict"])
     transits=verify_transits(journal,timings,body,g,receipts)
     credited=sum(q["overlap_s"] for q in transits if q["delivered"])
     id_legs=verify_id_legs(journal,timings,body,g,receipts,details,calls)
@@ -680,7 +683,7 @@ def timing_and_adoption(ep,cfg,g):
     packet=sum(v["overlap_s"] for v in new if v["delivered"])
     if packet+cover+credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
-    return dict(advances=travel,combined=paired,detail_pairs=details,transits=transits,transit_overlap_s=credited,
+    return dict(advances=travel,combined=paired,detail_pairs=details,detail_paths=decision_paths,transits=transits,transit_overlap_s=credited,
                 order_checks=orders,intervening=inserted,packet_paths=new,adopted_packet_overlap_s=packet,
                 id_legs=id_legs,adopted_id_leg_overlap_s=useful,
                 survey_transfers=last,adopted_survey_transfer_s=cover,

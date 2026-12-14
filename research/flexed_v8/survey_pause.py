@@ -110,7 +110,11 @@ def restart(loop):
                 loop.model.request_budget.limit-loop.model.calls,3,r.motion_limit-r.flight.motion,
                 verified_finish=r.intent.on_finish)
     s=state()
-    choices=[p for p in catalogue(s,opt) if p["ok"] and p["packets"]==[list(group)]]
+    if opt.get("reprice_paused"):
+        from .frontier_batches import resumed
+        choices=resumed(s,opt,group,len(carry),cut["backup"])
+    else:
+        choices=[p for p in catalogue(s,opt) if p["ok"] and p["packets"]==[list(group)]]
     if (len(choices)!=1 or not r.single_leg(group[max(1,len(carry))])
             or not stable(loop,s.order)):
         return stop("not-certified")

@@ -93,7 +93,41 @@ def delayed(ep,i,qs,prior):
     return target
 
 
-def collect(h):
+def after_early_visit(q,previous,check):
+    """An interleaved D query consumes a different role, even at the same S6.
+
+    Classify the prefix before reading the answer to this last survey.
+    The time still contributes to overall service and packet reliability.
+    """
+    if tuple(v["station"] for v in q["input"].get("pending_surveys",()))!=LAST:
+        return False
+    details=[z for z in previous if z["input"]["geometry"]["station"].startswith("D")]
+    if not details:
+        return False
+    known={}
+    for item in details:
+        if item.get("error") or item["return_monotonic_seconds"]>q["dispatched_monotonic_seconds"]:
+            raise ValueError("No interleaved receipt")
+        seen=exposures(check,item)
+        for r in item["output"].get("records",[]):
+            if "asset_id" not in r.get("facts",{}):
+                continue
+            key=r["object_id"]
+            ref=r["evidence_image_id"]
+            if key not in FIRST or seen[ref]["key"]!="D"+key[1:]:
+                raise ValueError("Missing prior real close-up")
+            known[key]=(ref,r["facts"]["asset_id"])
+    old=q["input"]["records"]
+    observed={r["object_id"]:(r["evidence_image_id"],r["facts"]["asset_id"])
+              for r in old if "asset_id" in r["facts"]}
+    prior={r["object_id"]:r["facts"]["cracked"] for r in old if "cracked" in r["facts"]}
+    if (set(prior)!=set(FIRST) or observed!=known or any(prior.get(k) is not True for k in observed)
+            or len(old)!=len(prior)+len(known)):
+        raise ValueError("Unsupported changed debt")
+    return True
+
+
+def collect(h,interleaved=None):
     """Match all and only clocks in the frozen role history."""
     result=[]
     for kind in ("row-tail-dev01","row-triple-dev01"):
@@ -130,6 +164,12 @@ def collect(h):
             raise ValueError("Unsealed response")
         qs=lines(p)
         for i,q in enumerate(qs):
+            if after_early_visit(q,qs[1:i],check):
+                if interleaved is not None:
+                    interleaved.append(dict(group=ep.parent.name,role="after-early-visit",
+                        duration=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"],
+                        status=(q.get("error") or {}).get("code","returned")))
+                continue
             row=identify(q,check,ep.parent.name,"mobile")
             if row:
                 entry=delayed(ep,i,qs,h)
@@ -146,7 +186,8 @@ def enrich(path):
     h=deepcopy(read(path))
     if "return_instructions" in h or any("row-pressure" in k for k in h["sources"]):
         raise ValueError("Use unmodified ordinary historical observations only")
-    observations=collect(h)
+    h["interleaved_clocks"]=[]
+    observations=collect(h,h["interleaved_clocks"])
     # The complete list remains on disk as a transport-sensitivity audit.
     # Only an actual matching physical postponement prices a continuation.
     h["return_instructions"]=[x for x in observations if x["source"]=="mobile" and x["prior_command"]]

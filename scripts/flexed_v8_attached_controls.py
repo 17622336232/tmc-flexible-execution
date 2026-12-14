@@ -27,9 +27,13 @@ def amend(interrupt):
     l.offer=sites
     for x in sites:
         l.rows[x]=dict(facts={"cracked":x in ("S5","S6")},evidence_image_id=x)
-    original=Intention(order=sites,on_owed=True,on_order=True)
-    r=Obj(log=lambda *a,**kw:None,fresh=lambda:True,intent=original,resolve=lambda k:k)
-    loop=Obj(robot=r,step=6,ledger=l,model=Obj(calls=6,request_budget=Obj(limit=14)))
+    original=Intention(order=sites,on_owed=True,on_order=True,on_pair=True)
+    point=dict(x=0.,y=0.,z=1.05,yaw=0.)
+    r=Obj(log=lambda *a,**kw:None,fresh=lambda:True,intent=original,resolve=lambda k:k,
+          flight=Obj(goals={"D5":point}),active=lambda:"D5",ledger=l,
+          snapshot=lambda:dict(position=point,yaw=point["yaw"]))
+    loop=Obj(robot=r,step=6,ledger=l,options=dict(guarded_detail_route=True),
+             model=Obj(calls=6,request_budget=Obj(limit=14)))
     work=DetailContinuation()
     raw=dict(action=dict(type="record"))
     work.receipt(loop,raw,sites,"D5",attached=("D6","D5"))

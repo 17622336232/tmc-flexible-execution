@@ -105,6 +105,8 @@ def fields(r,data,images,now):
 def prepare(loop,model,data,images,prompt):
     """A common, opt-in question format, independent of the flight policy."""
     r=loop.robot
+    if loop.options.get("guarded_detail_route") and not r.intent.on_pair:
+        return data,images,prompt,None
     if (not loop.options.get("bind_attached_pair") or not loop.options.get("pair_details")
             or not r.active().startswith("D") or loop.ids.active or loop.ids.book or loop.ids.blocked
             or loop.ids.debt or loop.recovery_due or loop.ask_held or loop.retained or loop.sweep

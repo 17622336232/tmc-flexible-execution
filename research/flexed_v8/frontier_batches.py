@@ -345,3 +345,35 @@ def propose(s,costs,opt,method,authorized):
     if choice["compute_s"]>opt["compute_ms"]/1000.:
         choice.update(selected="single",why="calculation-limit")
     return choice
+
+
+def resumed(s,opt,group,carried,reserved):
+    """Fully price a return to the first unresolved S before observing again.
+
+    At this boundary the vehicle is back at the first site. Zero retained
+    images requires a new current shutter. An unasked primary does not
+    substitute for its spare. A prefix of two paid sites saves one leg
+    only if the next direct departure is independently admitted.
+    """
+    if (not scope(s,opt) or len(group) not in (2,3) or tuple(group)!=tuple(forward(s))
+            or type(carried) is not int or not 0<=carried<len(group)
+            or not set(reserved)<=set(group[:carried])
+            or not set(group[:max(0,carried-1)])<=set(reserved)
+            or carried>=2 and group[carried-1] not in reserved):
+        return []
+    rest=continuation(s,opt)
+    if not rest:
+        return []
+    proof=shape(s,opt,(len(group),),rest)
+    m,p,a,h,c=figures(opt)
+    todo=len(group)-max(1,carried)
+    fresh=int(carried==0)
+    spares=len(group)-1-len(reserved)
+    initial=todo*(m+p+c)+(fresh+spares)*(p+c)
+    front=initial+sum(proof["stage_s"])
+    seconds=front+rest["seconds"]
+    motion=todo*m+rest["motion"]
+    if proof["sends"]>s.sends or seconds>=s.remaining or motion>=s.motion_left:
+        return []
+    return [dict(proof,ok=True,why="covered",initial_s=initial,first_bound=front,seconds=seconds,
+                 motion=motion,carried=carried,reserved=sorted(reserved),new_shutters=todo+fresh+spares)]
