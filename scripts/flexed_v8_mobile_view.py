@@ -98,7 +98,10 @@ def record(root,cfg,blobs):
             comments[step]="保留近拍义务，先处理已到达工位"
     missing=[k[8:] for k in g["failures"] if k.startswith("missing:")]
     summary_loss=bool(missing and all(k in accepted for k in missing) and g["return_home"])
+    unsupported=any(v.startswith("unsupported:") for v in g["failures"])
+    bundled=sum(1 for v in timeline if v["event"]=="paired-input")
     return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
+                combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
                 comments=comments,advance_count=g["advances"],
@@ -107,6 +110,7 @@ def record(root,cfg,blobs):
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
                 reason="模型请求超时" if "timeout" in g["failures"] else
                 "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
+                "报告照片与判读不符" if summary_loss and unsupported else
                 "判读已收到，报告漏项" if summary_loss else
                 "未满足完整任务要求" if not g["strict"] else "",
                 route=summary["route"].split(),advanced=len(g["adopted"]),photos=pictures,
@@ -233,8 +237,9 @@ function choose(x){
   by('selected').textContent=x.name+' · 逐步核对';
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
-    (x.back?'已回到起点和原朝向。':'未通过返航核验。');
-  const extra=x.key==='flexed'||x.key==='without-history'?
+    (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
+    (x.pair_option&&['flexed','without-history','without-merge'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';

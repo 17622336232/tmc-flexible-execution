@@ -334,11 +334,89 @@ def paired_photos(opt):
     return results
 
 
+def transit_costs():
+    """An existing admitted stop while a final survey is unresolved.
+
+    The calibration is later than group 07. This estimates a new engineering
+    alternative. It cannot be credited as an executed online decision.
+    """
+    from research.flexed_v8.mobile import histories
+    from scripts.flexed_v8_mobile_profile import replay
+    folder=ROOT/"row-cal08/simulation"
+    entry=read(folder/"probe.json")
+    reference=ROOT/"row-dev07/without-merge"
+    if entry["sends"] or not entry["complete"]:
+        raise ValueError("Not a complete movement-only calibration")
+    flight=lines(folder/"private/robot/flight.jsonl")
+    movements=[]
+    current=None
+    prev="H"
+    for row in flight:
+        if row["event"]=="move_start":
+            current=row
+        if row["event"]=="move_end":
+            if current["key"]!=row["key"]:
+                raise ValueError("Motion pair mismatch")
+            movements.append((prev,row["key"],row["t"]-current["t"]))
+            prev=row["key"]
+    def cost(a,b):
+        return median([dt for x,y,dt in movements if x==a and y==b])
+    advance=cost("S6","S4")
+    homeward=advance+cost("S4","S6")
+    direct=advance+cost("S4","D6")-cost("S6","D6")
+    opts,state,prices,record=replay(reference,7)
+    if state.at!="S6" or record["target"]!="D2" or state.facts.get("S2") is not True:
+        raise ValueError("Different released transfer")
+    historical=[]
+    for directory in sorted(ROOT.glob("row-dev??")):
+        if directory.name>"row-dev07":
+            continue
+        cfg=read(directory/"registration.json")["config"]
+        for arm in cfg["order"]:
+            ep=directory/arm
+            if arm in ("original","typefly","srdrone") or not (ep/"digests.json").exists():
+                continue
+            for call in lines(ep/"private/robot/model_calls.jsonl"):
+                q=call["input"]
+                result=call.get("output") or {}
+                if not q["geometry"]["station"].startswith("S"):
+                    continue
+                if any(item.get("facts",{}).get("cracked") is True and item.get("evidence_image_id")==q["current_image_id"]
+                       for item in result.get("records",[])):
+                    a=result.get("action") or {}
+                    historical.append(dict(group=directory.name,method=arm,action=a.get("type"),
+                                     immediate=(a.get("goal")=="D"+q["geometry"]["station"][1:])))
+    samples=[]
+    for age in (0.,1.,2.,3.,4.,5.,6.,8.):
+        scenarios=histories(replace(state,age=age),prices,opts)
+        if not scenarios:
+            continue
+        def gains(penalty):
+            return {k:sum(v.weight*(min(advance,v.duration-age)-penalty*int(v.outcome[0])) for v in group)
+                    /sum(v.weight for v in group)-opts["compute_ms"]/1000 for k,group in scenarios.items()}
+        favorable=gains(direct)
+        conservative=gains(homeward)
+        samples.append(dict(request_age=age,groups=len(scenarios),direct_if_explicit=min(favorable.values()),
+                        restore_if_record=min(conservative.values()),
+                        restored_worst=min(conservative,key=conservative.get)))
+    return dict(advance_s=advance,direct_detour_s=direct,restore_detour_s=homeward,
+                positive_actions=historical,sensitivity=samples,calibration=digest(folder/"probe.json"),
+                scope="Upper gains on a fixed suffix. Omissions or other conflicts can make the advance less valuable.")
+
+
 def main():
     ap=ArgumentParser()
     ap.add_argument("--config",type=Path,default=CFG)
+    ap.add_argument("--transit",action="store_true")
     ap.add_argument("--out",type=Path,required=True)
     args=ap.parse_args()
+    if args.transit:
+        r=transit_costs()
+        write(args.out,dict(r,source=digest(Path(__file__))))
+        print("positive actions",len(r["positive_actions"]),"record",sum(v["action"]=="record" for v in r["positive_actions"]))
+        print({k:round(v,3) for k,v in r.items() if isinstance(v,float)})
+        print([(v["request_age"],round(v["direct_if_explicit"],3),round(v["restore_if_record"],3)) for v in r["sensitivity"]])
+        return
     cfg=read(args.config)
     opt=cfg["policy"]
     if opt.get("pair_survey"):

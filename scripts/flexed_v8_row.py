@@ -151,6 +151,14 @@ def probe(folder, cfg, path):
         try:
             flight=Flight(backend,robot,cfg["equipment_count"],t+timeout)
             for key in path:
+                # A calibration-only transit revisits a previously measured
+                # ordinary bay. No shutter, no inferred claim, no new skill.
+                if key.startswith("T"):
+                    stop="S"+key[1:]
+                    if stop not in flight.visited:
+                        raise ValueError("Cannot use unseen calibration waypoint")
+                    flight.move(stop,single=True)
+                    continue
                 flight.move(key)
                 if key!="H":
                     flight.photograph()

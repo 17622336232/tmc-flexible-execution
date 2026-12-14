@@ -13,7 +13,7 @@ from research.flexed_v8.mobile_referee import score
 from research.flexed_v8.referee import read,lines
 from research.flexed_v8.history import digest
 from scripts.flexed_v8_diagnostics import write
-from scripts.flexed_v8_mobile_analysis import audit,BASE
+from scripts.flexed_v8_mobile_analysis import audit,BASE,clock_data
 
 
 def put(path,content):
@@ -201,6 +201,93 @@ def materials(ep,g):
     return dict(held_new_shells=joint,old_detail_interruptions=debts)
 
 
+def timing_and_adoption(ep,cfg,g):
+    """Measure the dispatch-to-motion interval, not only the selector call.
+
+    Also link a deferred request to each distinct receipt and original
+    delivered exposure. Never count the pre-request action as wait overlap.
+    """
+    journal=lines(ep/"private/robot/scheduler.jsonl")
+    calls=lines(ep/"private/robot/model_calls.jsonl")
+    steps,body,_=clock_data(ep)
+    timings={i:(a,b) for a,b,_,i in steps}
+    receipts={e["call"]:e for e in journal if e["event"]=="receipt"}
+    receipts_pending={e["step"]:e for e in journal if e["event"]=="paired-receipt"}
+    actions={e["step"]:e for e in journal if e["event"]=="advance"}
+    survey={e["step"]:e for e in journal if e["event"]=="survey-choice"}
+    preparations={e["step"]:e for e in journal if e["event"]=="collect-before-send"}
+    scores={e["step"]:e for e in journal if e["event"]=="selection"}
+    compute=[e["compute_s"] for e in journal if e["event"] in ("survey-choice","selection","arrival-choice")]
+    adopted={g["evidence"][e["key"]]["exposure"] for e in g["adopted"]}
+    travel=[]
+    for step,a in sorted(actions.items()):
+        if step not in timings:
+            raise ValueError("Action lacks a corresponding request")
+        t,z=timings[step]
+        leg=next((p for p in body if p[0]>=a["t"] and p[2]=="move"),None)
+        if not leg or leg[3]!=a["site"]:
+            if not g["strict"]:
+                continue
+            raise ValueError("No corresponding physical action")
+        start,end,_,key=leg
+        if start<t or a["t"]<t-.002:
+            raise ValueError("Moved before dispatch")
+        shot=next((p for p in body if p[0]>=end and p[2]=="photo" and p[3]==key),None)
+        credit=max(0.,min(z,end)-start)
+        if shot:
+            credit+=max(0.,min(z,shot[1])-shot[0])
+        used=any(v["step"]==step and v["key"]==key for v in g["adopted"])
+        travel.append(dict(step=step,site=key,launch_ms=(start-t)*1e3,selection_ms=scores[step]["compute_s"]*1e3,
+                           real_overlap_s=credit,delivered=used,fully_in_wait=bool(shot and shot[1]<=z)))
+    if sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
+        raise ValueError("Double credited work")
+    paired=[]
+    for ev in journal:
+        if ev["event"]!="paired-input":
+            continue
+        step=ev["step"]
+        began=preparations.get(step)
+        picked=survey.get(step)
+        if not began or not picked or picked["selected"]!="combine" or not picked["proof"]["ok"]:
+            raise ValueError("Pair lacks legal selection")
+        if step not in timings and not g["strict"]:
+            paired.append(dict(step=step,status="not-dispatched"))
+            continue
+        q=calls[step-1]
+        t,z=timings[step]
+        targets=[row["station"] for row in ev["fields"]]
+        ids=[row["image_id"] for row in ev["fields"]]
+        prev=receipts[step-1]
+        if (prev["t"]>picked["t"] or picked["t"]>began["t"] or began["t"]>ev["t"] or ev["t"]>t
+                or q["input"].get("pending_surveys")!=ev["fields"] or len(set(ids))!=2
+                or set(targets)-set(prev["remaining"]) or set(targets)-set(prev["offer"])
+                or targets!=[began["origin"],began["site"]]):
+            raise ValueError("Undocumented deferred request")
+        photos=[read(ep/"private/robot"/(pic+".json")) for pic in ids]
+        if (photos[0]["received"]>picked["t"] or photos[1]["camera_begin"]<began["t"]
+                or photos[1]["received"]>t or [m["exposure"] for m in photos]!=ev["exposures"]
+                or [m["key"] for m in photos]!=targets or any(m["sha256"] not in q["image_sha256"] for m in photos)):
+            raise ValueError("Synthetic or chronologically invalid pair")
+        accepted=receipts_pending.get(step,{}).get("accepted",[])
+        issued=[k for k in targets if k in receipts.get(step,{}).get("accepted",[])]
+        if set(issued)!=set(accepted):
+            raise ValueError("First-return accounting differs")
+        cited=[k for key,k in enumerate(targets) if g["evidence"].get(k,{}).get("source")==ids[key]
+               and g["evidence"][k]["call"]==step]
+        if any(x not in issued for x in cited):
+            raise ValueError("Unreported fact credited")
+        paired.append(dict(step=step,fields=targets,answered=issued,in_report=cited,
+               both_delivered=len(cited)==2 and g["strict"],seconds=z-t,first_from_advance=photos[0]["exposure"] in adopted,
+               second_in_preparation=photos[1]["received"]<=t,time_before_send_s=t-picked["t"],
+               forecast=picked.get("value",{}).get("gain_s"),status=(q.get("error") or {}).get("code","complete")))
+    return dict(advances=travel,combined=paired,
+                permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
+                arrival_reviews=sum(q["event"]=="arrival-choice" for q in journal),
+                usable_overlaps=sum(q["real_overlap_s"] for q in travel if q["delivered"] and g["strict"]),
+                decision_ms=[t*1000 for t in compute],overruns=sum(1000*t>cfg["policy"]["compute_ms"] for t in compute),
+                setup_s=sum(sum(q.get("preparation_seconds",{}).values()) for q in calls))
+
+
 def inspect(groups):
     rows=[]
     for group in groups:
@@ -212,7 +299,7 @@ def inspect(groups):
                 continue
             audit(ep,cfg)
             g=read(ep/"grade.json")
-            result=dict(group=group,arm=name,passed=g["strict"],co_reads=evidence(ep,g),**materials(ep,g))
+            result=dict(group=group,arm=name,passed=g["strict"],co_reads=evidence(ep,g),timings=timing_and_adoption(ep,cfg,g),**materials(ep,g))
             if g["strict"] and name=="flexed":
                 result["challenges"]=controls(ep,cfg)
                 audit(ep,cfg)

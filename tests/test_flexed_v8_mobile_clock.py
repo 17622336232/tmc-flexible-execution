@@ -95,3 +95,31 @@ class ReviewedResume(unittest.TestCase):
         for changed in (review_key("a",seals,"four"),review_key("b",seals,"three"),
                         review_key("a",seals[::-1],"three")):
             self.assertFalse(admissible([5,12],key,changed))
+class RepeatedMeasurements(unittest.TestCase):
+    def test_each_new_decision_uses_updated_shutter_statistics(self):
+        from unittest.mock import patch
+        from statistics import median
+        from test_flexed_v8_mobile import SOURCE,MAP,SITES,OPT
+        from research.flexed_v8.mobile import Costs,State,select
+        c=Costs(MAP,SOURCE)
+        s=State(SITES,{},"S1",.001,537.,8,2,150.)
+        observations=[]
+        def capture(v):
+            if v is c.shots:
+                observations.append(median(v))
+            return median(v)
+        with patch("research.flexed_v8.mobile.median",side_effect=capture):
+            select(s,c,OPT)
+            for _ in range(6):
+                c.update("S1","S1",0.,photo=.9)
+            select(s,c,OPT)
+        self.assertEqual(observations,[.3,.9])
+
+    def test_paired_profile_requires_same_sealed_history(self):
+        from scripts.flexed_v8_mobile_profile import same_inputs
+        row=dict(prefix="seal",group="study",arm="flexed",index=4,recalculated={"delay":3.})
+        a=dict(snapshots=1,rows=[row])
+        self.assertEqual(same_inputs(a,a)["changed_scores"],0)
+        self.assertEqual(same_inputs(a,dict(a,rows=[dict(row,recalculated={})]))["changed_scores"],1)
+        with self.assertRaises(ValueError):
+            same_inputs(a,dict(a,rows=[dict(row,prefix="different")]))

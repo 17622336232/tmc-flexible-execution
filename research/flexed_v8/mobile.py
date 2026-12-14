@@ -331,13 +331,21 @@ def histories(s,costs,options):
             if len(scaled)>=options["min_rows"]:
                 groups["local-speed"]=scaled
     estimates={}
+    # Bootstrap repeats must keep their multiplicity. Histories are
+    # immutable, so a repeated draw can use its original weighted object.
+    branches={}
+    def branch(r,fault,weight):
+        tag=(r.key,fault,weight)
+        if tag not in branches:
+            branches[tag]=Sample(r.key+str(fault),r.block,r.duration,(fault,),weight=weight)
+        return branches[tag]
     for group,samples in groups.items():
         if not s.at.startswith("S"):
             estimates[group]=samples
             continue
         for name,prob in (("low",lo),("high",hi)):
             estimates[group+"-"+name]=[
-                Sample(r.key+str(fault),r.block,r.duration,(fault,),weight=w)
+                branch(r,fault,w)
                 for r in samples for fault,w in ((True,prob),(False,1-prob)) if w>0]
     if s.at.startswith("S"):
         for label,direction in (("slow-positive",True),("fast-positive",False)):
@@ -361,7 +369,7 @@ def histories(s,costs,options):
     return estimates
 
 
-def future(s,costs,target,mode,duration,positive,future_faults=(),options=None):
+def future(s,costs,target,mode,duration,positive,future_faults=(),options=None,*,photo=None):
     """Cost to delivery. All later reads are sequential in this local comparison.
 
     The next cabinet is obligatory. If the pending gate turns positive, recover
@@ -369,7 +377,8 @@ def future(s,costs,target,mode,duration,positive,future_faults=(),options=None):
     All later surveys, outstanding details and the home leg are charged.
     """
     options=options or {}
-    photo=median(costs.shots)
+    if photo is None:
+        photo=median(costs.shots)
     wait=max(0.,duration-s.age)
     todo=[k for k in s.work() if k!=s.at]
     debt=detail(s.at) if s.at.startswith("S") and positive else None
@@ -442,6 +451,10 @@ def select(s,costs,options,method="flexed"):
         answer.update(selected="backtrack" if method=="prefetch" else "defer",why="fixed-legal")
         return finish()
     groups=histories(s,costs,options)
+    # Every candidate at this dispatch sees the same measured shutter
+    # history. Recompute at the next decision, never inside the sample loop.
+    photo=median(costs.shots)
+    initial_physical=costs.travel(s.at,target)+photo
     modes=["backtrack"]
     if s.at.startswith("S") and method!="without-defer":
         modes.append("defer")
@@ -465,8 +478,8 @@ def select(s,costs,options,method="flexed"):
             anchors=[]
             for truth in product((False,True),repeat=len(tail)):
                 active=tuple(k for k,v in zip(tail,truth) if v)
-                a=future(s,costs,target,"wait",s.age,positive,active,options)
-                b=future(s,costs,target,mode,s.age,positive,active,options)
+                a=future(s,costs,target,"wait",s.age,positive,active,options,photo=photo)
+                b=future(s,costs,target,mode,s.age,positive,active,options,photo=photo)
                 anchors.append(a[0])
                 dt.append((b[0]-a[0],max(a[0],b[0]),max(a[1],b[1])))
             base[positive]=max(anchors)
@@ -477,7 +490,7 @@ def select(s,costs,options,method="flexed"):
             return Price.unknown(s.remaining)
         # Normalize to the paired wait continuation. Its omitted common suffix
         # cancels only under the explicitly checked time and motion limits.
-        overlap=0 if mode=="wait" else min(remaining,costs.travel(s.at,target)+median(costs.shots))
+        overlap=0 if mode=="wait" else min(remaining,initial_physical)
         t=base[positive]+remaining+diff-overlap
         amount=(1-outage)*t+outage*s.remaining
         return Price(amount,amount,outage,outage)
