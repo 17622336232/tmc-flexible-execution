@@ -273,6 +273,8 @@ class Loop:
         self.sweep_return=None
         self.front_repairs=[]
         self.repair_front=None
+        self.survey_retry=None
+        self.survey_tail=frozenset()
         self.current_geometry=None
 
     def release(self):
@@ -908,6 +910,17 @@ class Loop:
         if survey_move:
             from .pending_survey import settle
             settle(self,survey_move,reply,data["current_image_id"],prior)
+        if (at in self.survey_tail and at not in facts and at not in self.ledger.facts
+                and at==self.robot.active() and not early and not paired and not transit
+                and not self.ask_held and not self.repair_front and not self.ids.active):
+            # Continue to charge local retries through the outstanding IDs.
+            # An actual second speculative departure has its own recourse.
+            self.survey_retry=self.recovery_due=at
+        if self.survey_retry:
+            from .pending_survey import hold_missing
+            feedback=hold_missing(self,at,reply)
+            if feedback is not None:
+                return reply,feedback
         if self.options.get("pair_details"):
             reply=self.ids.receipt(self,reply,offer,at)
         if self.ask_held:

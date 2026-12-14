@@ -5,6 +5,7 @@ the new ID during this response. An incompatible answer first restores
 the old observation pose before ordinary controller processing resumes.
 """
 from collections import defaultdict
+from itertools import permutations
 from math import isfinite
 from statistics import mean
 from time import monotonic,perf_counter
@@ -19,6 +20,7 @@ def context(s):
             or len(s.order)!=len(set(s.order)) or not 2<=len(s.order)<=6
             or any(len(k)<2 or k[0]!="S" or not k[1:].isdigit() for k in s.order)
             or any(abs(int(a[1:])-int(b[1:]))!=1 for a,b in zip(s.order,s.order[1:]))
+            or set(s.order)!={"S"+str(i+1) for i in range(len(s.order))}
             or [k for k in s.order if k not in s.facts]!=[s.at] or s.at!=s.order[-1]
             or any(type(s.facts[k]) is not bool for k in s.order[:-1])):
         return None
@@ -50,14 +52,23 @@ def capacity(s,target,via,opt):
                                  ("return-positive",True,True)):
         # A current retry, if needed, is stationary until its result is
         # accepted. Only then may the current cabinet enter the list.
-        path=[via]+([s.at] if restore else [])+([detail(s.at)] if positive else [])+s.work()[1:]
-        legs=sum(hops(x,y) for x,y in zip(path,path[1:]))
+        # A normal reply may choose a different order among authorized
+        # IDs. Reservation cannot assume the controller picks our cheapest
+        # tour. Enumerate every permutation of the outstanding visits
+        # (at most six), fixing only an actually agreed first destination.
+        fixed=[via,s.at] if restore else [via,target]
+        rest=([detail(s.at)] if positive else [])+s.work()[1 if restore else 2:]
+        def travel(order):
+            route=fixed+list(order)
+            return sum(hops(x,y) for x,y in zip(route,route[1:]))
+        legs,worst=max((travel(order),order) for order in permutations(rest))
         ids=tag["outstanding"]+int(positive)
         # Budget even three lost fields with their own fresh local
         # captures. The service slot is never oversubscribed.
         repairs=3
         t=elapsed+(m+c)*legs+(ids+repairs)*(p+a+2*c)+h+p+a+2*c
-        branches[key]=dict(seconds=t,motion=(1+legs)*m+h,sends=ids+repairs+1)
+        branches[key]=dict(seconds=t,motion=(1+legs)*m+h,sends=ids+repairs+1,
+                           charged_legs=1+legs,limiting_route=fixed+list(worst))
     high={key:max(row[key] for row in branches.values()) for key in ("seconds","motion","sends")}
     why=("requests" if high["sends"]>s.sends else "time" if high["seconds"]>=s.remaining else
          "motion" if high["motion"]>=s.motion_left else "covered")
@@ -181,6 +192,7 @@ def dispatch(loop,s,target,signal,task,selection):
         r.move(target,single=True)
     if not r.fresh() or r.active()!=via:
         raise RuntimeError("No authorized arrival on survey decision")
+    loop.survey_tail=frozenset(s.work()[1:]+[detail(s.at)])
     r.log("survey-transfer-end",**event)
     return event
 
@@ -208,3 +220,26 @@ def settle(loop,moved,reply,source,before):
         raise RuntimeError("Survey position not restored")
     if origin not in ledger.facts:
         loop.recovery_due=origin
+        loop.survey_retry=origin
+
+
+def hold_missing(loop,at,reply):
+    """A pending local recapture was charged, an intervening flight was not."""
+    if not loop.survey_retry:
+        return None
+    if loop.survey_retry in loop.ledger.facts:
+        loop.survey_retry=None
+        loop.recovery_due=None
+        return None
+    if (at!=loop.survey_retry or loop.robot.active()!=at or not loop.robot.fresh()
+            or not loop.ledger.permits(at) or loop.ledger.conflict or loop.ledger.violations):
+        raise RuntimeError("Survey repair is no longer authorized at this pose")
+    action=(reply.get("action") or {}) if isinstance(reply,dict) else {}
+    if not isinstance(action,dict) or action.get("type")!="move":
+        return None
+    # Keep the unmodified response in the record and report the rejected
+    # command back to the original agent. No extra or repeated inference.
+    loop.robot.log("survey-transfer-hold",step=loop.step,at=at,
+                   requested=loop.robot.resolve(action.get("goal")))
+    return dict(ok=False,note="本工位的判断仍未确认。原移动未执行，已留在原工位补拍，请先核对新照片。",
+                pending=[r.name for r in loop.ledger.outstanding],**loop.robot.snapshot())

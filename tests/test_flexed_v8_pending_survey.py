@@ -79,3 +79,53 @@ class LastFront(TestCase):
             i=r["order"].index("via-S4")
             self.assertEqual(r["order"][i+1],"S6" if last else "D3")
             self.assertEqual(r["dispatches"],11 if last else 10)
+
+
+class Reversal(TestCase):
+    def test_missing_move_keeps_fresh_repair_local(self):
+        from scripts.flexed_v8_return_adversary import exercise
+        for x in (exercise(True,1,"D3"),exercise(False,3,"D1"),
+                  exercise(True,0,"other-on-loss",missing=("D3","D3","D1"))):
+            self.assertTrue(x["active"] and x["completed"])
+            self.assertIn("survey-transfer-hold",x["controls"])
+            self.assertTrue(x["local_repair"])
+            self.assertFalse(x["over_budget"])
+            self.assertLessEqual(x["calls"],14)
+        self.assertEqual(x["questions"],["S6","D6","D3","D3","D3","D1","D1"])
+        x=exercise(True,0,"D1")
+        self.assertEqual(x["questions"][1],"D1")
+        self.assertFalse(x["over_budget"])
+
+    def test_changed_goal_charges_reverse_positions(self):
+        p=pending.capacity(S,"D3","S4",OPT)
+        self.assertEqual(p["motion"],193.)
+        self.assertEqual(p["sends"],7)
+        for cap in (122.,166.,193.):
+            self.assertFalse(pending.capacity(replace(S,motion_left=cap),"D3","S4",OPT)["ok"])
+        self.assertTrue(pending.capacity(replace(S,motion_left=193.1),"D3","S4",OPT)["ok"])
+        self.assertFalse(pending.capacity(replace(S,order=("S1","S2","S3","S4","S5","S06")),
+                                        "D3","S4",OPT)["ok"])
+
+    def test_all_unpaid_orders_in_both_directions(self):
+        from itertools import product,permutations
+        for direction in (SITES,SITES[::-1]):
+            origin=direction[-1]
+            for prior in product((False,True),repeat=5):
+                if not any(prior):
+                    continue
+                x=replace(S,order=direction,at=origin,facts=dict(zip(direction,prior)))
+                old=x.work()[1:]
+                via="S"+old[0][1:]
+                proof=pending.capacity(x,old[0],via,OPT)
+                for positive in (False,True):
+                    fields=old+(["D"+origin[1:]] if positive else [])
+                    for order in permutations(fields):
+                        # Reach the interim front, restore with adjacent
+                        # hops and visit every chosen ID through its front.
+                        count=1+abs(int(via[1])-int(origin[1]))
+                        loc=origin
+                        for goal in order:
+                            count+=1+abs(int(loc[1])-int(goal[1]))
+                            loc=goal
+                        self.assertLessEqual(count*9+22,proof["motion"])
+                        self.assertLessEqual(len(fields)+3+1,proof["sends"])
