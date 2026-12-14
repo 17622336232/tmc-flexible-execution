@@ -17,7 +17,8 @@ NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
        "without-early":"关闭提前行动","flexed":"FlexED"}
 GROUPS={"row-dev01":"首次中断","row-dev02":"第一排 · 3 台","row-dev03":"第二排 · 3 台",
-        "row-dev04":"第三排 · 6 台"}
+        "row-dev04":"第三排 · 6 台","row-dev05":"第四排 · 6 台","row-dev06":"第五排 · 6 台",
+        "row-dev07":"第六排 · 6 台","row-dev08":"第七排 · 6 台"}
 
 
 def record(root,cfg,blobs):
@@ -60,7 +61,20 @@ def record(root,cfg,blobs):
             judged=round(bound["returned"]-start,3) if bound else None,
             call=bound.get("call"),advanced=source in early,within=early.get(source,{}).get("exposure_before_return",False)))
     comments={}
-    for e in lines(root/"private/robot/scheduler.jsonl"):
+    timeline=lines(root/"private/robot/scheduler.jsonl")
+    accepted=set()
+    authority=False
+    reconsidered=0
+    changed=0
+    for e in timeline:
+        if e["event"]=="receipt":
+            accepted.update(e["accepted"])
+        if e["event"]=="work-update":
+            authority|=bool(e.get("on_owed"))
+        if e["event"]=="arrival-choice":
+            reconsidered+=1
+        if e["event"]=="postponed" and e.get("reason")=="older-released-detail":
+            changed+=1
         step=e.get("step")
         if e["event"]=="selection":
             cause=e.get("why","")
@@ -82,13 +96,18 @@ def record(root,cfg,blobs):
             comments[step]="确认裂纹后按已有计划接续近拍"
         elif e["event"]=="postponed":
             comments[step]="保留近拍义务，先处理已到达工位"
+    missing=[k[8:] for k in g["failures"] if k.startswith("missing:")]
+    summary_loss=bool(missing and all(k in accepted for k in missing) and g["return_home"])
     return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
+                observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
+                permission=cfg["policy"].get("reconsider_owed",False),
                 comments=comments,advance_count=g["advances"],
                 cost=g["restricted_s"],wait=g["wait_s"],calls=g["sends"],shared=g["overlap_s"],
                 service=g["service_s"],body=g["physical_s"],sim=summary["fixed_6s"],compute=summary["decision_ms"],
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
                 reason="模型请求超时" if "timeout" in g["failures"] else
                 "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
+                "判读已收到，报告漏项" if summary_loss else
                 "未满足完整任务要求" if not g["strict"] else "",
                 route=summary["route"].split(),advanced=len(g["adopted"]),photos=pictures,
                 model=list(map(span,q)),motion=list(map(span,b)))
@@ -170,7 +189,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <div class="scroll"><table><thead><tr><th>选择方法</th><th>验收</th><th>实际秒数</th><th>时间分配</th><th>等待秒数</th><th>请求次数</th><th>受限秒数</th><th>每问 6 秒估算</th></tr></thead><tbody id="results"></tbody></table></div>
 <p class="memo" id="cap"></p></section>
 <section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
-<div id="route"></div>
+<p class="memo" id="receipt"></p><div id="route"></div>
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
 <div class="ruler" id="ruler"></div>
 <div class="controls"><button type="button" id="play">回放 ×4</button><input id="scrub" type="range" min="0" step=".01" aria-label="回合内时间"><output id="stamp"></output></div>
@@ -213,6 +232,13 @@ function choose(x){
   }));
   by('selected').textContent=x.name+' · 逐步核对';
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
+  const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
+    (x.back?'已回到起点和原朝向。':'未通过返航核验。');
+  const extra=x.key==='flexed'||x.key==='without-history'?
+    '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
+       (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
+       '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';
+  by('receipt').textContent=face+extra;
   by('route').replaceChildren(...['H',...x.route].map((k,i)=>{
     const badge=document.createElement('span');badge.className='step'+(k.startsWith('D')?' detail':'');
     badge.textContent=i===0?'出发':k==='H'?'回到起点':label(k);return badge;
@@ -232,9 +258,9 @@ function choose(x){
   by('photos').replaceChildren(...x.photos.map((p,i)=>{
     const q=document.createElement('button');q.className='frame';
     q.innerHTML='<img alt="'+label(p.site)+'原片" src="'+picture(p)+'"><span class="label"><strong>'+label(p.site)+' · '+f(p.at)+' s</strong>'+
-      (p.label||'未作交付证据')+(p.within?' · 等待中拍好':p.advanced?' · 提前出发':'')+'</span>';
+      (p.label||(p.call?'报告有引用，整项未通过':'未作交付证据'))+(p.within?' · 等待中拍好':p.advanced?' · 提前出发':'')+'</span>';
     q.onclick=()=>{stop();seek(p.at);by('large').src=picture(p);by('picturetitle').textContent=x.name+' · '+label(p.site);
-      by('proof').textContent=f(p.at)+' 秒取图。'+(p.label?'第 '+p.call+' 次请求在 '+f(p.judged)+' 秒给出判读，报告采用这张原片。结果为'+p.label+'。':'这张照片没有作为通过验收的最终交付证据。');
+      by('proof').textContent=f(p.at)+' 秒取图。'+(p.label?'第 '+p.call+' 次请求在 '+f(p.judged)+' 秒给出判读，报告采用这张原片。结果为'+p.label+'。':p.call?'第 '+p.call+' 次请求给出的判断有本张图支持，但整项未通过。':'这张照片没有作为通过验收的最终交付证据。');
       by('modal').showModal();};return q;
   }));
   by('scrub').max=x.seconds;seek(x.seconds);

@@ -80,3 +80,18 @@ class LongRow(unittest.TestCase):
         self.assertIsNone(unique_closeup(ledger,(),before,"S1","a",reply))
         self.assertIsNone(unique_closeup(ledger,ledger.offer,before,"S1","b",reply))
         self.assertIsNone(unique_closeup(ledger,ledger.offer,before,"S1","a",dict(action=dict(type="observe"))))
+class ReviewedResume(unittest.TestCase):
+    def test_multiple_deadlines_are_individually_bound(self):
+        from scripts.flexed_v8_mobile_resume import admissible,review_key
+        seals=[("one","sha1"),("two","sha2")]
+        key=review_key("a",seals,"three")
+        self.assertTrue(admissible([5,12],key,key))
+        self.assertTrue(admissible([5],None,key))
+        self.assertFalse(admissible([],None,key))
+        self.assertFalse(admissible([5,12],None,key))
+        self.assertFalse(admissible([5,6],key,key))
+        self.assertFalse(admissible([5,5],key,key))
+        self.assertFalse(admissible([6,5],key,key))
+        for changed in (review_key("a",seals,"four"),review_key("b",seals,"three"),
+                        review_key("a",seals[::-1],"three")):
+            self.assertFalse(admissible([5,12],key,changed))

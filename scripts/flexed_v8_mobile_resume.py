@@ -1,11 +1,14 @@
 """Reconcile an interrupted group, issuing at most one unstarted arm.
 
 The first moving supervisor stops on any failed transport. Permit a new
-position only after independent verification of a *finalized* single
-deadline timeout. Never retry the failed call or a partially filled arm.
+position only after independent verification of each finalized single
+deadline timeout. Multiple incidents need an explicit digest of all seals,
+with successful intervening requests. Never retry a failed or partial arm.
 """
 from argparse import ArgumentParser
 import fcntl
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -31,7 +34,23 @@ def terminal_timeout(outcome,records,send_count,timeout):
     return bool(abs(dt-timeout)<1 and 0<last.get("effective_timeout_seconds",0)<=timeout)
 
 
-def reconcile(path,issue=False):
+def review_key(reg,seals,new):
+    data=json.dumps(dict(registration=reg,contiguous_attempts=seals,next_arm=new),
+                    sort_keys=True,separators=(",",":"))
+    return sha256(data.encode()).hexdigest()
+
+
+def admissible(history,review,key):
+    """Each later incident must be separated by at least one clean receipt."""
+    if not history:
+        return False
+    if len(history)==1:
+        return review in (None,key)
+    return (review==key and len(set(history))==len(history)
+            and all(a+1<b for a,b in zip(history,history[1:])))
+
+
+def reconcile(path,issue=False,review=None):
     from experiments.task_attack.runtime import write_json
     from scripts.flexed_v8_row import BASE,registration,seal,check
     check()
@@ -44,6 +63,8 @@ def reconcile(path,issue=False):
     rows=[]
     used=0
     recovered=[]
+    positions=[]
+    seals=[]
     new=None
     with (BASE/"service.lock").open("a") as f:
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -58,6 +79,7 @@ def reconcile(path,issue=False):
             if read(ep/"start.json")["registration"]!=digest(manifest):
                 raise ValueError("Changed worker registration")
             g=read(ep/"grade.json")
+            seals.append((name,digest(ep/"digests.json")))
             rows.append(g)
             used+=g["sends"]
             outcome=read(ep/"result.json")
@@ -68,20 +90,24 @@ def reconcile(path,issue=False):
                         or not terminal_timeout(outcome,calls,g["sends"],cfg["per_request"])):
                     raise RuntimeError("No continuation after unresolved external or accounting error")
                 recovered.append(name)
+                positions.append(used)
         def summarize():
             write_json(directory/"summary.json",dict(used=sum(r["sends"] for r in rows),cap=cfg["max_sends"],
                        planned=len(cfg["order"]),sealed=len(rows),rows=rows,
                        prior_timeouts_retained=recovered))
         summarize()
+        key=review_key(digest(manifest),seals,new)
         print("sealed",len(rows),"used",used,"timeouts retained",recovered,"next",new,flush=True)
+        if new and len(positions)>1:
+            print("previous dispatch positions",positions,"review key",key,flush=True)
         if not issue or not new:
             return
-        if len(recovered)!=1 or used+cfg["per_arm"]>cfg["max_sends"]:
-            raise ValueError("No single-deadline continuation")
+        if not admissible(positions,review,key) or used+cfg["per_arm"]>cfg["max_sends"]:
+            raise ValueError("Unreviewed seals, adjacent outages or exhausted budget")
         ep=directory/new
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(manifest),parent=os.getpid(),
-              supervisor=digest(Path(__file__)),previous_failed_arms=recovered))
+              supervisor=digest(Path(__file__)),previous_failed_arms=recovered,reviewed_prefix=key))
         with (ep/"worker.log").open("x") as stream:
             result=subprocess.run([sys.executable,"-m","scripts.flexed_v8_row","worker",cfg["id"][4:],
                 "--config",str(path),"--method",new],env={**os.environ,"FLEXED_V8_PARENT":str(os.getpid())},
@@ -99,5 +125,6 @@ if __name__=="__main__":
     ap=ArgumentParser()
     ap.add_argument("config",type=Path)
     ap.add_argument("--next-only",action="store_true")
+    ap.add_argument("--reviewed-prefix",help="Exact previous seals and next arm printed by read-only reconciliation")
     args=ap.parse_args()
-    reconcile(args.config,args.next_only)
+    reconcile(args.config,args.next_only,args.reviewed_prefix)
