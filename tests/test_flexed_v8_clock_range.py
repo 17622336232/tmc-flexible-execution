@@ -52,6 +52,17 @@ class Bounds(TestCase):
                     sum(blocked(q,t) for q in b["costs"]))
             self.assertTrue(values[0][0]-1e-9<=gain<=values[0][1]+1e-9)
 
+    def test_history_images_are_a_separate_sensitivity(self):
+        q=one("D1",5.,[])
+        a=sample(22.,[dict(q,attachments=3),dict(q,attachments=4)])
+        b=sample(22.,[dict(q,attachments=1),dict(q,attachments=1)])
+        self.assertEqual(compare(a,b,"stage-width")["least"]["fraction"],0.)
+        r=compare(a,b,"stage-width-images")
+        self.assertEqual(set(r["grid"]),{"D1-i1","D1-i3","D1-i4"})
+        self.assertAlmostEqual(r["least"]["fraction"],1.-40./29.)
+        self.assertAlmostEqual(r["most"]["fraction"],1.-29./40.)
+        self.assertRaises(ValueError,compare,sample(9.,[q]),a,"stage-width-images")
+
     def test_failure_never_becomes_complete(self):
         v=compare(dict(passed=False,accounted=720.),dict(passed=True,accounted=64.),"stage")
         self.assertFalse(v["available"])

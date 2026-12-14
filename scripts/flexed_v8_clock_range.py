@@ -68,7 +68,11 @@ def sample(folder,cfg):
     for a,b,_,i in jobs:
         kind=profile(questions[i-1],i)
         x=segment(a,b,body,folder.name=="typefly")
-        costs.append(dict(x,role=kind,time=b-a))
+        attachments=questions[i-1]["image_sha256"]
+        if (not isinstance(attachments,list) or
+                any(not isinstance(t,str) or len(t)!=64 for t in attachments)):
+            raise ValueError("Missing original image manifest")
+        costs.append(dict(x,role=kind,time=b-a,attachments=len(attachments)))
     observed=sum(blocked(x,x["time"]) for x in costs)
     if abs(observed-row["wait_s"])>1.e-5:
         raise ValueError("Failed to reproduce actual blocking time")
@@ -97,7 +101,14 @@ def cells(test,ref,scheme,low,high):
     groups={}
     for arm,run in enumerate((test,ref)):
         for q in run["costs"]:
-            key=labels(q["role"],scheme)
+            # The requested field count and actual image count differ.
+            # A history view or a departure photo may add an attachment.
+            if scheme=="stage-width-images":
+                if type(q.get("attachments")) is not int or q["attachments"]<0:
+                    raise ValueError("Unverified attachment count")
+                key=q["role"]+"-i"+str(q["attachments"])
+            else:
+                key=labels(q["role"],scheme)
             groups.setdefault(key,([],[]))[arm].append(q)
     result={}
     for key,(ours,theirs) in groups.items():
@@ -153,7 +164,7 @@ def study(folder):
             if k==candidate or candidate=="common" and k!="original":
                 continue
             contrasts[candidate+"-to-"+k]={label:compare(entries[candidate],v,label)
-                                            for label in ("one","stage","stage-width")}
+                                            for label in ("one","stage","stage-width","stage-width-images")}
     return dict(group=cfg["id"],range=[STANDARD[0],STANDARD[-1]],arms=entries,contrasts=contrasts,
         registration=digest(reg),program=digest(Path(__file__)),
         scope="Conditional on unchanged physical moves, authorization, photographs, subsequent responses "

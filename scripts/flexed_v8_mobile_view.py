@@ -13,7 +13,7 @@ from research.flexed_v8.history import digest
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
-NAMES={"nearest-release":"获准后就近","without-many-order":"保持多项原序","original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
+NAMES={"priority-first":"建议近拍优先","stationary-first":"首组原位等候","nearest-release":"获准后就近","without-many-order":"保持多项原序","original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
        "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问",
        "without-survey-transit":"关闭末台等待期回查","marginal-survey":"不区分已确认状态",
@@ -337,7 +337,7 @@ function chooseGroup(i){
   by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
   by('cap').textContent='本组失败按 '+page.limit+' 秒计。固定每问 6 秒只重算已有路线的时钟，不代表重新实验。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
-  for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
+  for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='priority-first')?'priority-first':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
     select.replaceChildren(...page.runs.map(v=>new Option(v.name,v.key)));
     select.value=(page.runs.find(v=>v.key===key)||page.runs[id==='left'?0:page.runs.length-1]).key;
@@ -371,8 +371,8 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','without-many-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','without-many-order'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '推迟近拍 '+x.changed+' 次，另做现场复核 '+x.reconsidered+' 次。':''):'';

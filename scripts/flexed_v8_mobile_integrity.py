@@ -426,6 +426,39 @@ def order_audit(journal,calls,body,receipts,strict,policy=None):
     return steps
 
 
+def paused_evidence(ep,cfg,strict):
+    """Only the registered corrected protocol can submit a cross-turn release."""
+    from research.flexed_v8.pause_audit import audit as verify
+    robot=ep/"private/robot"
+    calls=lines(robot/"model_calls.jsonl")
+    journal=lines(robot/"scheduler.jsonl")
+    if not any(q["event"] in ("sweep-pause","sweep-rejoin") or
+        (q["event"]=="postponed" and q.get("reason")=="confirmed-forward-sweep") for q in journal):
+        return {}
+    def original(directory):
+        index={}
+        for file in directory.glob("onboard_*.json"):
+            value=read(file)
+            if not value.get("sha256") or digest(file.with_suffix(".jpg"))!=value["sha256"]:
+                raise ValueError("Unverified stored exposure")
+            index[file.stem]=value
+        return index
+    frames=original(ep/"private/flight")
+    aliases=original(robot)
+    _,body,_=clock_data(ep)
+    opt=dict(cfg["policy"])
+    if ep.name=="priority-first":
+        opt.update(disable_sweep_deferral=True)
+    if ep.name=="stationary-first":
+        if any(x["event"] in ("advance","advance-followup") and
+              any(z["event"]=="sweep-ready" and z["step"]==x["step"] and z["packet"]==0 for z in journal)
+              for x in journal):
+            raise ValueError("First departure ablation moved during the first packet")
+    return verify(journal,calls,frames,aliases,body,opt,limit=cfg["per_arm"],
+                  motion=cfg["motion_budget"],deadline=read(ep/"result.json")["started"]+cfg["deadline"],
+                  strict=strict)
+
+
 def timing_and_adoption(ep,cfg,g):
     """Measure the dispatch-to-motion interval, not only the selector call.
 
@@ -451,7 +484,7 @@ def timing_and_adoption(ep,cfg,g):
         raise ValueError("Incomplete decision overhead")
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check","landed-order"))
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]
@@ -481,6 +514,7 @@ def timing_and_adoption(ep,cfg,g):
                            real_overlap_s=credit,delivered=used,fully_in_wait=bool(shot and shot[1]<=z)))
     if sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Double credited work")
+    recovered=(paused_evidence(ep,cfg,g["strict"]) if cfg["policy"].get("strict_sweep_receipt") else {})
     prepared={e["step"]:e for e in journal if e["event"]=="sweep-ready"}
     continued={e["step"]:e for e in journal if e["event"]=="sweep-renew"}
     paired=[]
@@ -535,11 +569,19 @@ def timing_and_adoption(ep,cfg,g):
             raise ValueError("Undocumented deferred request")
         photos=[read(ep/"private/robot"/(pic+".json")) for pic in ids]
         if staged:
-            if (photos[0]["camera_begin"]<timings[step-1][0]
+            carry=recovered.get(step,0)
+            if (photos[0]["camera_begin"]<timings[step-1-int(bool(carry))][0]
                     or any(x["received"]>=y["camera_begin"] for x,y in zip(photos,photos[1:]))
                     or photos[-1]["received"]>staged["t"]):
                 raise ValueError("Reversed staged camera order")
             for j,item in enumerate(photos):
+                if step in recovered and pay["carried"]!=max(1,carry):
+                    raise ValueError("Different number of recovered observations")
+                if j<carry:
+                    if (staged["packet"]!=0 or item["received"]>picked["t"] or picked["t"]>pay["t"]
+                            or (not j and item["exposure"]!=picked["first"])):
+                        raise ValueError("Different rejoined exposure")
+                    continue
                 if staged["packet"]==0 and j==0:
                     if (pay["carried"]!=1 or item["received"]>picked["t"] or picked["t"]>pay["t"]
                         or item["exposure"]!=picked["first"] or picked["proof"].get("mode")!="variable-fronts"):

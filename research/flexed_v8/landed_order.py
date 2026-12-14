@@ -38,6 +38,9 @@ def choose(state,goal,goals,prior,opt,policy):
         if opt.get("pair_read_clocks"):
             from .paired_return import price as quote
             price=quote(state,goal,alternative,prior,goals,opt)
+            if opt.get("safe_pair_evidence"):
+                from .clock_support import restrict
+                price=restrict(state,goal,alternative,prior,goals,opt,price)
             # Outside the supported one-waypoint family retain the
             # existing multi-stop estimator, with no new overlap credit.
             # Never shop between estimates after observing a rejection.

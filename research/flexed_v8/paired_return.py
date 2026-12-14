@@ -22,7 +22,8 @@ def events(start,lower,upper,low_photo,high_photo,first_leg,undo,clocks,opt,*,fa
     Lower and upper denote the two between-ID travel costs. Giving the
     original route FULL overlap remains favorable to that comparator.
     The alternative may overlap only its first supported hop with the
-    outstanding reading. Compare by slot and by physical identity.
+    outstanding reading. Compare by slot and by slot exchange. This legacy history lacks
+    physical identities. The extra support check uses annotated rows.
     """
     fee=opt["compute_ms"]/1000.
     rows=defaultdict(list)
@@ -63,6 +64,7 @@ def events(start,lower,upper,low_photo,high_photo,first_leg,undo,clocks,opt,*,fa
         return dict(why="insufficient-pairs",layouts=len(rows))
     grouped={k:[mean(col) for col in zip(*v)] for k,v in rows.items()}
     costs={}
+    # Historical JSON key "identity" denotes the exchanged slot only.
     for j,name in enumerate(("slot","identity","both","no_overlap","free_reference")):
         # One whole failed movement after every layout deletion. Avoid
         # giving a repeated layout an artificial majority. Pay three

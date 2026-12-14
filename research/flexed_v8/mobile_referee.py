@@ -72,6 +72,12 @@ def single_record(r,sites):
     return None
 
 
+def arrival_exposure(movement,camera,first,site,*,bounded):
+    """A post-interruption revisit cannot make the initial leg productive."""
+    end=next((m[0] for m in movement if m[0]>=first[1]),float("inf")) if bounded else float("inf")
+    return next((n for n,rec in camera.items() if rec[0]==site and rec[1]>=first[1] and rec[2]<=end),None)
+
+
 def score(folder,cfg):
     from scripts.flexed_v8_report import check_attempts
     run=read(folder/"result.json")
@@ -255,7 +261,8 @@ def score(folder,cfg):
         first=next((m for m in movement if m[0]>=r["t"]),None)
         if not span or not first or first[3]!=r["site"] or not span[0]<=first[0]<span[1]:
             continue
-        photo=next((n for n,rec in camera.items() if rec[0]==r["site"] and rec[1]>=first[1]),None)
+        photo=arrival_exposure(movement,camera,first,r["site"],
+                               bounded=cfg.get("policy",{}).get("strict_sweep_receipt",False))
         if picked and photo and picked["exposure"]==photo and picked["call"]>r["step"]:
             used.append(dict(step=r["step"],key=r["site"],source=picked["source"],
                         exposure_before_return=camera[photo][2]<=span[1],call=picked["call"]))

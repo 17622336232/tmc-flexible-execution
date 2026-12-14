@@ -180,7 +180,35 @@ def study(ep):
             v.update(supported=False,reason="Insufficient actual budget")
             continue
         v.update(extra_body_wait_s=cost,estimate_same_answers_s=original["elapsed_s"]+cost)
+    # Independent partition of every measured body/service intersection.
+    # Preserve the on-site shutter, then charge movement and later shutters.
+    stay=flight=other=0.
+    for a,b,_,i in q:
+        left=False
+        for l,u,kind,k in body:
+            if u<=a or l>=b:
+                continue
+            dt=min(u,b)-max(l,a)
+            if kind=="move":
+                left=True
+                flight+=dt
+            elif left:
+                other+=dt
+            else:
+                stay+=dt
+    expected=flight+other
+    if (abs(stay+expected-original["overlap_s"])>1.e-5 or
+            abs(expected-sum(delays.values()))>1.e-5):
+        raise ValueError("A body interval was dropped or counted twice")
+    losses={v["setting"]:v["extra_body_wait_s"] for v in results if "extra_body_wait_s" in v}
+    if "hold-both" in losses:
+        if abs(expected-losses["hold-both"])>1.e-5:
+            raise ValueError("Different overlap charge")
+        if ({"hold-front","hold-number"}<=set(losses) and
+                abs(expected-losses["hold-front"]-losses["hold-number"])>1.e-5):
+            raise ValueError("Inconsistent partial ablations")
     return dict(group=ep.parent.name,completed=True,rows=results,booked=placements,
+                partition=dict(stationary=stay,moving=flight,after_departure=other),
                 original_s=original["elapsed_s"],seal=digest(ep/"digests.json"))
 
 

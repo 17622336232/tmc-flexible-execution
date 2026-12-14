@@ -87,7 +87,7 @@ def audit(folder,cfg):
     actions=lines(folder/"private/flight/flight.jsonl")
     # Preserve the frozen referee measure and include later order checks
     # in the analysis without changing the signed grade or elapsed time.
-    extra=sum(r["compute_s"] for r in records if r["event"] in ("released-order","packet-stage-choice","attached-scan","return-join-check","landed-order"))
+    extra=sum(r["compute_s"] for r in records if r["event"] in ("released-order","packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied"))
     native_stops=sum(r["event"]=="native_stop" for r in actions)
     recovered=sum(r["event"]=="measured_hover" for r in actions)
     roles=[]
@@ -183,7 +183,8 @@ def paired_history(rows,counts):
     tables=[]
     for length in sorted(set(counts.values())):
         same=[local for group,local in groups.items() if counts[group]==length and "flexed" in local]
-        for ref in ("original","common","typefly","srdrone","prefetch","without-history","without-merge","without-transit","without-detail-merge","without-sweep","without-variable","early-group","without-ordered","without-released-order","nearest-release"):
+        for ref in ("original","common","typefly","srdrone","prefetch","without-history","without-merge","without-transit","without-detail-merge","without-sweep","without-variable","early-group","without-ordered","without-released-order","nearest-release",
+                    "stationary-first","priority-first"):
             pairs=[(d["flexed"],d[ref]) for d in same if ref in d]
             if not pairs:
                 continue

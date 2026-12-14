@@ -46,7 +46,8 @@ def prior(groups,calibrations):
                 h["sources"][str(file)]=digest(file)
             # Use only observations on ordinary controller turns for a
             # forecast of its own next response. No site index enters the sample.
-            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge","without-sweep","without-survey-transit","marginal-survey","without-variable","early-group","without-ordered","without-released-order"):
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge","without-sweep","without-survey-transit","marginal-survey","without-variable","early-group","without-ordered","without-released-order",
+                              "nearest-release","priority-first","stationary-first"):
                 continue
             seen_keys=set()
             for call in receipts:

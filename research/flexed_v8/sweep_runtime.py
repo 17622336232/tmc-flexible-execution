@@ -11,6 +11,26 @@ from .mobile import shell
 from .sweep import figures,paid
 
 
+def boundary(loop):
+    """First observable termination for this exact slot. No future clock."""
+    for clock in (getattr(loop.model,"last_experiment_clock",None),loop.robot.return_boundary):
+        if clock and clock[0]==loop.step and 0<clock[-1]<=monotonic():
+            return clock[-1]
+    return None
+
+
+def earlier(loop,job):
+    """Only a distinct, actually delivered photo can support deferral."""
+    if not job.staged or not job.following():
+        return False
+    photo=job.staged[0][0]
+    at=boundary(loop)
+    k=job.following()[0]
+    return bool(at and photo["key"]==k and k not in loop.ledger.facts
+               and photo["epoch"]==loop.robot.epoch and job.opened<=photo["camera_begin"]<=photo["received"]<at
+               and matches(photo,loop.robot.flight.goals[k]) and sha256(photo["data"]).hexdigest()==photo["sha256"])
+
+
 def stable(loop,order):
     r=loop.robot
     return (r.fresh() and not loop.ledger.violations and not loop.ledger.conflict
@@ -124,22 +144,27 @@ class Booking:
         elapsed=perf_counter()-t0
         if elapsed>loop.options["compute_ms"]/1000.:
             may=False
+        hold=bool(self.variable and self.i==0 and following and loop.options.get("hold_sweep_start"))
         r.log("selection",step=loop.step,method=loop.method,at=group[-1],pending=[k.name for k in loop.ledger.outstanding],
-              selected="defer" if may and following else "wait",proof=proof,
+              selected="defer" if may and following and not hold else "wait",proof=proof,
               age=monotonic()-signal.sent_at,target=following[0] if following else None,
-              compute_s=elapsed,why="scheduled-sweep" if may else proof["why"],
+              compute_s=elapsed,why=("held-first-leg" if hold else "scheduled-sweep") if may else proof["why"],
               preparation_s=signal.sent_at-self.opened)
         if not may:
             if not future.done() and not proof["ok"]:
                 self.notice(loop,"dispatch-"+proof["why"])
             return
+        strict=loop.options.get("strict_sweep_receipt")
         def live():
             return (not future.done() and self.valid(loop) and loop.ledger.facts==facts
-                    and not loop.ledger.violations and not future.done())
+                    and not loop.ledger.violations and not future.done()
+                    and (not strict or boundary(loop) is None))
         if not live():
             return
         if not self.plain:
             self.backup[group[-1]]=spare(loop,self.current(loop))
+        if hold:
+            return
         if not following and self.variable and loop.options.get("packet_stage") and live():
             from .packet_stage import start
             start(loop,self,future,signal,facts)
@@ -162,6 +187,11 @@ class Booking:
             r.log("advance" if i==0 else "advance-followup",step=loop.step,origin=origin,
                   site=site,selected="defer",sent=signal.sent_at)
             r.move(site,single=True)
+            if strict and not live():
+                # The flight is sunk. The new shutter can still be chosen
+                # during prepare() if the actual reply allows it.
+                r.log("sweep-arrival-held",step=loop.step,site=site,carried=len(self.staged))
+                break
             self.staged.append(r.observe())
 
     def abandon(self,loop,reason):
@@ -180,6 +210,16 @@ class Booking:
         group=self.groups[self.i]
         following=self.following()
         self.lost.extend(k for k in group if k not in loop.ledger.facts)
+        if following and goal and goal.startswith("D"):
+            must=(action.get("immediate") is True or loop.options.get("disable_sweep_deferral")
+                  or (loop.options.get("strict_sweep_receipt") and not earlier(loop,self)))
+            if must and loop.options.get("resume_paused_sweep"):
+                from .survey_pause import pause
+                if pause(self,loop,reply,before,goal):
+                    return None
+            if loop.options.get("disable_sweep_deferral"):
+                self.abandon(loop,"no-deferral")
+                return None
         if (not self.valid(loop) or not before.on_owed or reply.get("report") or
                 action.get("immediate") is True or len(self.lost)>3 or
                 any(k in loop.ledger.facts for k in following)):
@@ -216,7 +256,8 @@ class Booking:
                 return dict(ok=True,note="正面仍欠判读，已回到尚欠工位重新取证。",**r.snapshot())
             return None
         deferred=(goal and goal.startswith("D") and shell(goal) in loop.ledger.facts
-                  and loop.ledger.permits(goal) and goal not in loop.ledger.facts and self.staged)
+                  and loop.ledger.permits(goal) and goal not in loop.ledger.facts and self.staged
+                  and (not loop.options.get("strict_sweep_receipt") or earlier(loop,self)))
         if not (goal==following[0] or goal in following and self.staged
                 or action.get("type")=="record" or deferred):
             self.abandon(loop,"new-controller-order")

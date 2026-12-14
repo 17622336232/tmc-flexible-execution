@@ -68,6 +68,7 @@ class RowRobot:
         self.root=Path(root)
         self.epoch=flight.epoch
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
+        self.return_boundary=self.last_return=None
         self.intent=Intention()
         self.update_work=settings['policy'].get('reconcile_updates',False)
         self.many_order=bool(settings["policy"].get("many_order") and settings["policy"].get("released_order"))
@@ -173,6 +174,13 @@ class RowRobot:
             t=monotonic()
             result=request(instructions,data,images,*args,**kwargs)
             now=monotonic()
+            clock=getattr(model,"last_experiment_clock",None)
+            finished=(clock[2] if clock and clock[0]==model.calls and t<=clock[1]<clock[2]<=now else now)
+            self.return_boundary=(model.calls,finished)
+            a=(result.get("action") or {}) if isinstance(result,dict) else {}
+            self.last_return=dict(step=model.calls,at=data.get("geometry",{}).get("station"),
+                id=data.get("current_image_id"),type=a.get("type"),to=self.resolve(a.get("goal")),
+                stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             added=self.ledger.accept(result,shown,now) if now<self._end and self.fresh() else []
             if self.update_work and now<self._end and self.fresh():
                 self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict)
@@ -257,6 +265,9 @@ class Loop:
 无论判读一个或两个正面，先前明确给出的 on_owed 授权也适用于这次新确认的任一裂纹。
 如果没有这个授权，按你的近拍移动指令执行。如必须立即近拍，可在 action 中写 immediate 为 true。
 """)
+        if self.options.get("strict_sweep_receipt"):
+            self.system=self.system.replace("无论判读一个或两个正面","无论判读一、二或三个正面").replace(
+                "仅在已经取得另一项必查正面实拍时","仅在该回包返回之前已经收到另一项必查正面实拍时")
         if self.options.get("released_order"):
             if self.options.get("many_order"):
                 from .many_released import NOTICE as order_notice
@@ -281,8 +292,15 @@ class Loop:
         self.survey_tail=frozenset()
         self.packet_repairs=self.repair_at=self.packet_tail=self.repair_grant=None
         self.current_geometry=None
+        self.paused=None
+        if self.options.get("resume_paused_sweep"):
+            from .survey_pause import NOTICE
+            self.system+=NOTICE
 
     def release(self):
+        if self.paused:
+            from .survey_pause import restart
+            restart(self)
         if self.sweep and self.sweep.variable and self.sweep.queued:
             return self.sweep.release(self)
         if self.arrival_pair:
@@ -1055,7 +1073,8 @@ class Loop:
                 return reply,restore
         if paired:
             done=[k for k in paired[:-1] if k in self.ledger.facts]
-            self.protected=max(0,self.protected-(2-len(done)))
+            width=len(paired)-1 if self.options.get("strict_sweep_receipt") else 2
+            self.protected=max(0,self.protected-(width-len(done)))
             self.robot.log("paired-receipt",step=step,accepted=done,
                            missing=[k for k in paired[:-1] if k not in done])
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
