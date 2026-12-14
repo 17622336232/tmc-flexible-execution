@@ -107,7 +107,7 @@ def timing(costs,n,minimum,exclude=None):
                 counts={k:len(times[k])+failed[k] for k in times})
 
 
-def price_route(s,goal,costs,opt,path,clocks,mode):
+def itinerary(s,goal,costs,opt,path,mode,shot):
     """Common action clocks. Use a fixed, non-anticipating return rule.
 
     The immediate reference may read the held view *for free* with its
@@ -115,11 +115,12 @@ def price_route(s,goal,costs,opt,path,clocks,mode):
     Future positives only select a tail after all surveys have returned.
     """
     forward,inbound,_=path
-    shot=median(costs.shots)
     launch=opt["compute_ms"]/1000.
-    duration=dict(zip(("S","D"),clocks))
     moves=0.
-    seconds=0.
+    # Each term is (service component, movement, overlaps, extra).
+    # Geometry and release rules never depend on the sampled duration.
+    # Keep the old left-to-right additions, including already-paid photos.
+    terms=[]
     calls={"S":0,"D":0}
     current=s.at
     def transit(k,photo=True):
@@ -129,7 +130,7 @@ def price_route(s,goal,costs,opt,path,clocks,mode):
         current=k
         return step+(shot if photo else 0.)
     if mode!="later":
-        seconds+=transit(goal)
+        terms.append((None,transit(goal),False,0.))
         inbound=tuple(k for k in inbound if k!=goal)
         # The stored survey is obtained and sent at D with a matching ID.
         if mode=="joint":
@@ -141,16 +142,16 @@ def price_route(s,goal,costs,opt,path,clocks,mode):
         if not part:
             continue
         if current!=part[0]:
-            seconds+=transit(part[0])
+            terms.append((None,transit(part[0]),False,0.))
         for j,k in enumerate(part):
             if current!=k:
                 raise AssertionError("Invalid suffix position")
             calls[k[0]]+=1
-            ask=duration[k[0]]
+            role=0 if k[0]=="S" else 1
             if j+1==len(part):
                 # No movement toward a still unknown condition. Require all
                 # forward receipts before beginning the conditional tour.
-                seconds+=ask
+                terms.append((role,0.,False,0.))
                 continue
             dest=part[j+1]
             pressed=distance(costs.goals[k],costs.goals[dest])<=opt["leg_span"]
@@ -159,15 +160,31 @@ def price_route(s,goal,costs,opt,path,clocks,mode):
                 # An initially admitted return toward the already visited
                 # checkpoint can overlap this read even when the next cannot.
                 first=transit(s.at,False)
-                seconds+=max(ask,first+launch)+transit(dest)
+                terms.append((role,first+launch,True,transit(dest)))
             else:
                 physical=transit(dest,not (mode=="separate" and dest==s.at))
-                seconds+=max(ask,physical+launch) if pressed else ask+physical
-    seconds+=transit("H",False)
+                terms.append((role,physical+launch if pressed else physical,pressed,0.))
+    terms.append((None,transit("H",False),False,0.))
     if not s.verified_finish:
-        seconds+=shot+duration["S"]
+        terms.append((0,shot,False,0.))
         calls["S"]+=1
+    return terms,moves,calls
+
+
+def evaluate(route,clocks):
+    terms,moves,calls=route
+    seconds=0.
+    for role,body,overlap,extra in terms:
+        if role is None:
+            seconds+=body
+        else:
+            ask=clocks[role]
+            seconds+=max(ask,body)+extra if overlap else ask+body
     return seconds,moves,calls
+
+
+def price_route(s,goal,costs,opt,path,clocks,mode):
+    return evaluate(itinerary(s,goal,costs,opt,path,mode,median(costs.shots)),clocks)
 
 
 def decide(s,goal,costs,opt,method):
@@ -192,7 +209,9 @@ def decide(s,goal,costs,opt,method):
     if support is None:
         out["why"]="no-support"
         return finish()
-    scenarios=list(paths(s))
+    shot=median(costs.shots)
+    routes=[tuple(itinerary(s,goal,costs,opt,path,mode,shot)
+                  for mode in ("later","separate","joint")) for path in paths(s)]
     out["support"]=dict(rows=support["counts"],blocks=len(support["blocks"]),timeout=support["timeout"])
     paired={}
     scores={}
@@ -202,11 +221,10 @@ def decide(s,goal,costs,opt,method):
             return scores[key]
         if clocks not in paired:
             paired[clocks]=[]
-            for path in scenarios:
-                a=price_route(s,goal,costs,opt,path,clocks,"later")
-                for ref in ("separate","joint"):
-                    b=price_route(s,goal,costs,opt,path,clocks,ref)
-                    paired[clocks].append((a,b))
+            for later,separate,joint in routes:
+                a=evaluate(later,clocks)
+                for ref in (separate,joint):
+                    paired[clocks].append((a,evaluate(ref,clocks)))
         def exposure(v):
             ok=(1-hazards["S"])**v[2]["S"]*(1-hazards["D"])**v[2]["D"]
             return v[0]*ok+(1-ok)*s.remaining,1-ok
@@ -251,3 +269,32 @@ def decide(s,goal,costs,opt,method):
     if gain>opt["margin"] and risk<=0.:
         out.update(selected="later",why="paired-bound")
     return finish()
+def packet_eligible(before,now,opening,ledger,goal,packet,held,reply):
+    """The two fresh judgments have equal standing, regardless of image order.
+
+    Require the previously delegated on-return option and its continuing
+    validity. A fresh positive alone releases its detail, never a right to
+    postpone a requested visit. Both judgments must use this exact packet.
+    """
+    if (not before.order or not before.on_owed or not now.on_owed
+            or before.order!=now.order or ledger.offer!=now.order or len(packet)!=2
+            or not isinstance(goal,str) or not goal.startswith("D") or not held
+            or ledger.conflict or ledger.violations or reply.get("report") is not None
+            or (reply.get("action") or {}).get("type")!="move"
+            or (reply.get("action") or {}).get("immediate") is True):
+        return False
+    keys={r.get("station") for r in packet}
+    sources={r.get("image_id") for r in packet}
+    if (len(keys)!=2 or len(sources)!=2 or None in sources or shell(goal) not in keys
+            or not ledger.permits(goal) or goal in ledger.facts):
+        return False
+    for r in packet:
+        k=r["station"]
+        if (k not in now.order or k in opening or type(ledger.facts.get(k)) is not bool
+                or r.get("field")!="cracked" or ledger.rows[k]["evidence_image_id"]!=r["image_id"]):
+            return False
+    image=held[0]
+    at=image.get("key")
+    return bool(at in now.order and at not in ledger.facts and at not in keys
+                and image.get("epoch")==ledger.epoch and image.get("exposure")
+                and image.get("data") and sha256(image["data"]).hexdigest()==image.get("sha256"))

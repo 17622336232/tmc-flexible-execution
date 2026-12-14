@@ -140,16 +140,88 @@ def calibrated_surveys(h,directory):
     return h
 
 
+def include_returned_packets(h,groups):
+    """Refresh the paired clock using already sealed, solicited survey reads.
+
+    Identity is used locally to keep repeated sources together. No values,
+    camera bytes, access details or cabinet numbers enter the timing prior.
+    The receipt check measures two bound answers, not correctness on an
+    unobserved task. Mixed spontaneous D + S turns never calibrate S + S.
+    """
+    rows=h["adjacent_surveys"]
+    offset=1+max((k for row in rows for k in row["sources"]),default=-1)
+    tagged={}
+    for group in groups:
+        root=BASE/group
+        cfg=read(root/"registration.json")["config"]
+        for arm in cfg["order"]:
+            ep=root/arm
+            if not ep.exists():
+                continue
+            seal=read(ep/"digests.json")
+            folder=ep/"private/robot"
+            f=folder/"model_calls.jsonl"
+            if digest(f)!=seal["private/robot/model_calls.jsonl"]:
+                raise ValueError("Changed earlier job")
+            jobs=lines(f)
+            if not any(q["input"].get("pending_surveys") for q in jobs):
+                continue
+            log=folder/"scheduler.jsonl"
+            if digest(log)!=seal["private/robot/scheduler.jsonl"]:
+                raise ValueError("Changed receipt log")
+            h["sources"][str(log)]=digest(log)
+            replies={r["call"]:r for r in lines(log) if r["event"]=="receipt"}
+            for i,q in enumerate(jobs,1):
+                packet=q["input"].get("pending_surveys")
+                if not packet:
+                    continue
+                if (len(packet)!=2 or len(q["image_sha256"])!=3 or
+                        cfg["model"]!="gpt-6.1-terra" or cfg["effort"]!="medium"):
+                    raise ValueError("Wrong historical packet class")
+                actual=[r["image_id"] for r in q["input"]["recent_images"]]+[q["input"]["current_image_id"]]
+                names=[r["station"] for r in packet]
+                if (len(set(names))!=2 or abs(int(names[1][1:])-int(names[0][1:]))!=1 or
+                        actual[-2:]!=[r["image_id"] for r in packet] or
+                        any(not r["station"].startswith("S") or r["field"]!="cracked" for r in packet)):
+                    raise ValueError("Nonconforming historical packet")
+                keys=[]
+                for field,blob in zip(packet,q["image_sha256"][-2:]):
+                    meta=folder/(field["image_id"]+".json")
+                    frame=folder/(field["image_id"]+".jpg")
+                    if (digest(meta)!=seal[str(meta.relative_to(ep))] or digest(frame)!=blob
+                            or read(meta)["key"]!=field["station"] or read(meta)["sha256"]!=blob):
+                        raise ValueError("Reused unbound historical exposure")
+                    keys.append(tagged.setdefault(blob,offset+len(tagged)))
+                if len(set(keys))!=2:
+                    raise ValueError("Two distinct exposures required")
+                done=set(replies.get(i,{}).get("accepted",[]))
+                answers=(q.get("output") or {}).get("records") or []
+                bound=all(any(r.get("object_id")==field["station"] and
+                         r.get("evidence_image_id")==field["image_id"] and
+                         type((r.get("facts") or {}).get("cracked")) is bool for r in answers) for field in packet)
+                rows.append(dict(case=len(rows),sources=keys,source_kind="returned-packet",
+                            duration=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"],
+                            ok=bool(not q.get("error") and set(names)<=done and bound)))
+    h["scope"]+=" Earlier solicited S + S costs include incompleteness. D + S and hidden answers are excluded."
+    return h
+
+
 if __name__=="__main__":
     parser=ArgumentParser()
     parser.add_argument("groups",nargs="+")
     parser.add_argument("--calibration",nargs="*",default=[])
     parser.add_argument("--paired-root",type=Path)
     parser.add_argument("--out",type=Path,required=True)
+    parser.add_argument("--online-packets",action="store_true")
     args=parser.parse_args()
     data=prior(args.groups,args.calibration)
     if args.paired_root:
         data=calibrated_surveys(data,args.paired_root)
+    if args.online_packets:
+        if not args.paired_root:
+            parser.error("Include the fixed calibration as well")
+        data=include_returned_packets(data,args.groups)
+        print("Paired timing observations",len(data["adjacent_surveys"]))
     write(args.out,data)
     print("Clocks",len(data["legs"]),len(data["photos"]),len(data["failures"]))
     print(Counter((r["role"],r["n"],r["status"]) for r in data["mobile"]))

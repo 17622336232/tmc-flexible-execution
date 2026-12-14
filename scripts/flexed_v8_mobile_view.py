@@ -18,7 +18,8 @@ NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly
        "without-early":"关闭提前行动","without-merge":"FlexED 逐问","flexed":"FlexED"}
 GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
         "row-dev04":"第 4 组 · 6 台","row-dev05":"第 5 组 · 6 台","row-dev06":"第 6 组 · 6 台",
-        "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台"}
+        "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
+        "row-dev10":"第 10 组 · 6 台"}
 
 
 def record(root,cfg,blobs):
@@ -73,7 +74,7 @@ def record(root,cfg,blobs):
             authority|=bool(e.get("on_owed"))
         if e["event"]=="arrival-choice":
             reconsidered+=1
-        if e["event"]=="postponed" and e.get("reason")=="older-released-detail":
+        if e["event"]=="postponed" and e.get("reason") in ("older-released-detail","newly-released-packet"):
             changed+=1
         step=e.get("step")
         if e["event"]=="selection":

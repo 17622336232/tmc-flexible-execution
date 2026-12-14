@@ -153,7 +153,53 @@ def estimate(s,costs,opt):
                 assumption="Same outage shock. Recoverable omissions budgeted separately.")
 
 
-def select(s,costs,opt,method,*,recovery=None):
+def unpriced_return(s,costs,opt):
+    """Cost of losing the common continuation after a new positive.
+
+    Without delegation, GPT may request an immediate visit to either newly
+    released detail. Charge the adverse route at a historical upper trigger
+    fraction. Enumerating both positives and every later pattern here is a
+    stress test, not a forecast that the robot knows any current outcome.
+    """
+    from dataclasses import replace
+    from .mobile import detail
+    from .recourse import paths,timing,itinerary,evaluate
+    known=costs.prior["triggers"]
+    total=sum(known.values())
+    support=timing(costs,s.images,opt["min_rows"])
+    if not total or not support:
+        return dict(reason="no-return-support")
+    a,b,k=frontier(s)[:3]
+    upper=1-known["negative"]/total
+    mobile=costs.prior.get("mobile",[])
+    shells=[r for r in mobile if r["role"]=="S" and r["n"]==s.images]
+    if shells:
+        upper=max(upper,1-sum(v["outcome"] is False for v in shells)/len(shells))
+    shot=median(costs.shots)
+    penalty=0.
+    count=0
+    for v,w in ((True,False),(False,True),(True,True)):
+        reached=replace(s,at=k,facts=dict(s.facts,**{a:v,b:w}),sends=s.sends-1)
+        for condition in paths(reached):
+            for origin in (a,b):
+                if not reached.facts[origin]:
+                    continue
+                goal=detail(origin)
+                later=itinerary(reached,goal,costs,opt,condition,"later",shot)
+                for mode in ("joint","separate"):
+                    immediate=itinerary(reached,goal,costs,opt,condition,mode,shot)
+                    for clocks in {support["median"],support["local"]}:
+                        expense=evaluate(immediate,clocks)[0]-evaluate(later,clocks)[0]
+                        penalty=max(penalty,expense)
+                        count+=1
+    # Union probability, no assumption of independent triggers. Repeated
+    # work is charged once on a branch where both released at the same time.
+    p=min(1.,2*upper)
+    return dict(reason="matched",branches=count,max_return_excess_s=penalty,
+                positive_stress=p,charge_s=p*penalty)
+
+
+def select(s,costs,opt,method,*,recovery=None,can_redirect=False):
     started=perf_counter()
     missing=recovery["unanswered"] if recovery else ()
     proof=capacity(s,opt,unanswered=missing)
@@ -177,6 +223,15 @@ def select(s,costs,opt,method,*,recovery=None):
             if value["reason"]=="matched":
                 if value["gain_s"]>opt["margin"] and value["risk_delta"]<=0:
                     choice.update(selected="combine",why="paired-bound")
+                    if opt.get("packet_routing") and not can_redirect:
+                        adjustment=unpriced_return(s,costs,opt)
+                        choice["return_stress"]=adjustment
+                        if adjustment["reason"]!="matched":
+                            choice.update(selected="single",why=adjustment["reason"])
+                        else:
+                            value["after_return_s"]=value["gain_s"]-adjustment["charge_s"]
+                            if value["after_return_s"]<=opt["margin"]:
+                                choice.update(selected="single",why="return-risk")
                 else:
                     choice["why"]="preserve"
             else:

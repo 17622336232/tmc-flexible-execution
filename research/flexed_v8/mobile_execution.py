@@ -210,6 +210,11 @@ class Loop:
 仅在已经取得另一项必查正面实拍时，才可调整你后续建议的这类回访。未完成的编号始终欠查，
 必须在飞回 H 前逐一近拍读号。如果必须立即回访，在 work 中将 on_owed 改为 cancel。可省略未变的 work。
 """)
+        if self.options.get("packet_routing"):
+            self.system+=("""
+同次判读两个正面时，先前明确给出的 on_owed 授权也适用于这次新确认的任一裂纹。
+如果没有这个授权，按你的近拍移动指令执行。如必须立即近拍，可在 action 中写 immediate 为 true。
+""")
         if self.options.get("pair_survey"):
             from .survey_pair import NOTICE
             self.pair_prompt=self.system+NOTICE
@@ -246,7 +251,8 @@ class Loop:
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
             return
-        choice=pair_select(state,self.robot.costs,self.options,self.method,recovery=pending)
+        choice=pair_select(state,self.robot.costs,self.options,self.method,recovery=pending,
+                          can_redirect=self.robot.intent.on_owed)
         self.robot.log("survey-choice",step=self.step+1,first=one["exposure"],
                        method=self.method,pending=state.work(),**choice)
         if (choice["selected"]!="combine" or not self.robot.single_leg(choice["target"])
@@ -310,14 +316,16 @@ class Loop:
                              capture_ros=obs["ros_stamp"],data=obs["data"]))
         self.robot.log("defer-exposure",exposure=obs["exposure"],name=name,site=obs["key"])
 
-    def reconsider(self,model,prior,facts,at,goal,reply,n):
+    def reconsider(self,model,prior,facts,at,goal,reply,n,packet=()):
         """Only the next inference on a real held survey may be committed here."""
-        if not self.options.get("reconsider_owed") or self.policy_method not in ("flexed","without-history"):
+        if (not self.options.get("reconsider_owed") or self.policy_method not in ("flexed","without-history")
+                or (reply.get("action") or {}).get("immediate") is True):
             return False
-        from .recourse import eligible,decide
+        from .recourse import eligible,packet_eligible,decide
         current=self.robot.active()
         intent=self.robot.intent
-        if not (self.robot.fresh() and eligible(prior,intent,facts,self.ledger,goal,at,self.held,reply)
+        permitted=bool(packet and packet_eligible(prior,intent,facts,self.ledger,goal,packet,self.held,reply))
+        if not (self.robot.fresh() and (permitted or eligible(prior,intent,facts,self.ledger,goal,at,self.held,reply))
                 and current==self.held[0]["key"]):
             return False
         available=model.request_budget.limit-model.calls
@@ -326,7 +334,8 @@ class Loop:
                     self.robot.motion_limit-self.robot.flight.motion,verified_finish=intent.on_finish)
         choice=decide(state,goal,self.robot.costs,self.options,self.policy_method)
         self.robot.log("arrival-choice",step=self.step,method=self.method,
-                       exposure=self.held[0]["exposure"],pending=state.work(),**choice)
+                       exposure=self.held[0]["exposure"],pending=state.work(),
+                       from_packet=bool(permitted),**choice)
         return (choice["selected"]=="later" and self.robot.fresh() and self.robot.active()==current
                 and self.ledger.facts==state.facts and intent==self.robot.intent
                 and choice["proof"]["seconds"]<=self.robot.execution_deadline_monotonic-monotonic()
@@ -426,17 +435,21 @@ class Loop:
                 fb=dict(ok=True,note="Recorded. The next RGB is the existing post-arrival exposure taken while waiting.",
                         **self.robot.snapshot())
                 self.robot.log("retain-on-record",step=step,site=now,exposure=self.held[0]["exposure"])
-            elif (goal==detail(at) and at.startswith("S") and self.ledger.permits(goal)
+            elif (not (paired and self.options.get("packet_routing"))
+                  and action.get("immediate") is not True and not reply.get("report")
+                  and goal==detail(at) and at.startswith("S") and self.ledger.permits(goal)
                   and early["selected"]=="defer" and self.robot.fresh() and not self.ledger.conflict
                   and self.ledger.offer==offer):
                 fb=dict(ok=False,note="Deferred pending close-up "+goal+" still required. Inspect the arrived site first.",
                         **self.robot.snapshot())
                 self.robot.log("postponed",step=step,site=goal,now=now)
-            elif self.reconsider(model,prior,facts,at,goal,reply,len(images)):
+            elif self.reconsider(model,prior,facts,at,goal,reply,len(images),
+                                 data.get("pending_surveys",()) if paired and self.options.get("packet_routing") else ()):
                 fb=dict(ok=False,note="仍欠 "+goal+" 近拍读号，依照你的授权暂留至返程，未执行这次折返。"
                         "请先判读当前实拍，所有近拍必须在回 H 之前完成。",
                         pending=[r.name for r in self.ledger.outstanding],**self.robot.snapshot())
-                self.robot.log("postponed",step=step,site=goal,now=now,reason="older-released-detail",
+                self.robot.log("postponed",step=step,site=goal,now=now,
+                               reason="newly-released-packet" if paired and shell(goal) in paired[:2] else "older-released-detail",
                                exposure=self.held[0]["exposure"])
             else:
                 # Do not turn a request for a new view into a false result.
