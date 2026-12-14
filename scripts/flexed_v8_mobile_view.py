@@ -15,11 +15,14 @@ from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
 NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
-       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问","flexed":"FlexED"}
+       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问",
+       "without-sweep":"关闭前段成组调度","fixed-no-id-leg":"固定策略关闭读号期飞行",
+       "without-joint-return":"关闭回查与合问联合选择","flexed":"FlexED"}
 GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
         "row-dev04":"第 4 组 · 6 台","row-dev05":"第 5 组 · 6 台","row-dev06":"第 6 组 · 6 台",
         "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
-        "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台"}
+        "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台",
+        "row-pressure01":"高负荷校准 1 · 单独报告","row-pressure02":"高负荷校准 2 · 单独报告"}
 
 
 def record(root,cfg,blobs):
@@ -63,6 +66,7 @@ def record(root,cfg,blobs):
             call=bound.get("call"),advanced=source in early,within=early.get(source,{}).get("exposure_before_return",False)))
     comments={}
     timeline=lines(root/"private/robot/scheduler.jsonl")
+    reserves={e["exposure"] for e in timeline if e["event"]=="sweep-spare"}
     accepted=set()
     authority=False
     reconsidered=0
@@ -74,7 +78,7 @@ def record(root,cfg,blobs):
             authority|=bool(e.get("on_owed"))
         if e["event"]=="arrival-choice":
             reconsidered+=1
-        if e["event"]=="postponed" and e.get("reason") in ("older-released-detail","newly-released-packet"):
+        if e["event"]=="postponed" and e.get("reason") in ("older-released-detail","newly-released-packet","confirmed-forward-sweep","whole-return"):
             changed+=1
         step=e.get("step")
         if e["event"]=="selection":
@@ -93,6 +97,10 @@ def record(root,cfg,blobs):
                 comments[step]="本地比较耗尽预算"
         elif e["event"]=="advance":
             comments[step]="等待时先前往 "+e["site"]
+        elif e["event"]=="advance-followup":
+            comments[step]=comments.get(step,"等待中")+"，接着前往 "+e["site"]
+        elif e["event"]=="sweep-cancel":
+            comments[step]="收到新指令或余量变化，结束预排的后续动作"
         elif e["event"] in ("single-release","authorized-release"):
             comments[step]="确认裂纹后按已有计划接续近拍"
         elif e["event"]=="postponed":
@@ -121,7 +129,7 @@ def record(root,cfg,blobs):
             partial.append(dict(step=i,via=v["via"],target=v["target"],seconds=amount))
     bundled=len(requested)
     return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
-                partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
+                reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
                 comments=comments,advance_count=g["advances"],
@@ -154,7 +162,7 @@ def collect(groups):
             items.append(record(folder,cfg,blobs))
         if not items:
             raise ValueError("No completed runs")
-        pages.append(dict(id=name,title=GROUPS.get(name,name),count=cfg["count"],limit=cfg["deadline"],
+        pages.append(dict(id=name,title=GROUPS.get(name,("第 "+name[-2:]+" 组 · "+str(cfg["count"])+" 台" if name.startswith("row-dev") else name)),count=cfg["count"],limit=cfg["deadline"],
                           registered=len(cfg["order"]),runs=items))
     return dict(pages=pages,images=blobs)
 
@@ -261,12 +269,13 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';
-  by('receipt').textContent=face+extra+' 实耗包含飞行、拍摄、单独等待及其他开销。';
+  const cover=x.reserves?' 另拍了 '+x.reserves+' 张备用照，报告采用 '+x.reserve_used+' 张。':'';
+  by('receipt').textContent=face+extra+cover+' 实耗包含飞行、拍摄、单独等待及其他开销。';
   const marks=[];
   function jump(step,text,kind){
     const span=x.model.find(z=>z[3]===step);if(!span)return;
