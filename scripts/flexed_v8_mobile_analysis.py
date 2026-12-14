@@ -1,0 +1,203 @@
+"""Retain all dispatched moving missions. Separate clocks from causal claims."""
+import argparse
+import csv
+import json
+from pathlib import Path
+from statistics import mean
+from research.flexed_v8.history import digest
+from research.flexed_v8.referee import read,lines
+from research.flexed_v8.schedule import metrics
+from scripts.flexed_v8_diagnostics import write
+
+BASE=Path("outputs/flexed-v8")
+STANDARD=(3.5,6.,9.)
+
+
+def clock_data(folder):
+    calls=lines(folder/"private/robot/model_calls.jsonl")
+    jobs=[(r["dispatched_monotonic_seconds"],r["return_monotonic_seconds"],"model",i)
+          for i,r in enumerate(calls,1) if "dispatched_monotonic_seconds" in r]
+    actions=[]
+    opened=None
+    for event in lines(folder/"private/flight/flight.jsonl"):
+        typ=event["event"]
+        if typ in ("move_start","camera_start"):
+            if opened is not None:
+                raise ValueError("Concurrent actions")
+            opened=event
+        if typ in ("move_end","move_failure","camera_end"):
+            if opened is None or opened["key"]!=event["key"]:
+                raise ValueError("Orphaned action")
+            actions.append((opened["t"],event["t"],"photo" if typ=="camera_end" else "move",event["key"]))
+            opened=None
+    return jobs,actions,opened
+
+
+def overlap_at(jobs,actions,method,seconds=None):
+    """Fixed-trace sensitivity. A new, equal service time is not an observed run.
+
+    Keep committed work for each overlap episode. Move onset depends on
+    the measured planning-stream fraction in TypeFly, absolute check delay
+    otherwise. Do not add new actions after an old service would have ended.
+    """
+    shared=0.
+    for a,b,_,_ in jobs:
+        span=b-a if seconds is None else seconds
+        active=[(s,e) for s,e,*_ in actions if s<b and e>a]
+        if not active:
+            continue
+        if any(s<a-1e-6 for s,e in active):
+            raise ValueError("Unsupported service launched during motion")
+        onset=max(0.,active[0][0]-a)
+        shift=onset*(span/(b-a)-1.) if method=="typefly" else 0.
+        shared+=sum(max(0.,min(a+span,end+shift)-max(a,start+shift)) for start,end in active)
+    return shared
+
+
+def audit(folder,cfg):
+    from research.flexed_v8.mobile_referee import score
+    from scripts.flexed_v8_report import check_attempts
+    reg=folder.parent/"registration.json"
+    if read(folder/"start.json")["registration"]!=digest(reg):
+        raise ValueError("Registration changed")
+    for path,expected in read(folder/"digests.json").items():
+        if digest(folder/path)!=expected:
+            raise ValueError("Sealed file changed")
+    g=read(folder/"grade.json")
+    if g!=score(folder,cfg):
+        raise ValueError("Grade changed after sealing")
+    calls=lines(folder/"private/robot/model_calls.jsonl")
+    sends=lines(folder/"private/robot/sends.jsonl")
+    if calls and len(calls)==len(sends):
+        check_attempts(sends,calls,cfg["per_arm"])
+    jobs,body,open_action=clock_data(folder)
+    measured=metrics(jobs+body)
+    if any(abs(measured[k]-g[k])>1e-5 for k in measured):
+        raise ValueError("Clock reconstruction differs")
+    if abs(overlap_at(jobs,body,g["method"])-g["overlap_s"])>.001:
+        raise ValueError("Intersection mismatch")
+    gross=g["elapsed_s"]-g["service_s"]+g["overlap_s"]
+    other=gross-g["physical_s"]
+    if other<-.001 or (open_action and g["strict"]):
+        raise ValueError("Inconsistent time partition")
+    clocks={str(t):min(cfg["deadline"],gross+t*len(jobs)-overlap_at(jobs,body,g["method"],t))
+            if g["strict"] else cfg["deadline"] for t in STANDARD}
+    records=lines(folder/"private/robot/scheduler.jsonl")
+    actions=lines(folder/"private/flight/flight.jsonl")
+    native_stops=sum(r["event"]=="native_stop" for r in actions)
+    recovered=sum(r["event"]=="measured_hover" for r in actions)
+    roles=[]
+    for i,r in enumerate(calls,1):
+        result=r.get("output") or {}
+        a=result.get("action") or {}
+        name=a.get("type") or ("program" if "program" in result else "tree" if "xml" in result else
+                                  "read" if "question_photos" in r["input"] else "other")
+        roles.append(dict(index=i,role=name,n=len(r["image_sha256"]),
+                          seconds=r.get("wall_seconds"),accepted=next((v["accepted"] for v in records
+                              if v["event"]=="receipt" and v["call"]==i),[])))
+    return dict(group=cfg["id"],method=g["method"],passed=g["strict"],elapsed_s=g["elapsed_s"],
+        restricted_s=g["restricted_s"],cap_s=cfg["deadline"],dispatched=g["sends"],service_s=g["service_s"],
+        wait_s=g["wait_s"],overlap_s=g["overlap_s"],body_s=g["physical_s"],flight_s=g["movement_s"],
+        shutter_s=g["physical_s"]-g["movement_s"],other_s=other,shots=g["shots"],
+        delivered=g["delivered"],required=g["required"],returned=g["return_home"],early=g["advances"],
+        deferred=g["postponements"],adopted=len(g["adopted"]),
+        photographed_while_waiting=sum(e["exposure_before_return"] for e in g["adopted"]),
+        decision_ms=1000*g["compute_s"],native_stops=native_stops,recovered=recovered,
+        serial_same_trace_s=g["elapsed_s"]+g["overlap_s"] if g["strict"] else cfg["deadline"],
+        fixed_3_5s=clocks["3.5"],fixed_6s=clocks["6.0"],fixed_9s=clocks["9.0"],
+        errors="|".join(g["failures"]),route=" ".join("R" if v.startswith("home-leg-") else v for v in g["route"]),
+        jobs=roles,choices=[r for r in records if r["event"]=="selection"])
+
+
+def compare(rows):
+    pairs=[]
+    for group in sorted({r["group"] for r in rows}):
+        local={r["method"]:r for r in rows if r["group"]==group}
+        new=local.get("flexed")
+        if not new:
+            continue
+        for method,ref in local.items():
+            if method=="flexed":
+                continue
+            saved={k:ref[k]-new[k] for k in ("restricted_s","service_s","overlap_s","body_s","other_s","wait_s","dispatched")}
+            savings={k:1-new[k]/ref[k] for k in ("restricted_s","fixed_3_5s","fixed_6s","fixed_9s")}
+            both=new["passed"] and ref["passed"]
+            if both and abs(saved["service_s"]+saved["body_s"]+saved["other_s"]-saved["overlap_s"]
+                            -saved["restricted_s"])>.001:
+                raise ValueError("Pair decomposition differs")
+            pairs.append(dict(group=group,reference=method,both_passed=both,fraction=savings,
+                              decomposition=saved if both else None))
+    return pairs
+
+
+def safe_table(rows):
+    for r in rows:
+        yield {k:round(v,6) if type(v) is float else v for k,v in r.items() if k not in ("jobs","choices")}
+
+
+def check_csv(path):
+    """Public identity checks, requiring no photos, accounts or private histories."""
+    with path.open() as stream:
+        rows=list(csv.DictReader(stream))
+    existing=set()
+    for r in rows:
+        key=r["group"],r["method"]
+        if key in existing:
+            raise ValueError("Duplicate position")
+        existing.add(key)
+        get=lambda name:float(r[name])
+        if (r["passed"] not in ("True","False") or
+            abs(get("restricted_s")-(get("elapsed_s") if r["passed"]=="True" else get("cap_s")))>.00001 or
+            abs(get("service_s")-get("wait_s")-get("overlap_s"))>.00001 or
+            abs(get("elapsed_s")-get("wait_s")-get("body_s")-get("other_s"))>.00001 or
+            abs(get("body_s")-get("flight_s")-get("shutter_s"))>.00001 or
+            not 0<=get("photographed_while_waiting")<=get("adopted")<=get("early") or
+            (r["passed"]=="True" and (r["errors"] or r["returned"]!="True" or r["required"]!=r["delivered"]))):
+            raise ValueError("Invalid fields "+str(key))
+    print("Sealed",len(rows),"pass",sum(r["passed"]=="True" for r in rows),
+          "dispatches",sum(int(r["dispatched"]) for r in rows))
+    return rows
+
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("groups",nargs="*")
+    ap.add_argument("--out",type=Path)
+    ap.add_argument("--public-check",type=Path)
+    args=ap.parse_args()
+    if args.public_check:
+        check_csv(args.public_check)
+        return
+    if not args.groups or not args.out:
+        ap.error("Need development groups and a fresh output directory")
+    rows=[]
+    pending=[]
+    for name in args.groups:
+        root=BASE/name
+        cfg=read(root/"registration.json")["config"]
+        for arm in cfg["order"]:
+            episode=root/arm
+            if not episode.exists():
+                pending.append((name,arm))
+                continue
+            rows.append(audit(episode,cfg))
+        if sum(r["dispatched"] for r in rows if r["group"]==name)>cfg["max_sends"]:
+            raise ValueError("Batch cap exceeded")
+    out=args.out
+    out.mkdir(parents=True,exist_ok=False)
+    result=compare(rows)
+    write(out/"audit.json",dict(rows=rows,not_started=pending,comparisons=result,
+        interpretation="Observed trajectories. Equal service clocks hold the route and outputs fixed. Never an independent trial."))
+    public=list(safe_table(rows))
+    with (out/"metrics.csv").open("x",newline="") as stream:
+        writer=csv.DictWriter(stream,fieldnames=list(public[0]),lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(public)
+    check_csv(out/"metrics.csv")
+    for q in result:
+        print(q["group"],q["reference"],q["both_passed"],
+              {k:round(v*100,2) for k,v in q["fraction"].items()})
+
+
+if __name__=="__main__":
+    main()
