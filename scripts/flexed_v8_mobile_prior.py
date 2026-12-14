@@ -16,6 +16,7 @@ def prior(groups,calibrations):
     h=read(path)
     h["sources"][str(path)]=digest(path)
     mobile=[]
+    entries=[]
     seen=set()
     clock_files=[BASE/c/"simulation/private/robot/flight.jsonl" for c in calibrations]
     for group in groups:
@@ -34,6 +35,12 @@ def prior(groups,calibrations):
             sends=lines(robot/"sends.jsonl")
             check_attempts(sends,receipts,cfg["per_arm"])
             for file in (robot/"sends.jsonl",robot/"model_calls.jsonl",robot/"scheduler.jsonl"):
+                if (file.name=="scheduler.jsonl" and not file.exists() and len(receipts)==1
+                        and (receipts[0].get("error") or {}).get("code")=="timeout"
+                        and str(file.relative_to(f)) not in read(f/"digests.json")):
+                    # The first request never generated a scheduling callback.
+                    # Its reservation, timeout and original raw RGB remain charged.
+                    continue
                 if digest(file)!=read(f/"digests.json")[str(file.relative_to(f))]:
                     raise ValueError("Historical dispatch changed")
                 h["sources"][str(file)]=digest(file)
@@ -52,6 +59,10 @@ def prior(groups,calibrations):
                 seen.add(token)
                 data=call["input"]
                 key=data["geometry"]["station"]
+                if key=="H" and num==1:
+                    entries.append(dict(block=group+"/"+method,
+                         elapsed=call["return_monotonic_seconds"]-call["dispatched_monotonic_seconds"],
+                         outcome="timeout" if call.get("error") else "complete"))
                 if not key or key[0] not in ("S","D") or key in seen_keys:
                     continue
                 seen_keys.add(key)
@@ -80,6 +91,9 @@ def prior(groups,calibrations):
     h["photos"].extend(photos)
     h["failures"].extend(failures)
     h["mobile"]=mobile
+    h["mobile_entries"]=entries
+    if entries:
+        h["entry_outage"]=max(h["entry_outage"],sum(v["outcome"]=="timeout" for v in entries)/len(entries))
     h["scope"]+=" Additional raw ordinary mobile returns keep phase, attachment count and joint trigger/duration. Repeated cabinet mentions are not additional independent samples. No scores or expected fields read."
     return h
 

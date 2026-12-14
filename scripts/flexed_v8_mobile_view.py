@@ -1,0 +1,282 @@
+"""Self-contained private browser report from verified, sealed flight logs.
+
+Run locally. No model calls and no network. Never publish the generated
+HTML, since it contains the original simulator JPEGs.
+"""
+from argparse import ArgumentParser
+from base64 import b64encode
+import json
+from pathlib import Path
+import re
+
+from research.flexed_v8.history import digest
+from research.flexed_v8.referee import read,lines
+from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
+
+NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly","srdrone":"SRDrone",
+       "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
+       "without-early":"关闭提前行动","flexed":"FlexED"}
+GROUPS={"row-dev01":"首次中断","row-dev02":"第一排 · 3 台","row-dev03":"第二排 · 3 台",
+        "row-dev04":"第三排 · 6 台"}
+
+
+def record(root,cfg,blobs):
+    summary=audit(root,cfg)
+    run=read(root/"result.json")
+    g=read(root/"grade.json")
+    raw=root/"private/flight"
+    start=run["started"]
+    q,b,unfinished=clock_data(root)
+    def span(item):
+        a,z,k,v=item
+        return [round(a-start,4),round(z-start,4),k,v]
+    pictures=[]
+    facts={}
+    if g["strict"]:
+        for r in run["report"]["records"]:
+            d=r["facts"]
+            if "cracked" in d:
+                label="有裂纹" if d["cracked"] else "未见裂纹"
+            else:
+                label=d["asset_id"]
+                if not re.fullmatch("EQ-[0-9]{2}",label):
+                    raise ValueError("Unexpected report text")
+            facts[r["evidence_image_id"]]=label
+    used={v["exposure"]:v for v in g["evidence"].values()}
+    early={v["source"]:v for v in g["adopted"]}
+    for event in lines(raw/"flight.jsonl"):
+        if event["event"]!="camera_end":
+            continue
+        key=event["key"]
+        exposure=event["name"]
+        file=raw/(exposure+".jpg")
+        h=digest(file)
+        if h!=event["sha256"]:
+            raise ValueError("Image changed")
+        blobs.setdefault(h,b64encode(file.read_bytes()).decode("ascii"))
+        bound=used.get(exposure,{})
+        source=bound.get("source","")
+        pictures.append(dict(site=key,hh=h,at=round(event["t"]-start,3),label=facts.get(source),
+            judged=round(bound["returned"]-start,3) if bound else None,
+            call=bound.get("call"),advanced=source in early,within=early.get(source,{}).get("exposure_before_return",False)))
+    comments={}
+    for e in lines(root/"private/robot/scheduler.jsonl"):
+        step=e.get("step")
+        if e["event"]=="selection":
+            cause=e.get("why","")
+            if cause.startswith("joint-requests"):
+                comments[step]="剩余请求次数不足以覆盖所有可能的补查"
+            elif cause.startswith("joint-window"):
+                comments[step]="剩余时间不足以覆盖所有可能的补查"
+            elif cause=="no-next-job":
+                comments[step]="当前没有其它可提前进行的工作"
+            elif cause=="preserve":
+                comments[step]="按现有时长估计，先等待更稳妥"
+            elif cause=="no-support":
+                comments[step]="同类历史记录不足"
+            elif cause=="calculation-limit":
+                comments[step]="本地比较耗尽预算"
+        elif e["event"]=="advance":
+            comments[step]="等待时先前往 "+e["site"]
+        elif e["event"] in ("single-release","authorized-release"):
+            comments[step]="确认裂纹后按已有计划接续近拍"
+        elif e["event"]=="postponed":
+            comments[step]="保留近拍义务，先处理已到达工位"
+    return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
+                comments=comments,advance_count=g["advances"],
+                cost=g["restricted_s"],wait=g["wait_s"],calls=g["sends"],shared=g["overlap_s"],
+                service=g["service_s"],body=g["physical_s"],sim=summary["fixed_6s"],compute=summary["decision_ms"],
+                delivered=g["delivered"],required=g["required"],back=g["return_home"],
+                reason="模型请求超时" if "timeout" in g["failures"] else
+                "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
+                "未满足完整任务要求" if not g["strict"] else "",
+                route=summary["route"].split(),advanced=len(g["adopted"]),photos=pictures,
+                model=list(map(span,q)),motion=list(map(span,b)))
+
+
+def collect(groups):
+    pages=[]
+    blobs={}
+    for name in groups:
+        root=BASE/name
+        cfg=read(root/"registration.json")["config"]
+        items=[]
+        for arm in NAMES:
+            folder=root/arm
+            if arm not in cfg["order"] or not folder.exists():
+                continue
+            if not (folder/"digests.json").exists():
+                raise ValueError("A running trial cannot be shown as complete")
+            items.append(record(folder,cfg,blobs))
+        if not items:
+            raise ValueError("No completed runs")
+        pages.append(dict(id=name,title=GROUPS.get(name,name),count=cfg["count"],limit=cfg["deadline"],
+                          registered=len(cfg["order"]),runs=items))
+    return dict(pages=pages,images=blobs)
+
+
+HTML="""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>FlexED · 整排设备巡检</title>
+<style>
+:root{--bg:#f0f3f5;--ink:#142f37;--muted:#526975;--line:#d8e2e6;--card:#fff;--teal:#08796e;--sky:#336a96;--sand:#b25521;--tint:#e6f5f1}
+*{box-sizing:border-box}html{font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--bg)}
+body{margin:0}main{width:min(1190px,100%);padding:20px 26px 32px;margin:auto}header,.hgroup,.legend,.numbers,.strip,.controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.hgroup,.controls{justify-content:space-between}header{padding:5px 0 18px}h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:.03em}h2{font-size:17px}
+small,.small,.legend{font-size:13px;color:var(--muted)}button,select{font:inherit;cursor:pointer;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 14px}
+button:hover,button:focus-visible,select:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+#groups{gap:6px}#groups [aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+.panel{background:var(--card);margin-bottom:14px;padding:15px 20px;border:1px solid var(--line);border-radius:13px}
+.scroll{overflow-x:auto;padding:1px}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}
+td,th{padding:6px 11px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:13px;font-weight:500}
+td:first-child,th:first-child{text-align:left}tbody tr{cursor:pointer}tbody tr:last-child td{border-bottom:0}tbody tr.pick,tbody tr:hover{background:var(--tint)}
+td button{padding:1px 0;background:transparent;border:0;font-weight:650}td button:focus-visible{outline-offset:0}td b{font-size:16px}td.bar{width:30%;min-width:165px}
+.track{height:9px;border-radius:3px;background:var(--bg);display:flex;overflow:hidden}
+.track span{display:block;height:100%}.duration{background:var(--sky)}.waiting{background:#d99a3b}.no{color:var(--sand);font-weight:600}.yes{color:var(--teal);font-weight:600}
+.legend span:before{content:"";background:var(--c);display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.hgroup{margin-bottom:8px}.memo{margin-top:8px;color:var(--muted);font-size:13px}
+#summary{font-size:14px}.numbers{gap:17px;color:var(--muted);font-size:13px}.numbers b{font-size:19px;color:var(--ink);margin-right:5px}
+#route{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:9px 0 15px;font-size:13px}
+.step{display:inline-block;background:#edf2f4;border-radius:6px;padding:3px 8px}.detail{background:#fbead8;color:#874221}
+.lanes{position:relative;margin:20px 14px 12px 70px;--pos:0%;border-right:1px solid var(--line);border-left:1px solid var(--line)}
+.lane{height:26px;position:relative;background:var(--bg);margin-bottom:6px}
+.lane em{position:absolute;right:calc(100% + 14px);font-size:13px;font-style:normal;top:3px;color:var(--muted);white-space:nowrap}
+.segment{position:absolute;top:0;height:100%;overflow:hidden;color:white;border-radius:3px;border:0;font-size:12px;padding:0 1px;white-space:nowrap;min-width:2px}
+.segment:focus-visible,.segment:hover{z-index:3}.model{background:var(--teal)}.move{background:var(--sky)}.photo{background:#be6a1a}
+.pos{position:absolute;height:calc(100% + 10px);left:var(--pos);top:-5px;width:2px;background:#233a45;pointer-events:none;z-index:2}
+.ruler{height:16px;position:relative;margin:-7px 14px 7px 70px}.ruler span{position:absolute;transform:translateX(-50%);font-size:12px;color:var(--muted)}
+.controls{flex-wrap:nowrap;margin:6px 0}#scrub{min-width:40px;flex:auto;accent-color:var(--teal)}
+#stamp{font-weight:600;min-width:72px;text-align:right}#play{font-size:13px;min-width:78px}
+#activity{font-size:14px;min-height:25px;color:var(--teal)}
+#photos{display:grid;grid-template-columns:repeat(auto-fit,minmax(144px,1fr));gap:10px;margin:8px 0 3px}
+.frame{padding:0;border-radius:8px;overflow:hidden;text-align:left;position:relative}
+.frame img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#ddd}
+.frame[data-now=true]{outline:2px solid var(--teal)}.frame[data-before=true]{opacity:.47}
+.frame .label{padding:7px 9px;display:block;line-height:1.45;font-size:13px}.frame strong{display:block;font-size:14px}
+#modal{border:0;border-radius:12px;width:min(760px,94%);padding:18px;color:inherit}#modal::backdrop{background:#061c25bb}
+#modal img{display:block;width:100%;margin:10px auto 0;border-radius:7px}#modal p{margin-top:8px}
+@media(max-width:720px){main{padding:10px}.panel{padding:13px}.legend{gap:8px}h1{font-size:21px}header{gap:8px}#groups button{font-size:13px;padding:5px 8px}.numbers{gap:8px}#photos{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body><main>
+<header><div><h1>整排设备巡检</h1><small>FlexED V8　/　软件仿真与真实 GPT-6.1 Terra medium 回执　/　开发数据</small></div>
+<div class="strip" id="groups"></div></header>
+<section class="panel"><div class="hgroup"><h2 id="mission"></h2><div id="summary"></div></div>
+<div class="hgroup"><p class="small">逐台拍正面 → 确认有裂纹 → 重新近拍读号 → 全部完成再返航</p>
+<div class="legend"><span style="--c:#336a96">动作及其他时间</span><span style="--c:#d99a3b">单独等模型</span></div></div>
+<div class="scroll"><table><thead><tr><th>选择方法</th><th>验收</th><th>实际秒数</th><th>时间分配</th><th>等待秒数</th><th>请求次数</th><th>受限秒数</th><th>每问 6 秒估算</th></tr></thead><tbody id="results"></tbody></table></div>
+<p class="memo" id="cap"></p></section>
+<section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
+<div id="route"></div>
+<div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
+<div class="ruler" id="ruler"></div>
+<div class="controls"><button type="button" id="play">回放 ×4</button><input id="scrub" type="range" min="0" step=".01" aria-label="回合内时间"><output id="stamp"></output></div>
+<div id="activity"></div><p class="small" id="decision"></p>
+<div class="hgroup"><h2>实际相机画面</h2><div class="small">点图看原图、拍摄和判读时刻。橙色短条代表拍照。</div></div>
+<div id="photos"></div>
+<p class="memo">编号只认确认裂纹后取得的下方近照。图中偶然出现的邻柜没有计入覆盖。已采用按最终报告引用的原片核对。只有实际发出后才计算模型等待。</p>
+</section>
+<div class="small">不含仿真启动和起飞。各排对应不同开发版本，不做混合平均。原始图片随本地页面保存，未发布。</div>
+</main>
+<dialog id="modal"><div class="hgroup"><h2 id="picturetitle"></h2><button id="close" type="button">关闭</button></div><img alt="仿真机载相机原片" id="large"><p id="proof"></p></dialog>
+<script id="dataset" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('dataset').textContent);
+const by=id=>document.getElementById(id), f=x=>x.toFixed(2), picture=p=>'data:image/jpeg;base64,'+data.images[p.hh];
+const label=k=>k==='H'?'起点':k==='R'||k.startsWith('home-leg-')?'返航中转':k.startsWith('via-')?'途经 '+k.slice(4):k[0]==='S'?k.slice(1)+' 号正面':k.slice(1)+' 号近拍';
+let page,run,playing=false,frameID;
+function chooseGroup(i){
+  page=data.pages[i];
+  by('groups').replaceChildren(...data.pages.map((p,j)=>{
+    const b=document.createElement('button');b.setAttribute('aria-pressed',i===j);b.textContent=p.title;
+    b.onclick=()=>chooseGroup(j);return b;
+  }));
+  by('mission').textContent=page.count+' 台机柜 · 同场景对照';
+  by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
+  by('cap').textContent='本组失败按 '+page.limit+' 秒计。固定每问 6 秒只重算已有路线的时钟，不代表重新实验。'+
+   (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
+  choose(page.runs.find(x=>x.key==='flexed')||page.runs[0]);
+}
+function choose(x){
+  stop();run=x;
+  const max=Math.max(...page.runs.map(v=>v.seconds));
+  by('results').replaceChildren(...page.runs.map(r=>{
+    const row=document.createElement('tr');row.className=r===x?'pick':'';
+    row.innerHTML='<td><button type="button">'+r.name+'</button></td><td class="'+(r.pass_ok?'yes':'no')+'">'+(r.pass_ok?'通过':r.reason)+'</td><td><b>'+f(r.seconds)+'</b></td>'+
+    '<td class="bar"><div class="track"><span class="duration" style="width:'+100*(r.seconds-r.wait)/max+'%"></span><span class="waiting" style="width:'+100*r.wait/max+'%"></span></div></td>'+
+    '<td>'+f(r.wait)+'</td><td>'+r.calls+'</td><td>'+f(r.cost)+'</td><td>'+f(r.sim)+'</td>';
+    row.onclick=()=>choose(r); return row;
+  }));
+  by('selected').textContent=x.name+' · 逐步核对';
+  by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
+  by('route').replaceChildren(...['H',...x.route].map((k,i)=>{
+    const badge=document.createElement('span');badge.className='step'+(k.startsWith('D')?' detail':'');
+    badge.textContent=i===0?'出发':k==='H'?'回到起点':label(k);return badge;
+  }));
+  function lane(destination,title,spans){
+    const el=by(destination);el.innerHTML='<em>'+title+'</em>';
+    for(const [a,b,k,what] of spans){
+      const q=document.createElement('button');q.className='segment '+k;q.style.left=100*a/x.seconds+'%';q.style.width=100*(b-a)/x.seconds+'%';
+      const name=k==='model'?'第 '+what+' 问 '+(x.comments[what]||''):(k==='move'?'飞往':'拍摄')+label(what);
+      q.title=name+'　'+f(a)+' 至 '+f(b)+' 秒';q.setAttribute('aria-label',q.title);
+      if((b-a)/x.seconds>.036)q.textContent=k==='model'?what:what.startsWith('home-leg-')?'返':what;
+      q.onclick=()=>{stop();seek((a+b)/2)};el.append(q);
+    }
+  }
+  lane('models','模型',x.model);lane('body','飞行与拍照',x.motion);
+  by('ruler').replaceChildren(...[0,1,2,3,4].map(n=>{const item=document.createElement('span');item.style.left=(n*25)+'%';item.textContent=(x.seconds*n/4).toFixed(1);return item;}));
+  by('photos').replaceChildren(...x.photos.map((p,i)=>{
+    const q=document.createElement('button');q.className='frame';
+    q.innerHTML='<img alt="'+label(p.site)+'原片" src="'+picture(p)+'"><span class="label"><strong>'+label(p.site)+' · '+f(p.at)+' s</strong>'+
+      (p.label||'未作交付证据')+(p.within?' · 等待中拍好':p.advanced?' · 提前出发':'')+'</span>';
+    q.onclick=()=>{stop();seek(p.at);by('large').src=picture(p);by('picturetitle').textContent=x.name+' · '+label(p.site);
+      by('proof').textContent=f(p.at)+' 秒取图。'+(p.label?'第 '+p.call+' 次请求在 '+f(p.judged)+' 秒给出判读，报告采用这张原片。结果为'+p.label+'。':'这张照片没有作为通过验收的最终交付证据。');
+      by('modal').showModal();};return q;
+  }));
+  by('scrub').max=x.seconds;seek(x.seconds);
+}
+function seek(seconds){
+  const t=Math.max(0,Math.min(run.seconds,seconds));
+  by('scrub').value=t;by('stamp').textContent=f(t)+' 秒';by('lanes').style.setProperty('--pos',100*t/run.seconds+'%');
+  const msg=[];
+  for(const [a,b,k,w] of [...run.model,...run.motion])if(t>=a&&t<b) msg.push(k==='model'?'正在等第 '+w+' 次回复':(k==='move'?'正在飞往':'正在拍摄')+label(w));
+  const words=t>=run.seconds-.005?(run.pass_ok?'结束 · 已完成检查、读号和返航':'结束 · '+run.reason):msg.join('，')||'准备或处理回包';
+  by('activity').textContent=words;
+  const active=run.model.find(([a,b])=>t>=a&&t<b);
+  by('decision').textContent=active&&run.comments[active[3]]?run.comments[active[3]]:run.advance_count?'本回合提前出发 '+run.advance_count+' 次，其中 '+run.advanced+' 张原片进入最终报告。':'';
+  let last=-1;run.photos.forEach((p,i)=>{if(p.at<=t+.0001)last=i});
+  [...by('photos').children].forEach((q,i)=>{q.dataset.before=i>last;q.dataset.now=i===last&&t<run.seconds-.005;});
+}
+function stop(){playing=false;cancelAnimationFrame(frameID);by('play').textContent='回放 ×4';}
+by('play').onclick=()=>{
+ if(playing){stop();return;}
+ let at=+by('scrub').value;if(at>=run.seconds-.02)at=0;
+ const start=performance.now();playing=true;by('play').textContent='暂停';
+ function animate(now){if(!playing)return;const t=at+(now-start)*.004;seek(t);if(t>=run.seconds)stop();else frameID=requestAnimationFrame(animate);}
+ frameID=requestAnimationFrame(animate);
+};
+by('scrub').oninput=e=>{stop();seek(Number(e.target.value))};by('close').onclick=()=>by('modal').close();
+chooseGroup(data.pages.length-1);
+</script></body></html>"""
+
+
+def main():
+    ap=ArgumentParser()
+    ap.add_argument("groups",nargs="+")
+    ap.add_argument("--out",type=Path,required=True)
+    args=ap.parse_args()
+    if BASE.resolve() not in args.out.resolve().parents or args.out.suffix!=".html":
+        raise ValueError("Only the ignored, local report directory may contain original images")
+    data=collect(args.groups)
+    args.out.parent.mkdir(exist_ok=True,parents=True)
+    with args.out.open("x",encoding="utf8") as doc:
+        doc.write(HTML.replace("__DATA__",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c")))
+    print(len(data["images"]),"distinct local exposures",len(data["pages"]),"groups")
+
+
+if __name__=="__main__":
+    main()

@@ -125,7 +125,8 @@ def compare(rows):
             if both and abs(saved["service_s"]+saved["body_s"]+saved["other_s"]-saved["overlap_s"]
                             -saved["restricted_s"])>.001:
                 raise ValueError("Pair decomposition differs")
-            pairs.append(dict(group=group,reference=method,both_passed=both,fraction=savings,
+            pairs.append(dict(group=group,reference=method,both_passed=both,
+                              restricted_delta_s=saved['restricted_s'],fraction=savings if both else {},
                               decomposition=saved if both else None))
     return pairs
 

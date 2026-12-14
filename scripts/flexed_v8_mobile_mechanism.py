@@ -97,7 +97,7 @@ def resource_audit(opts,costs):
                 separate_errors=sum(not c["generic"] and c["independent"] for c in cases))
 
 
-def simulate(method,costs,cfg,faults,service,decisions,entry,compute,site_count=3):
+def simulate(method,costs,cfg,faults,service,decisions,entry,compute,site_count=3,verified_finish=False):
     """Reactive serial sensing, with at most one early move per busy service.
 
     The decision key and state contain no unrevealed faults or current service
@@ -140,10 +140,10 @@ def simulate(method,costs,cfg,faults,service,decisions,entry,compute,site_count=
         calls+=1
         # The selector is called before consulting any simulated terminal event.
         state=State(order,dict(facts),current,0.,cfg["deadline"]-t,cfg["per_arm"]-calls,
-                    min(4,calls),cfg["motion_budget"]-flight)
+                    min(4,calls),cfg["motion_budget"]-flight,verified_finish=verified_finish)
         if current not in state.work():
             raise AssertionError("Scripted actor attempted a settled check")
-        key=(method,current,tuple(sorted(facts.items())),round(state.remaining,6),state.sends,
+        key=(method,verified_finish,current,tuple(sorted(facts.items())),round(state.remaining,6),state.sends,
              round(state.motion_left,6))
         if key not in decisions:
             q=select(state,costs,cfg["policy"],method)

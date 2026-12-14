@@ -314,3 +314,38 @@ class Capture(unittest.TestCase):
             self.assertEqual(photo["exposure"],held["exposure"])
             self.assertLess(photo["received"],held["t"])
             self.assertEqual(stats["calls"],5)
+class CommittedReplies(Replies):
+    def request(self,prompt,data,images):
+        q=super().request(prompt,data,images)
+        if self.calls==1:
+            q["work"]=dict(WORK,on_record="local_detail",on_finish="return_verified")
+        elif self.calls==2:
+            q["action"]=dict(type="record")
+        elif self.calls==4:
+            q["work"]=dict(WORK,sweep=["S3"])
+        elif self.calls==5:
+            q.pop("report",None)
+            q["action"]=dict(type="record")
+        return q
+
+
+class Continuation(unittest.TestCase):
+    def test_authorized_record_then_close_with_bound_evidence(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            flight=Flight(root/"raw")
+            cfg=dict(CFG,policy=dict(OPT,unique_closeup=True,standing_offer=True,reconcile_updates=True))
+            bot=control.RowRobot(flight,SOURCE,cfg,root)
+            with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="Scripted test")):
+                out,stats=control.run(bot,cfg["instruction"],root,lambda *a,**k:None,540,
+                    model=CommittedReplies("common"),trace=Timeline(root/"timeline.jsonl"),method="common",
+                    settings=cfg,started=monotonic())
+            self.assertEqual(out["outcome"],"accepted")
+            self.assertEqual(len(out["records"]),4)
+            self.assertEqual(stats["calls"],5)
+            self.assertEqual(flight.route,["S1","D1","S2","S3","H"])
+            events=[q["event"] for q in lines(root/"scheduler.jsonl")]
+            self.assertEqual(events.count("authorized-release"),1)
+            self.assertEqual(events.count("standing-finish"),1)
+            self.assertTrue(bot.intent.on_finish)
+            self.assertEqual(bot.intent.order,SITES)

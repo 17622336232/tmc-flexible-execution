@@ -1,0 +1,81 @@
+"""Incremental work updates on a stationary, publicly enumerated inspection scope.
+
+A later partial list can narrow the open checks, never the original scope.
+The only things that remove an obligation are actual accepted observations.
+"""
+from dataclasses import dataclass
+from typing import Tuple
+
+
+def reconcile(previous,sites,work,known,*,initial):
+    """Reconcile full and residual work proposals. Never synthesize a first plan."""
+    if work is None:
+        return previous
+    if not isinstance(work,dict) or work.get("finish")!="H" or work.get("detail_if")!="cracked":
+        return ()
+    entries=work.get("sweep")
+    if (not isinstance(entries,list) or any(type(k) is not str for k in entries)
+            or len(entries)!=len(set(entries))):
+        return ()
+    survey=tuple(k for k in entries if k in sites)
+    legal={"D"+k[1:] for k in sites if known.get(k) is True}
+    if set(entries)-set(survey)-legal:
+        return ()
+    if len(survey)==len(sites):
+        return survey
+    if initial or not previous or set(previous)!=set(sites):
+        return ()
+    settled={k for k in sites if type(known.get(k)) is bool}
+    missing=set(sites)-settled
+    if not missing.issubset(survey):
+        return ()
+    # Keep evidence prerequisites of resolved shell checks, including any
+    # triggered ID still owed. State.work re-derives that obligation.
+    return tuple(k for k in previous if k in settled)+tuple(k for k in survey if k in missing)
+
+
+@dataclass(frozen=True)
+class Intention:
+    order: Tuple[str,...] = ()
+    on_record: bool = False
+    on_finish: bool = False
+
+    def update(self,sites,reply,known,conflict):
+        if conflict or not isinstance(reply,dict):
+            return Intention()
+        work=reply.get("work")
+        if work is None and "work" in reply:
+            return Intention()
+        order=reconcile(self.order,sites,work,known,initial=not self.order)
+        if not order:
+            return Intention()
+        if work is None:
+            return self
+        # No implied consent from a list, health classification or terminal
+        # state alone. The model may explicitly revoke either prior commitment.
+        local=work.get("on_record")
+        final=work.get("on_finish")
+        return Intention(order,
+             self.on_record if "on_record" not in work else local=="local_detail",
+             self.on_finish if "on_finish" not in work else final=="return_verified")
+
+
+def local_action(intent,prior,at,reply,ledger,source):
+    """A prior consent, no conflicting action, a grounded new positive, and no movement."""
+    if (not prior.on_record or not intent.on_record or at not in prior.order or at not in intent.order
+            or ledger.conflict or ledger.violations or ledger.facts.get(at) is not True
+            or ledger.rows[at]["evidence_image_id"]!=source or reply.get("report")
+            or (reply.get("action") or {}).get("type")!="record"):
+        return None
+    k="D"+at[1:]
+    if k not in ledger.facts and ledger.permits(k):
+        return k
+    return None
+
+
+def release_finish(prior,now,reply,ledger,goal):
+    """Do not turn an incomplete/refused status, observed conflict or new goal into a report."""
+    action=reply.get("action") or {}
+    return bool(prior.on_finish and now.on_finish and now.order and not ledger.violations
+        and not ledger.conflict and ledger.permits("H") and not reply.get("report")
+        and ((action.get("type")=="move" and goal=="H") or action.get("type")=="record"))

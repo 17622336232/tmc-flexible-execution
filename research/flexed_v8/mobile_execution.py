@@ -10,6 +10,7 @@ from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json
 from .mobile import Costs, Ledger, State, distance, select, detail, shell
 from .native import Dispatch
+from .intent import Intention,local_action,release_finish
 
 CARD="""本场使用公开检修工位，仅开放表内 move。可直接把字符串工位名作为 goal，也可用表内完整坐标。
 H 是出发点。Sn 是第 n 个机柜的正面全幅拍摄位，Dn 是同一机柜下方 ASSET ID 的近拍位。
@@ -39,6 +40,8 @@ class RowRobot:
         self.root=Path(root)
         self.epoch=flight.epoch
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
+        self.intent=Intention()
+        self.update_work=settings['policy'].get('reconcile_updates',False)
         self.costs=Costs(flight.goals,history)
         self.motion_limit=settings["motion_budget"]
         self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,
@@ -148,6 +151,11 @@ class RowRobot:
             result=request(instructions,data,images,*args,**kwargs)
             now=monotonic()
             added=self.ledger.accept(result,shown,now) if now<self._end and self.fresh() else []
+            if self.update_work and now<self._end and self.fresh():
+                self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict)
+                self.ledger.offer=self.intent.order
+                self.log("work-update",call=model.calls,scope=self.intent.order,
+                         local=self.intent.on_record,finish=self.intent.on_finish)
             source=shown.get(data.get("current_image_id"))
             if source and source["key"] in added:
                 self.costs.feedback.append((source["key"],now-t))
@@ -183,6 +191,13 @@ class Loop:
             self.system+=("\n仅在你已提出条件计划、确认裂纹并选择 record、且唯一欠项就是本台近拍时，"
                           "工具会在记录后直接按该计划前往它的 D 位。如果需要重查请明确用 observe。"
                           "已有 work 无变化时可省略。")
+        if self.options.get("standing_offer"):
+            self.system+=("""
+可选续行授权只按你的明示执行。在首次 work 中可同时放入
+"on_record":"local_detail"（仍停在正面且新确认裂纹又只选择 record 时，按本柜条件计划直接近拍），
+"on_finish":"return_verified"（所有授权证据齐全且你已决定返航或仅记录最后一项时，允许到位自动提交已核实记录）。
+无需时可省略，变更时将相应字段写为 cancel。再次给出 sweep 可以只列剩余正面工位，不能漏掉任何未查工位。
+""")
         self.held=None
         self.releases=[]
         self.step=0
@@ -220,6 +235,7 @@ class Loop:
         self.step=step
         at=self.robot.active()
         offer=self.ledger.offer
+        prior=self.robot.intent
         facts=self.ledger.facts
         signal=Dispatch()
         early=None
@@ -243,9 +259,11 @@ class Loop:
                         remaining=self.robot.execution_deadline_monotonic-monotonic()
                         state=State(offer,facts,at,monotonic()-signal.sent_at,remaining,
                             model.request_budget.limit-model.calls,len(images),
-                            self.robot.motion_limit-self.robot.flight.motion)
+                            self.robot.motion_limit-self.robot.flight.motion,
+                            verified_finish=bool(self.options.get("standing_offer") and prior.on_finish))
                         selection=select(state,self.robot.costs,self.options,self.method)
-                        self.robot.log("selection",step=step,method=self.method,**selection)
+                        self.robot.log("selection",step=step,method=self.method,
+                                       preauthorized_finish=state.verified_finish,**selection)
                         if selection["selected"]!="wait" and not f.done() and self.robot.fresh():
                             k=selection["target"]
                             # Recheck the release from the pre-dispatch state. A
@@ -296,12 +314,23 @@ class Loop:
         if (self.options.get("unique_closeup") and not early and at==self.robot.active()
                 and self.robot.fresh() and model.calls<model.request_budget.limit):
             k=unique_closeup(self.ledger,offer,facts,at,data["current_image_id"],reply)
+            authorized=False
+            if not k and self.options.get("standing_offer") and at not in facts:
+                k=local_action(self.robot.intent,prior,at,reply,self.ledger,data["current_image_id"])
+                authorized=bool(k)
             if k and self.robot.single_leg(k):
-                self.robot.log("single-release",step=step,site=k,source=data["current_image_id"],
+                self.robot.log("authorized-release" if authorized else "single-release",
+                               step=step,site=k,source=data["current_image_id"],
                                pending_before=at,returned=True)
                 # Preserve all facts and the original raw response. The normal
                 # actuator still checks admission and acquires a new exposure.
                 reply={**reply,"action":dict(type="move",goal=k)}
+        if (self.options.get("standing_offer") and not early and self.robot.fresh()
+                and release_finish(prior,self.robot.intent,reply,self.ledger,goal)):
+            self.robot.log("standing-finish",step=step,trigger=action["type"])
+            action=dict(type="move",goal="H")
+            goal="H"
+            reply={**reply,"action":action,"report":dict(outcome="accepted",include_verified=True)}
         rep=reply.get("report")
         if (isinstance(rep,dict) and rep.get("include_verified") is True and rep.get("outcome")=="accepted"
                 and self.ledger.permits("H") and not self.ledger.violations and

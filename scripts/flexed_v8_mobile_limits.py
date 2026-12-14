@@ -79,18 +79,18 @@ def enumerate_recoursed(state,target,opts,labels):
         raise ValueError("Unfinished claim at home")
     # Insert one permitted recovery and then a final submission at H.
     now+=m+p+a+m+p+4*v
-    now+=h+p+a+2*v
-    return now,travel+h+2*m,requests+2
+    now+=h+(0 if state.verified_finish else p+a)+2*v
+    return now,travel+h+2*m,requests+2-int(state.verified_finish)
 
 
-def limits(options):
+def limits(options,verified_finish=False):
     contexts=checks=unsafe=missed=individual=accepted=0
     examples=[]
     for n in (3,6):
         seq=tuple("S%d"%(i+1) for i in range(n))
         for index in range(n):
             for past in product((False,True),repeat=index):
-                s=State(seq,dict(zip(seq,past)),seq[index],.05,2000.,20,3,500.)
+                s=State(seq,dict(zip(seq,past)),seq[index],.05,2000.,20,3,500.,verified_finish=verified_finish)
                 remaining=[k for k in s.work() if k!=s.at]
                 if not remaining:
                     continue
@@ -160,7 +160,7 @@ def release_check():
     return findings
 
 
-def simulation(cfg):
+def simulation(cfg,verified_finish=False):
     history=read(cfg["history"])
     goals=lines(ROOT/"row-cal05/simulation/private/robot/flight.jsonl")[0]["goals"]
     costs=Costs(goals,dict(history,leg_span=cfg["policy"]["leg_span"]))
@@ -175,7 +175,7 @@ def simulation(cfg):
         table={}
         for m in ROLES:
             # The actor never receives this distribution, only terminal replies.
-            scenarios=[simulate(m,costs,opt,tuple("S%d"%i for i in pair),s,cache,entry,timings,6)
+            scenarios=[simulate(m,costs,opt,tuple("S%d"%i for i in pair),s,cache,entry,timings,6,verified_finish=verified_finish)
                        for pair in combinations(range(1,7),2) for s in levels]
             table[m]=dict(rows=scenarios,cost=mean(v["restricted"] for v in scenarios),
                           wait=mean(v["wait_s"] for v in scenarios),
@@ -188,20 +188,24 @@ def simulation(cfg):
 def main():
     parser=ArgumentParser()
     parser.add_argument("--out",required=True,type=Path)
+    parser.add_argument("--config",type=Path,default=CFG)
+    parser.add_argument("--standing",action="store_true")
     args=parser.parse_args()
-    cfg=read(CFG)
-    audit=limits(cfg["policy"])
+    cfg=read(args.config)
+    if args.standing and not cfg['policy'].get('standing_offer'):
+        raise ValueError('Explicit authority requires its matching protocol')
+    audit=limits(cfg["policy"],args.standing)
     print({k:v for k,v in audit.items() if k!="examples"})
     if audit["unsafe"] or audit["lost"]:
         raise ValueError("Mismatch against row enumeration")
     evidence=release_check()
     print(evidence)
-    model=simulation(cfg)
+    model=simulation(cfg,args.standing)
     for k,v in model["roles"].items():
         print(k,[(m,round(q["cost"],3)) for m,q in v.items()])
     print("p95 ms",model["compute_p95_ms"])
     write(args.out,dict(bounds=audit,simulation=model,releases=evidence,source=digest(Path(__file__)),
-                        config=digest(CFG),history=digest(Path(cfg["history"]))))
+                        config=digest(args.config),standing=args.standing,history=digest(Path(cfg["history"]))))
 
 
 if __name__=="__main__":

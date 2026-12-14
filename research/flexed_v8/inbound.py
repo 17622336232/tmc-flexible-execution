@@ -90,8 +90,11 @@ def capacity(state,target,options):
         debt=tail_order(state,released,head)
         steps=hops(position,debt[0]) if debt else 0
         seconds,motion,sends=chain(debt,options,in_flight=False)
-        total=steps*(move+check)+(pic if debt else 0.)+seconds+home+pic+ask+2*check
-        branches[bits]=Load(total,steps*move+motion+home,sends+1,exit="H")
+        # A real standing instruction can authorize an evidence-only
+        # hand-in at H. Otherwise retain a camera exposure and a final ask.
+        delivery=0. if state.verified_finish else pic+ask
+        total=steps*(move+check)+(pic if debt else 0.)+seconds+home+delivery+2*check
+        branches[bits]=Load(total,steps*move+motion+home,sends+int(not state.verified_finish),exit="H")
     retry=Load(2*move+2*pic+ask+4*check,2*move,1,exit=position)
     # Recovery can be used at any single failure, including reacquisition
     # of the new viewpoint. Its cost commutes with the remaining serial

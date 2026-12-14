@@ -159,6 +159,7 @@ class State:
     # The mobile experiment has no measured battery. Bound time in motion.
     motion_left: float
     shutter: bool = True
+    verified_finish: bool = False
 
     def work(self):
         surveys=[k for k in self.order if k not in self.facts]
@@ -412,7 +413,9 @@ def future(s,costs,target,mode,duration,positive,future_faults=(),options=None):
             t-=min(physical,max(0.,last_read-options["compute_ms"]/1000))
         last_read=read
         at=k
-    t+=costs.travel(at,"H")+photo+costs.estimate("H",s.images)
+    t+=costs.travel(at,"H")
+    if not s.verified_finish:
+        t+=photo+costs.estimate("H",s.images)
     motion+=costs.travel(at,"H")
     return t,motion,route
 
