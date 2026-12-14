@@ -176,7 +176,9 @@ def study():
         ours=costs("updated")
         for name in ("single","old","fixed"):
             diffs=[x-y for x,y in zip(costs(name),ours)]
+            same=[value for value,r in zip(diffs,rows) if r["source"] not in {"original","srdrone","typefly"}]
             stats.append(dict(grant=grant,instruction=command,reference=name,updated=act["updated"]["plan"],
+                same_reader=dict(conditions=len(same),mean_s=mean(same),min_s=min(same),max_s=max(same)),
                 ref_plan=act[name]["plan"],benefit_s=mean(diffs),min_s=min(diffs),max_s=max(diffs),
                 pattern=[sum(x>.001 for x in diffs),sum(abs(x)<=.001 for x in diffs),sum(x<-.001 for x in diffs)]))
     return dict(source=digest(folder/"registration.json"),body=body,fee_s=fee,initial_s=initial,

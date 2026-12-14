@@ -123,3 +123,45 @@ class RepeatedMeasurements(unittest.TestCase):
         self.assertEqual(same_inputs(a,dict(a,rows=[dict(row,recalculated={})]))["changed_scores"],1)
         with self.assertRaises(ValueError):
             same_inputs(a,dict(a,rows=[dict(row,prefix="different")]))
+class PairDenominators(unittest.TestCase):
+    def test_failed_arms_and_unstarted_positions_never_inflate_speed(self):
+        from scripts.flexed_v8_mobile_analysis import paired_history
+        def slot(i,k,passed=True):
+            t=7. if k=="flexed" else 10.
+            return dict(group=str(i),method=k,passed=str(passed),elapsed_s=t,wait_s=3.,dispatched=1,
+                        restricted_s=t if passed else 30.,fixed_3_5s=8.,fixed_6s=11.,fixed_9s=14.)
+        cases=[slot(1,"original"),slot(1,"flexed"),
+               slot(2,"original",False),slot(2,"flexed"),
+               slot(3,"original"),slot(3,"flexed",False),
+               slot(4,"original",False),slot(4,"flexed",False),
+               slot(5,"original",False)]
+        sizes={str(i):6 for i in range(1,6)}
+        record,=paired_history(cases,sizes)
+        self.assertEqual(record["matched"],4)
+        self.assertEqual([record[x] for x in ("both","flexed_only","reference_only","neither")],[1]*4)
+        self.assertEqual(record["all_slots"]["flexed"]["mean_restricted_s"],18.5)
+        self.assertEqual(record["all_slots"]["reference"]["mean_restricted_s"],20.)
+        self.assertEqual(record["conditional"]["signs"],[1,0,0])
+        self.assertAlmostEqual(record["conditional"]["median_ratio_saved"],.3)
+        with self.assertRaises(ValueError):
+            paired_history(cases+cases,sizes)
+class ReviewedNetwork(unittest.TestCase):
+    def test_never_release_on_failed_status_or_missing_receipt(self):
+        from scripts.flexed_v8_mobile_resume import terminal_disconnect
+        ok=dict(output={"records":[]})
+        err=dict(type="TransportError",code="network_error",status=None)
+        last=dict(error=err,dispatched_monotonic_seconds=6,return_monotonic_seconds=11,effective_timeout_seconds=45)
+        def valid(record,outcome=None,n=2):
+            return terminal_disconnect(outcome or dict(error=err),[ok,record],n,45)
+        self.assertTrue(valid(last))
+        self.assertFalse(valid(last,n=3))
+        self.assertFalse(valid(dict(last,output=ok)))
+        self.assertFalse(valid(last,dict(error=err,external="insufficient_quota")))
+        self.assertFalse(terminal_disconnect(dict(error=err),[last],1,45))
+        self.assertFalse(terminal_disconnect(dict(error=err),[last,last],2,45))
+        for changed in (dict(err,status=401),dict(err,status=429),dict(err,code="timeout"),
+                        dict(err,code="subscription_sharing_usage_limit_exceeded"),dict(err,code="authentication_error")):
+            self.assertFalse(valid(dict(last,error=changed)))
+            self.assertFalse(valid(last,dict(error=changed)))
+        self.assertFalse(valid(dict(last,return_monotonic_seconds=90)))
+        self.assertFalse(valid(dict(last,return_monotonic_seconds=4)))

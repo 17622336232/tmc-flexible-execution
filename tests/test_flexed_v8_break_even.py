@@ -43,7 +43,8 @@ class Costs(TestCase):
         v=schedule(slow,self.ordinary,self.ordinary["durations"],[5.],45.)
         self.assertEqual(v["pair_threshold_s"],0)
         self.assertLess(v["fixed_photo_deltas_s"][0],0)
-def test_one_service_lost_the_first_overlap(self):
+
+    def test_one_service_lost_the_first_overlap(self):
         from scripts.flexed_v8_mobile_break_even import held_flight
         item=dict(roles={1:"entry",2:"S1",3:"S2"},name="without-merge",
                   services=[(0.,1.,"model",1),(2.,7.,"model",2),(8.,13.,"model",3)],
@@ -52,6 +53,26 @@ def test_one_service_lost_the_first_overlap(self):
         self.assertAlmostEqual(result["saved_s"],-.54)
         self.assertEqual(result["two_blocks_s"],2.)
         self.assertEqual(result["one_block_s"],2.5)
+
+
+class Positions(TestCase):
+    def test_same_paired_service_may_cancel_exactly(self):
+        from scripts.flexed_v8_mobile_break_even import placement
+        def row(name,pair,prices):
+            result=dict(available=True,pair=pair,raw_eligible=True,by_clock={
+                donor:dict(earlier_pair_scenarios=[x-5,x-6,x-7],measured={"saved_s":x-6})
+                for donor,x in zip(("typefly","common","without-merge"),prices)})
+            return dict(reference="without-merge",pair_method=name,same_route=result)
+        earlier=row("without-history","S2+S3",[0,1,2])
+        chosen=row("flexed","S3+S4",[4,0,1])
+        p=placement([earlier,chosen])
+        self.assertEqual(p["all_donors"]["n"],3)
+        self.assertTrue(all(t["cancels"] for t in p["clocks"]))
+        self.assertEqual(p["all_donors"]["equal_s"]["signs"],[1,0,2])
+        self.assertEqual(p["same_reader"]["n"],2)
+        self.assertEqual(p["same_reader"]["equal_s"]["mean"],-1)
+        chosen["same_route"]["by_clock"]["common"]["earlier_pair_scenarios"][1]+=2
+        self.assertFalse(placement([earlier,chosen])["clocks"][1]["cancels"])
 
 
 class ReferenceBinding(TestCase):

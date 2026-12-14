@@ -4,6 +4,8 @@ The first moving supervisor stops on any failed transport. Permit a new
 position only after independent verification of each finalized single
 deadline timeout. Multiple incidents need an explicit digest of all seals,
 with successful intervening requests. Never retry a failed or partial arm.
+A sealed, status-less connection loss additionally needs separate review,
+an exact ledger, and a positive connectivity check before the next worker.
 """
 from argparse import ArgumentParser
 import fcntl
@@ -50,7 +52,47 @@ def admissible(history,review,key):
             and all(a+1<b for a,b in zip(history,history[1:])))
 
 
-def reconcile(path,issue=False,review=None):
+def terminal_disconnect(outcome,records,send_count,timeout):
+    """Accept no HTTP error, quota error, partial answer, or unfinished request."""
+    if (len(records)<2 or len(records)!=send_count or outcome.get("external") or
+            any(r.get("error") or not r.get("output") for r in records[:-1])):
+        return False
+    last=records[-1]
+    if last.get("output") or any(
+            err.get("code")!="network_error" or err.get("type")!="TransportError"
+            or "status" not in err or err["status"] is not None
+            for err in (last.get("error") or {},outcome.get("error") or {})):
+        return False
+    try:
+        elapsed=last["return_monotonic_seconds"]-last["dispatched_monotonic_seconds"]
+        return bool(0<elapsed<=last["effective_timeout_seconds"]<=timeout)
+    except (KeyError,TypeError):
+        return False
+
+
+def verify_link():
+    """Anonymous reachability only. The worker separately checks the original plan."""
+    from urllib.request import Request, build_opener, HTTPRedirectHandler
+    from urllib.error import HTTPError
+    from uav_bridge.responses_transport import _ENDPOINT
+    if _ENDPOINT!="https://api.openai.com/v1/responses":
+        raise ValueError("Unexpected destination")
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args):
+            return None
+    try:
+        with build_opener(NoRedirect()).open(Request(_ENDPOINT,method="HEAD"),timeout=8):
+            pass
+    except HTTPError as exc:
+        # Deliberately no credentials, images or prompt. Only the expected
+        # anonymous response proves the link here. This cannot prove quota.
+        if exc.code==401:
+            return dict(anonymous_head=exc.code)
+        raise
+    raise RuntimeError("Unexpected unauthenticated response")
+
+
+def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
     from experiments.task_attack.runtime import write_json
     from scripts.flexed_v8_row import BASE,registration,seal,check
     check()
@@ -63,6 +105,7 @@ def reconcile(path,issue=False,review=None):
     rows=[]
     used=0
     recovered=[]
+    disconnects=[]
     positions=[]
     seals=[]
     new=None
@@ -84,30 +127,49 @@ def reconcile(path,issue=False,review=None):
             used+=g["sends"]
             outcome=read(ep/"result.json")
             calls=lines(ep/"private/robot/model_calls.jsonl")
+            from scripts.flexed_v8_report import check_attempts
+            sends=lines(ep/"private/robot/sends.jsonl")
+            check_attempts(sends,calls,cfg["per_arm"])
+            if len(sends)!=g["sends"] or any(v["limit"]!=cfg["per_arm"] for v in sends):
+                raise RuntimeError("Attempt budget changed")
             if (outcome.get("error") or outcome.get("external") or any(x.get("error") for x in calls)
                     or len(calls)!=g["sends"] or "attempt-ledger" in g["failures"]):
-                if (g["strict"] or "timeout" not in g["failures"] or "attempt-ledger" in g["failures"]
-                        or not terminal_timeout(outcome,calls,g["sends"],cfg["per_request"])):
+                if g["strict"] or "attempt-ledger" in g["failures"] or g["restricted_s"]!=cfg["deadline"]:
+                    raise RuntimeError("No continuation with unresolved attempt or grade")
+                if "timeout" in g["failures"] and terminal_timeout(outcome,calls,g["sends"],cfg["per_request"]):
+                    recovered.append(name)
+                elif "network_error" in g["failures"] and terminal_disconnect(outcome,calls,g["sends"],cfg["per_request"]):
+                    disconnects.append(name)
+                else:
                     raise RuntimeError("No continuation after unresolved external or accounting error")
-                recovered.append(name)
                 positions.append(used)
         def summarize():
             write_json(directory/"summary.json",dict(used=sum(r["sends"] for r in rows),cap=cfg["max_sends"],
                        planned=len(cfg["order"]),sealed=len(rows),rows=rows,
-                       prior_timeouts_retained=recovered))
+                       prior_timeouts_retained=recovered,prior_disconnects_retained=disconnects))
         summarize()
         key=review_key(digest(manifest),seals,new)
         print("sealed",len(rows),"used",used,"timeouts retained",recovered,"next",new,flush=True)
-        if new and len(positions)>1:
+        if disconnects:
+            print("terminal disconnects retained",disconnects,flush=True)
+        if new and (len(positions)>1 or disconnects):
             print("previous dispatch positions",positions,"review key",key,flush=True)
         if not issue or not new:
             return
         if not admissible(positions,review,key) or used+cfg["per_arm"]>cfg["max_sends"]:
             raise ValueError("Unreviewed seals, adjacent outages or exhausted budget")
+        health=None
+        if disconnects:
+            if not reviewed_disconnect or review!=key or len(disconnects)!=1 or len(positions)>2:
+                raise RuntimeError("Independent terminal connection loss requires explicit prefix review")
+            if positions[-1]==used:
+                health=verify_link()
+        elif reviewed_disconnect:
+            raise ValueError("Unexpected connection review")
         ep=directory/new
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(manifest),parent=os.getpid(),
-              supervisor=digest(Path(__file__)),previous_failed_arms=recovered,reviewed_prefix=key))
+              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects,reviewed_prefix=key,link_check=health))
         with (ep/"worker.log").open("x") as stream:
             result=subprocess.run([sys.executable,"-m","scripts.flexed_v8_row","worker",cfg["id"][4:],
                 "--config",str(path),"--method",new],env={**os.environ,"FLEXED_V8_PARENT":str(os.getpid())},
@@ -126,5 +188,6 @@ if __name__=="__main__":
     ap.add_argument("config",type=Path)
     ap.add_argument("--next-only",action="store_true")
     ap.add_argument("--reviewed-prefix",help="Exact previous seals and next arm printed by read-only reconciliation")
+    ap.add_argument("--reviewed-disconnect",action="store_true",help="One settled status-less failure only, also requires the current digest")
     args=ap.parse_args()
-    reconcile(args.config,args.next_only,args.reviewed_prefix)
+    reconcile(args.config,args.next_only,args.reviewed_prefix,args.reviewed_disconnect)

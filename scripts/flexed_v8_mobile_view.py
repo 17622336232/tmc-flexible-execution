@@ -13,7 +13,7 @@ from research.flexed_v8.history import digest
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
-NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly","srdrone":"SRDrone",
+NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
        "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","flexed":"FlexED"}
 GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
@@ -109,15 +109,19 @@ def record(root,cfg,blobs):
         if len(fields)>1:
             joint.append(dict(step=i,fields=fields,issued=i in requested))
     switches=[]
+    partial=[]
     for v in timeline:
         if v["event"]=="survey-choice" and v.get("value",{}).get("gain_s") is not None:
             switches.append(dict(step=v["step"],site=v["at"],target=v["target"],
                 gain=v["value"]["gain_s"],choice=v["selected"],reason=v["why"]))
         if v["event"]=="transit-continued":
             comments[v["step"]]="先途经 "+v["via"]+"，得到回执后继续前往 "+v["target"]
+            a,z,_,i=next(r for r in q if r[3]==v["step"])
+            amount=sum(max(0.,min(e,z)-max(s,a)) for s,e,k,n in b if k=="move" and n=="via-"+v["via"])
+            partial.append(dict(step=i,via=v["via"],target=v["target"],seconds=amount))
     bundled=len(requested)
     return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
-                combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
+                partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
                 comments=comments,advance_count=g["advances"],
@@ -125,6 +129,7 @@ def record(root,cfg,blobs):
                 service=g["service_s"],body=g["physical_s"],sim=summary["fixed_6s"],compute=summary["decision_ms"],
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
                 reason="模型请求超时" if "timeout" in g["failures"] else
+                "模型连接中断" if "network_error" in g["failures"] else
                 "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
                 "报告照片与判读不符" if summary_loss and unsupported else
                 "判读已收到，报告漏项" if summary_loss else
@@ -206,7 +211,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <header><div><h1>整排设备巡检</h1><small>FlexED V8　/　软件仿真与真实 GPT-6.1 Terra medium 回执　/　开发数据</small></div>
 <div class="strip" id="groups"></div></header>
 <section class="panel"><div class="hgroup"><h2 id="mission"></h2><div id="summary"></div></div>
-<div class="hgroup"><p class="small">逐台拍正面 → 确认有裂纹 → 重新近拍读号 → 全部完成再返航</p>
+<div class="hgroup"><p class="small">逐台拍正面 S → 确认裂纹后近拍读号 D → 全部完成再返航 H</p>
 <div class="legend"><span style="--c:#336a96">动作及其他时间</span><span style="--c:#d99a3b">单独等模型</span></div></div>
 <div class="scroll"><table><thead><tr><th>选择方法</th><th>验收</th><th>实际秒数</th><th>时间分配</th><th>等待秒数</th><th>请求次数</th><th>受限秒数</th><th>每问 6 秒估算</th></tr></thead><tbody id="results"></tbody></table></div>
 <p class="memo" id="cap"></p></section>
@@ -261,7 +266,7 @@ function choose(x){
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';
-  by('receipt').textContent=face+extra;
+  by('receipt').textContent=face+extra+' 实耗包含飞行、拍摄、单独等待及其他开销。';
   const marks=[];
   function jump(step,text,kind){
     const span=x.model.find(z=>z[3]===step);if(!span)return;
@@ -271,7 +276,11 @@ function choose(x){
   for(const q of x.switches){
     let action=q.choice==='combine'?'合问':'逐问';
     let reason=q.reason==='return-risk'?'，另有折返风险':'';
-    jump(q.step,q.site+' 与 '+q.target+' · 估计可省 '+f(q.gain)+' 秒'+reason+' → '+action,'choice');
+    const sign=q.gain<0?'估计多用 ':'估计可省 ';
+    jump(q.step,q.site+' 与 '+q.target+' · '+sign+f(Math.abs(q.gain))+' 秒'+reason+' → '+action,'choice');
+  }
+  for(const q of x.partial){
+    jump(q.step,'第 '+q.step+' 问 · 先经过 '+q.via+' 再去 '+q.target+'，与请求重叠 '+f(q.seconds)+' 秒，未加拍','attached');
   }
   for(const q of x.joint){
     jump(q.step,'第 '+q.step+' 问 · '+(q.issued?'主动合问':'模型同答')+' '+q.fields.join('、'),'attached');

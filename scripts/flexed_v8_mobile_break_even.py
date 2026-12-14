@@ -167,7 +167,23 @@ def placement(comparisons):
     def summary(v):
         return dict(mean=sum(v)/len(v),minimum=min(v),maximum=max(v),
                     signs=[sum(x>.001 for x in v),sum(abs(x)<=.001 for x in v),sum(x<-.001 for x in v)])
+    independent_clocks=[]
+    for row in rows:
+        vector=row["same_pair_time_s"]
+        if not vector or not all(isfinite(v) for v in vector):
+            raise ValueError("No valid matched latency settings")
+        independent_clocks.append(dict(donor=row["donor"],mean=sum(vector)/len(vector),
+                                       cancels=max(vector)-min(vector)<1e-7))
+    matched={v["donor"] for v in independent_clocks if v["donor"] not in {"typefly","srdrone","original"}}
+    def by_donor(names):
+        index=[i for i,r in enumerate(rows) if r["donor"] in names]
+        if not index:
+            return None
+        return dict(n=len(index),names=[rows[i]["donor"] for i in index],
+                    equal_s=summary([independent_clocks[i]["mean"] for i in index]),
+                    individual_s=summary([actual[i] for i in index]))
     return dict(available=True,selected=new["pair"],fixed=fixed["pair"],
+                clocks=independent_clocks,all_donors=by_donor(new["by_clock"]),same_reader=by_donor(matched),
                 both_admitted_without_clock_change=new["raw_eligible"] and fixed["raw_eligible"],
                 rows=rows,equal_s=summary(values),individual_s=summary(actual),
                 scope="One physical reference, conditional on the rest of the inspection being unchanged. Positive favors FlexED.")
@@ -213,7 +229,7 @@ def results(folder,*,require_complete=True):
                   for source,example in complete.items()}
             def bounds(values):
                 return [min(values),max(values)]
-            local=same_route(folder,arm,ref,complete,fixed) if name=="without-merge" else None
+            local=same_route(folder,arm,ref,complete,fixed) if name in ("without-merge","flexed") else None
             comparisons.append(dict(pair_method=k,fields=joint_name(arm),reference=name,clocks=grid,same_route=local,
                threshold_s=bounds([q["pair_threshold_s"] for q in grid.values()]),
                scenarios=len(fixed)*len(grid),
@@ -235,7 +251,7 @@ def main():
         scope="Conditional on success and fixed actions, with initial setup removed from both. All other incidental co-reads keep their measured time. Positive deltas favor the trace with co-reads. Differences combine changes in travel, grouping and adoption. No new trial or success. The grid is not an independent sample."))
     for group in rows:
         if group["placement"]["available"]:
-            print("Placement",group["placement"]["equal_s"],group["placement"]["individual_s"])
+            print("Placement by whole sequence",group["placement"]["all_donors"],"comparable readers",group["placement"]["same_reader"])
         for r in group["comparisons"]:
             print(group["group"],r["pair_method"],r["fields"],r["reference"],r["scenarios"],
                   *([round(x,3) for x in r[key]] for key in ("threshold_s","same_singles_delta_s","historical_delta_s","extra_failure_limit")))

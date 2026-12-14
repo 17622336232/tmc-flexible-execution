@@ -226,6 +226,51 @@ def transfer(recipient,donor):
                 blocking=busy-overlap,capped=raw>recipient["limit"])
 
 
+def partial_action(folder,arm,matched):
+    """Conditional timing check on one actually consumed, camera-free leg.
+
+    Keep the observed launch delay, service role, travel durations and
+    later controls. Removing this overlap is not a second live execution.
+    """
+    journal=lines(folder/arm["name"]/"private/robot/scheduler.jsonl")
+    resumed=[e for e in journal if e["event"]=="transit-continued"]
+    if not resumed:
+        return None
+    if len(resumed)!=1:
+        raise ValueError("Expected one remaining detail")
+    ev=resumed[0]
+    step=ev["step"]
+    role=arm["roles"][step]
+    if not role or not role.startswith("D") or "+" in role:
+        raise ValueError("Expected an independent detail role")
+    jobs=[job for job in arm["services"] if job[3]==step]
+    a,z,_,_=jobs[0]
+    leg=next(q for q in arm["action"] if q[0]>=a)
+    if leg[2:]!=("move","via-"+ev["via"]) or not a<=leg[0]<z:
+        return dict(intervention=False,why="no verified overlap")
+    if any(q[0]<z and q[1]>a and q!=leg for q in arm["action"]):
+        raise ValueError("A second action overlaps this service")
+    reference=next((item for item in matched if item["name"]=="without-transit"),None)
+    def order(x):
+        return [r[2:] for r in x["action"]]
+    same=bool(reference and order(arm)==order(reference))
+    rows=[]
+    for donor in matched:
+        timing=donor["durations"]
+        shared=overlap_at(jobs,[leg],arm["name"],timing[role])
+        duration=transfer(arm,timing)["seconds"]
+        obs=dict(donor=donor["name"],shared_s=shared,shifted_s=duration+shared,seconds=duration)
+        if same:
+            ref=transfer(reference,timing)["seconds"]
+            obs.update(reference_s=ref,advantage_s=ref-duration,
+                       other_difference_s=ref-duration-shared)
+        rows.append(obs)
+    return dict(intervention=True,index=step,via=ev["via"],target=ev["target"],
+                observed_overlap=overlap_at(jobs,[leg],arm["name"]),launch_lag=leg[0]-a,
+                same_body_order=same,rows=rows,
+                scope="Shift only the consumed movement to after the reply. Hold everything else fixed. Donors supply service times only.")
+
+
 def examine(folder):
     cfg=read(folder/"registration.json")["config"]
     arms=[]
@@ -244,6 +289,7 @@ def examine(folder):
             arms.append(arm)
     new=next((r for r in arms if r["name"]=="flexed"),None)
     pairs=[]
+    partial=None
     if new:
         reference_roles=set(new["durations"])
         matched=[]
@@ -252,6 +298,7 @@ def examine(folder):
                 matched.append(arm)
             else:
                 excluded.append(dict(name=arm["name"],reason="joint-job-mismatch"))
+        partial=partial_action(folder,new,matched)
         for ref in matched:
             if ref is new:
                 continue
@@ -267,7 +314,7 @@ def examine(folder):
             pairs.append(dict(ref=ref["name"],elapsed_min=min(differences),elapsed_max=max(differences),
                     low=min(fractions),high=max(fractions),median=median(fractions),reference_extra=ref["extra_s"],
                     new_extra=new["extra_s"],fixed=rows))
-    return dict(group=folder.name,registration=digest(folder/"registration.json"),excluded=excluded,comparisons=pairs,
+    return dict(group=folder.name,registration=digest(folder/"registration.json"),excluded=excluded,comparisons=pairs,partial=partial,
                 supported=bool(new),successful_clocks=[dict(name=q["name"],durations=q["durations"],
                 extra=q["extra_s"],bound=q["bound"]) for q in arms])
 

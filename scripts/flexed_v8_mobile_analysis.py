@@ -3,7 +3,8 @@ import argparse
 import csv
 import json
 from pathlib import Path
-from statistics import mean
+from statistics import mean,median
+from math import isfinite
 from research.flexed_v8.history import digest
 from research.flexed_v8.referee import read,lines
 from research.flexed_v8.schedule import metrics
@@ -147,7 +148,8 @@ def check_csv(path):
             raise ValueError("Duplicate position")
         existing.add(key)
         get=lambda name:float(r[name])
-        if (r["passed"] not in ("True","False") or
+        clocks=[k for k in r if k.endswith("_s") or k in ("decision_ms","dispatched")]
+        if (r["passed"] not in ("True","False") or not all(isfinite(get(k)) and get(k)>=0 for k in clocks) or
             abs(get("restricted_s")-(get("elapsed_s") if r["passed"]=="True" else get("cap_s")))>.00001 or
             abs(get("service_s")-get("wait_s")-get("overlap_s"))>.00001 or
             abs(get("elapsed_s")-get("wait_s")-get("body_s")-get("other_s"))>.00001 or
@@ -160,6 +162,82 @@ def check_csv(path):
     return rows
 
 
+def paired_history(rows,counts):
+    """Public paired accounting, separated by row length and arm availability.
+
+    An incomplete group never creates a synthetic opposing failure. A failed
+    member retains its whole cap in the all-attempt summaries. Conditional
+    speed and its clock sensitivity use explicitly smaller paired denominators.
+    """
+    groups={}
+    for r in rows:
+        group=r["group"]
+        if group not in counts:
+            raise ValueError("Unknown group "+group)
+        if r["method"] in groups.setdefault(group,{}):
+            raise ValueError("Duplicate trial")
+        groups[group][r["method"]]=r
+    tables=[]
+    for length in sorted(set(counts.values())):
+        same=[local for group,local in groups.items() if counts[group]==length and "flexed" in local]
+        for ref in ("original","common","typefly","srdrone","prefetch","without-history","without-merge","without-transit"):
+            pairs=[(d["flexed"],d[ref]) for d in same if ref in d]
+            if not pairs:
+                continue
+            good=lambda q:q["passed"]=="True"
+            both=[(a,b) for a,b in pairs if good(a) and good(b)]
+            total=lambda rows,key:sum(float(q[key]) for q in rows)
+            entry=dict(count=length,method=ref,matched=len(pairs),groups=[a["group"] for a,b in pairs],
+                flexed_only=sum(good(a) and not good(b) for a,b in pairs),
+                reference_only=sum(good(b) and not good(a) for a,b in pairs),
+                neither=sum(not good(a) and not good(b) for a,b in pairs),
+                both=len(both),all_slots={})
+            for index,name in enumerate(("flexed","reference")):
+                obs=[p[index] for p in pairs]
+                entry["all_slots"][name]=dict(success=sum(map(good,obs)),
+                    mean_restricted_s=total(obs,"restricted_s")/len(pairs),calls=total(obs,"dispatched"),
+                    mean_wait_s=total(obs,"wait_s")/len(pairs))
+            if both:
+                gains=[1-float(a["elapsed_s"])/float(b["elapsed_s"]) for a,b in both]
+                delta=[float(b["elapsed_s"])-float(a["elapsed_s"]) for a,b in both]
+                stats=dict(complete_groups=[a["group"] for a,b in both],
+                     signs=[sum(t>.001 for t in delta),sum(abs(t)<=.001 for t in delta),sum(t<-.001 for t in delta)],
+                     at_least_twenty=sum(t>=.2-1e-9 for t in gains),median_ratio_saved=median(gains),
+                     range_ratio_saved=[min(gains),max(gains)],mean_seconds_saved=mean(delta))
+                for key in ("elapsed_s","wait_s","dispatched","fixed_3_5s","fixed_6s","fixed_9s"):
+                    stats[key]=[total([p[i] for p in both],key)/len(both) for i in (0,1)]
+                stats["ratio_of_elapsed_sums"]=1-stats["elapsed_s"][0]/stats["elapsed_s"][1]
+                entry["conditional"]=stats
+            tables.append(entry)
+    return tables
+
+
+def public_summary(path,rows):
+    """Public history, no access to images, model outputs or expected results."""
+    cfgs={}
+    for group in sorted({r["group"] for r in rows}):
+        if len(group)!=9 or not group.startswith("row-dev") or not group[-2:].isdigit():
+            raise ValueError("Invalid group")
+        cfg=read(Path("config/flexed_v8_mobile_"+group[-2:]+".json"))
+        data=[r for r in rows if r["group"]==group]
+        if (cfg["id"]!=group or [r["method"] for r in data]!=cfg["order"][:len(data)] or
+                any(float(r["cap_s"])!=cfg["deadline"] or int(r["dispatched"])>cfg["per_arm"] for r in data)
+                or sum(int(r["dispatched"]) for r in data)>cfg["max_sends"]):
+            raise ValueError("Unregistered positions or budget mismatch")
+        cfgs[group]=cfg
+    counts={g:v["count"] for g,v in cfgs.items()}
+    active=[r for r in rows if r["method"]=="flexed"]
+    return dict(csv=digest(path),matched=paired_history(rows,counts),started=len(rows),
+                unstarted=sum(len(v["order"]) for v in cfgs.values())-len(rows),
+                passed=sum(r["passed"]=="True" for r in rows),
+                sends=sum(int(r["dispatched"]) for r in rows),
+                flexed=dict(started=len(active),success=sum(r["passed"]=="True" for r in active),
+                    adopted_on_success=sum(int(r["adopted"]) for r in active if r["passed"]=="True"),
+                    complete_exposures_in_wait=sum(int(r["photographed_while_waiting"]) for r in active if r["passed"]=="True"),
+                    decisions_ms=[float(r["decision_ms"]) for r in active]),
+                scope="Changing development versions. No formal effect estimate. First element of a time pair is FlexED.")
+
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("groups",nargs="*")
@@ -167,7 +245,16 @@ def main():
     ap.add_argument("--public-check",type=Path)
     args=ap.parse_args()
     if args.public_check:
-        check_csv(args.public_check)
+        rows=check_csv(args.public_check)
+        public=public_summary(args.public_check,rows)
+        if args.out:
+            write(args.out,public)
+        print("Size / control / matched / both, flexed-only, reference-only, neither / conditional win-tie-loss / median saved %")
+        for pair in public["matched"]:
+            info=pair.get("conditional")
+            print(pair["count"],pair["method"],pair["matched"],
+                [pair[k] for k in ("both","flexed_only","reference_only","neither")],
+                info["signs"] if info else "-",round(100*info["median_ratio_saved"],2) if info else "-")
         return
     if not args.groups or not args.out:
         ap.error("Need development groups and a fresh output directory")
