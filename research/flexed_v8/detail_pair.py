@@ -287,7 +287,8 @@ class DetailContinuation:
         if choice["selected"]!="combine":
             return
         target=choice["target"]
-        if (not r.single_leg(target) or not r.fresh() or s.facts!=ledger.facts or ledger.conflict
+        if (choice["proof"].get("miss_allowance",-1)<loop.protected
+                or not r.single_leg(target) or not r.fresh() or s.facts!=ledger.facts or ledger.conflict
                 or ledger.violations or ledger.offer!=s.order or r.active()!=at
                 or loop.model.request_budget.limit-loop.model.calls!=s.sends
                 or choice["proof"]["seconds"]>=r.execution_deadline_monotonic-monotonic()

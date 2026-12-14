@@ -184,7 +184,8 @@ class RowRobot:
                 self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict)
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
-                         local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed)
+                         local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
+                         on_order=self.intent.on_order)
             source=shown.get(data.get("current_image_id"))
             seconds=None
             if (source and source["key"] in added and not data.get("pending_surveys")
@@ -262,6 +263,9 @@ class Loop:
 无论判读一个或两个正面，先前明确给出的 on_owed 授权也适用于这次新确认的任一裂纹。
 如果没有这个授权，按你的近拍移动指令执行。如必须立即近拍，可在 action 中写 immediate 为 true。
 """)
+        if self.options.get("released_order"):
+            from .released_order import NOTICE as order_notice
+            self.system+=order_notice
         if self.options.get("pair_survey"):
             from .survey_pair import NOTICE
             self.pair_prompt=self.system+NOTICE
@@ -624,7 +628,8 @@ class Loop:
         now=monotonic()
         known=replace(state,age=now-signal.sent_at,remaining=robot.execution_deadline_monotonic-now,
                       motion_left=robot.motion_limit-flight.motion)
-        decision=choose(known,target,name,robot.costs,self.options,self.policy_method)
+        decision=choose(known,target,name,robot.costs,self.options,self.policy_method,
+                        repairs=max(1,self.protected))
         decision["compute_s"]=monotonic()-begin
         if monotonic()-signal.sent_at>self.options["compute_ms"]/1000.:
             decision.update(selected="wait",why="calculation-limit")
@@ -673,6 +678,8 @@ class Loop:
             # Never speculate twice on a missing read. Let the original
             # agent see the restored pose before it can choose a new route.
             self.recovery_due=origin
+            if self.protected:
+                self.survey_retry=origin
         if isinstance(action,dict) and action.get("type")=="move":
             pending=[r.name for r in self.ledger.outstanding]
             self.robot.log("transit-recheck",step=self.step,at=origin,requested=goal,
@@ -877,6 +884,9 @@ class Loop:
                                 permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
                                 selection=select(state,self.robot.costs,self.options,self.policy_method,
                                                  can_defer=permission)
+                        if self.protected and not paired and not rescue and at.startswith("D"):
+                            from .released_order import protect
+                            selection=protect(state,selection,self.protected,self.options)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if (self.options.get("survey_transit") and not paired and not rescue and not f.done()
@@ -988,6 +998,8 @@ class Loop:
                                       **self.robot.snapshot())
                 self.archive()
                 self.robot.move(at)
+                if self.protected:
+                    self.survey_retry=at
                 self.robot.log("restore-direct",step=step,site=at)
                 return reply,dict(ok=False,note="编号未确认，已恢复近拍位置，原移动没有执行。",
                                   **self.robot.snapshot())
@@ -1070,6 +1082,16 @@ class Loop:
                 if action.get("type") in ("observe","record"):
                     fb=dict(ok=False,note="Pose changed while waiting. New location measured. Replan from the image.",
                             **self.robot.snapshot())
+        if (self.options.get("released_order") and not self.options.get("disable_released_order")
+                and not early and not transit and not survey_move and not fb and at not in facts and goal):
+            from .released_order import release
+            selected=release(self,model,prior,reply,at,goal,data["current_image_id"])
+            if selected:
+                # Raw reply stays in the signed request log. Let the ordinary
+                # actuator apply the same permission checks and move feedback.
+                action=dict(type="move",goal=selected)
+                goal=selected
+                reply={**reply,"action":action}
         if (self.options.get("unique_closeup") and not early and at==self.robot.active()
                 and self.robot.fresh() and model.calls<model.request_budget.limit):
             k=unique_closeup(self.ledger,offer,facts,at,data["current_image_id"],reply)

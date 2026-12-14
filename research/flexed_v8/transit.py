@@ -21,14 +21,14 @@ def ready(s,target):
                and set(s.work())=={s.at,target})
 
 
-def capacity(s,target,via,opt):
-    """Bound return to origin, one retry, remaining task and final confirmation.
+def capacity(s,target,via,opt,*,repairs=1):
+    """Bound return to origin, all reserved retries, remaining task and final confirmation.
 
     The unresolved read can leave the leg useful or require a reversal. Do
     not assume that a cached map clearance also applies in the reverse
     direction. Allow a hop per intervening bay, plus an undo and re-read.
     """
-    if (not ready(s,target) or via not in s.order
+    if (not ready(s,target) or type(repairs) is not int or not 1<=repairs<=3 or via not in s.order
             or any(not isfinite(x) or x<0 for x in (s.age,s.remaining,s.motion_left,s.sends))
             or not min(int(s.at[1:]),int(target[1:]))<int(via[1:])<max(int(s.at[1:]),int(target[1:]))):
         return dict(ok=False,why="not-common")
@@ -39,13 +39,13 @@ def capacity(s,target,via,opt):
         # Keep a new read for a failed current field, or for a failed final
         # close-up if the current one succeeds. Unknowns cannot release H.
         legs=hops(via,s.at)+hops(s.at,target) if undo else hops(via,target)
-        t=first+legs*(m+c)+2*(p+a+c)+finish
-        return dict(seconds=t,motion=(1+legs)*m+h,sends=3)
+        t=first+legs*(m+c)+(repairs+1)*(p+a+2*c)+finish
+        return dict(seconds=t,motion=(1+legs)*m+h,sends=repairs+2)
     routes={"continue":cost(False),"undo":cost(True)}
     high={k:max(v[k] for v in routes.values()) for k in ("seconds","motion","sends")}
     why=("requests" if high["sends"]>s.sends else "motion" if high["motion"]>=s.motion_left
          else "time" if high["seconds"]>=s.remaining else "covered")
-    return dict(ok=why=="covered",why=why,branches=routes,**high)
+    return dict(ok=why=="covered",why=why,branches=routes,retained_repairs=repairs,**high)
 
 
 def savings(samples,age,forward,undo,fee,minimum):
@@ -84,9 +84,9 @@ def savings(samples,age,forward,undo,fee,minimum):
                 disconnected=sum(q["status"]=="network_error" for q in alive))
 
 
-def select(s,target,via,costs,opt,method):
+def select(s,target,via,costs,opt,method,*,repairs=1):
     start=perf_counter()
-    proof=capacity(s,target,via,opt)
+    proof=capacity(s,target,via,opt,repairs=repairs)
     choice=dict(selected="wait",why=proof["why"],proof=proof,at=s.at,via=via,target=target,age=s.age)
     if proof["ok"] and method in ("prefetch","without-history"):
         choice.update(selected="transit",why="fixed-legal")

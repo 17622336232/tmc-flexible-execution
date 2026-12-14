@@ -102,13 +102,13 @@ class Respond(Answers):
         return result
 
 
-def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",delay=0.,enabled=True,flight_type=Row,**options):
+def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",delay=0.,enabled=True,flight_type=Row,actor_type=None,**options):
     cfg=read(DEVELOPMENT)
     policy=dict(cfg["policy"],sweep_pipeline=enabled,count_deadlines=True)
     policy.update(options)
     # Only the public capability parameters reach the ordinary controller.
     public=dict(policy=policy,motion_budget=cfg["motion_budget"])
-    actor=Respond(bits,missed,behavior,delay)
+    actor=(actor_type or Respond)(bits,missed,behavior,delay)
     with TemporaryDirectory() as tmp,patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
         root=Path(tmp)
         actor.directory=root
@@ -135,6 +135,8 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             questions=actor.issued,held=actor.repairs,
             advances=[(v["step"],v["site"]) for v in log if v["event"] in ("advance","advance-followup")],
             transfers=[v for v in log if v["event"].startswith("survey-transfer-")],
+            released_orders=[v for v in log if v["event"]=="released-order"],
+            transits=[v for v in log if v["event"].startswith("transit-")],
             opened=[v["group"] for v in log if v["event"]=="sweep-ready"],
             renewed=[(v["packet"],v["carried"],v["proof"]["ok"]) for v in log if v["event"]=="sweep-renew"],
             priced=[v["proof"]["packets"] for v in log if v["event"]=="survey-choice"
