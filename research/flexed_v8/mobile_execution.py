@@ -1026,7 +1026,7 @@ class Loop:
             if feedback is not None:
                 return reply,feedback
         if self.options.get("pair_details"):
-            reply=self.ids.receipt(self,reply,offer,at,attached=repair_pair)
+            reply=self.ids.after_request(self,reply,offer,at,repair_pair,data,facts)
         if self.ask_held:
             action=(reply.get("action") or {}) if isinstance(reply,dict) else {}
             target=self.ask_held["station"]

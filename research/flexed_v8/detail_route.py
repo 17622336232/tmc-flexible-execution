@@ -25,6 +25,12 @@ def authorized(grant):
     return bool(grant.order and grant.on_pair and grant.on_owed and grant.on_order)
 
 
+def same_scope(a,b):
+    # Changing an unrelated front-on-record option cannot restore or
+    # revoke the independently granted future close-up order.
+    return bool(a and b and a.order==b.order and authorized(a) and authorized(b))
+
+
 def cover(s,via,opt,misses=3):
     """At a via the route may fail even with a legal departure. Bound both tails.
 
@@ -157,6 +163,38 @@ def transfer(loop,s,grant,waypoint,proof):
         return "restored"
     r.log("detail-route-check",step=loop.step+1,via=via,next=dest,compute_s=perf_counter()-after)
     return "continue"
+def alternative(s,r,opt,misses):
+    """Keep the same first D exposure and try a different released partner.
+
+    A full direct pairing must be necessary even with the best possible
+    grouping of everything after a single. No untried intermediate move
+    is credited. This is a request reservation, not a speed prediction.
+    """
+    from .detail_pair import required_pairs
+    left=route(s)
+    n=len(left)
+    if n<4 or n%2 or s.sends!=n//2+misses+1:
+        return None
+    candidates=[]
+    for other in left[2:]:
+        # The third and later fields can only be newly paired once all
+        # their own positive receipts already exist. No extra camera use.
+        if (not r.ledger.permits(other) or other in r.ledger.facts
+                or distance(r.flight.goals[s.at],r.flight.goals[other])>opt["leg_span"]
+                or not r.single_leg(other)):
+            continue
+        tail=[k for k in left[1:] if k!=other]
+        groups=((s.at,other),)+tuple(zip(tail[::2],tail[1::2]))
+        proof=witness(s,groups,opt,misses,partner=other)
+        necessity=required_pairs(s,r.costs,opt,proof,None)
+        if necessity:
+            candidates.append(dict(at=s.at,selected="combine",target=other,proof=proof,
+                      why="reassigned-pair",original_target=left[1],necessity=necessity))
+    if candidates:
+        return min(candidates,key=lambda x:(x["proof"]["motion"],x["target"]))
+    return None
+
+
 def attempt(manager,loop,s,frame,geometry):
     """One decision by either policy. No partial exposure is credited."""
     start=perf_counter()
@@ -171,14 +209,31 @@ def attempt(manager,loop,s,frame,geometry):
     if not current(loop,s,grant,origin) or not frame_ok(r,frame,geometry,origin):
         return rejected("no-authority-or-source")
     mode,waypoint=inspect_path(r,dest,cfg["leg_span"])
+    if loop.protected>3 or manager.misses<0:
+        return rejected("repairs")
+    changed=None
+    if (mode in ("via","unsupported") and loop.policy_method in ("flexed","without-history")
+            and current(loop,s,grant,origin)):
+        changed=alternative(s,r,cfg,manager.misses)
+        if changed:
+            dest=changed["target"]
+            r.log("detail-partner-change",step=step,origin=origin,previous=changed["original_target"],
+                  mode=mode,selected=dest,pending=route(s),misses=manager.misses)
+            mode,waypoint="direct",None
     if mode not in ("via","direct"):
         return rejected(mode)
     via=waypoint[0] if waypoint else None
-    allowance=max(3,loop.protected)
-    if loop.protected>3 or manager.misses<0:
-        return rejected("repairs")
-    contingency=cover(s,via,cfg,allowance) if via else None
-    choice=select(s,r.costs,cfg,loop.policy_method,via=via)
+    # A previous direct combination covered later pairs and a shared
+    # three-omission budget. Consume actual omissions once. The booking
+    # never authorizes a detour or a different next movement.
+    kept=manager.suffix
+    if kept and (changed or not same_scope(manager.suffix_grant,grant) or via or len(kept[0])!=2
+                 or tuple(k for g in kept for k in g)!=route(s)
+                 or loop.protected>manager.misses):
+        r.log("detail-suffix-dropped",step=step,why="changed-layout-or-authority")
+        kept=()
+    contingency=cover(s,via,cfg,manager.misses) if via else None
+    choice=changed or select(s,r.costs,cfg,loop.policy_method,via=via,committed=kept,misses=manager.misses)
     if contingency and not contingency["ok"]:
         choice.update(selected="single",why="restore-"+contingency["why"])
     choice["compute_s"]=perf_counter()-start
@@ -216,6 +271,12 @@ def attempt(manager,loop,s,frame,geometry):
     loop.held=second
     manager.active=(dict(frame,image_id=key),geometry,second[0])
     manager.attached_grant=grant
+    manager.misses=proof["miss_allowance"]
+    later=tuple(tuple(g) for g in proof["packets"][1:])
+    if later and all(len(x)==2 for x in later):
+        manager.suffix=later
+        manager.suffix_grant=grant
+        r.log("detail-suffix-held",step=step,groups=later,allowance=manager.misses)
     # A later pair must obtain its own live resource check and permission.
     r.log("detail-route-saved",step=step,origin=origin,site=dest,source=key,
           via=via,exposure=frame["exposure"],second=second[0]["exposure"])
@@ -226,7 +287,7 @@ def may_repair(manager,loop,reply,prior_offer,at):
     r=loop.robot
     grant=manager.attached_grant
     action=reply["action"]
-    if (not grant or not authorized(grant) or r.intent!=grant or grant.order!=prior_offer
+    if (not same_scope(grant,r.intent) or grant.order!=prior_offer
             or prior_offer!=r.ledger.offer or not at_pose(r,at)
             or r.ledger.conflict or r.ledger.violations or reply.get("report")
             or action.get("immediate",False) is not False or action.get("type") not in ("move","record")

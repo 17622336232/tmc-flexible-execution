@@ -39,6 +39,7 @@ class Rejoin(OnPath):
 
 
 def replay(ep,cfg,h,variant):
+    method="without-history" if variant in ("fixed-fewest","fixed-separate") else ep.name
     hold_d=variant in ("hold-both","hold-number")
     hold_s=variant in ("hold-both","hold-front")
     class Conditional(Recorded):
@@ -50,6 +51,8 @@ def replay(ep,cfg,h,variant):
             return super().request(prompt,data,images)
     tape=Conditional(ep,cfg)
     opt=dict(cfg["policy"])
+    if variant=="fixed-separate":
+        opt["fixed_separate"]=True
     if hold_s:
         opt["packet_stage"]=False
     keep_schedule=bool(opt.get("resume_paused_sweep") and opt.get("strict_sweep_receipt"))
@@ -88,7 +91,7 @@ def replay(ep,cfg,h,variant):
         robot.costs.update=lambda *args,**kw:None
         try:
             report,stats=control.run(robot,cfg["instruction"],root,lambda *a,**kw:None,cfg["deadline"],
-                   model=tape,trace=Timeline(root/"timeline.jsonl"),method=ep.name,settings=settings,started=monotonic())
+                   model=tape,trace=Timeline(root/"timeline.jsonl"),method=method,settings=settings,started=monotonic())
             if (report!=read(tape.check("result.json"))["report"] or tape.calls!=len(tape.tape)
                     or stats["calls"]!=tape.calls or flight.active!="H" or robot.ledger.outstanding
                     or flight.step!=len(flight.trace) or not robot.ledger.permits("H")
@@ -127,11 +130,13 @@ def replay(ep,cfg,h,variant):
                 available_sends=cfg["per_arm"]-at-proof["sends"],
                 available_motion=cfg["motion_budget"]-used-proof["motion"]))
         row.update(calls=tape.calls,path=flight.route,heard=tape.reached,advances=active,balances=reserves,
+            policy=method,choices=[(x["event"],x.get("step"),x.get("selected"),x.get("why"))
+               for x in journal if x["event"] in ("survey-choice","released-order","detail-choice","transit-choice")],
             postponed=[q["site"] for q in journal if q["event"]=="postponed"])
     return row
 
 
-def study(ep):
+def study(ep,*,fixed=False):
     reg=read(ep.parent/"registration.json")
     cfg=reg["config"]
     history=Path(cfg["history"])
@@ -144,7 +149,8 @@ def study(ep):
     h=read(history)
     if any(str(ep.parent)+"/" in k for k in h["sources"]):
         raise ValueError("Mixed observation times")
-    results=[replay(ep,cfg,h,v) for v in MODES]
+    modes=("unchanged","fixed-separate","fixed-fewest") if fixed else MODES
+    results=[replay(ep,cfg,h,v) for v in modes]
     q,body,_=clock_data(ep)
     questions=lines(ep/"private/robot/model_calls.jsonl")
     # A disabled movement does not suppress the already paid, same-site
@@ -166,7 +172,9 @@ def study(ep):
         match=[(i,k) for i,k in expected if questions[i-1]["input"]["geometry"]["station"][:1] not in filt]
         if v["supported"] and v["advances"]!=match:
             v.update(supported=False,reason="Different carried work")
-        if not results[0]["supported"] or not v["supported"]:
+        if not results[0]["supported"] and v["supported"]:
+            v.update(supported=False,reason="Reference trajectory is unsupported")
+        if not v["supported"]:
             continue
         cost=0.
         if v["setting"] in ("hold-front","hold-both"):
@@ -182,7 +190,15 @@ def study(ep):
         if any(p["after_s"]<=0 or p["available_sends"]<0 or p["available_motion"]<=0 for p in v["balances"]):
             v.update(supported=False,reason="Insufficient actual budget")
             continue
-        v.update(extra_body_wait_s=cost,estimate_same_answers_s=original["elapsed_s"]+cost)
+        if fixed:
+            # No elapsed time claim for a new controller on a saved tape.
+            if (not v["balances"] or any(v[k]!=results[0][k] for k in
+                    ("fields","calls","path","heard","advances","postponed"))):
+                v.update(supported=False,reason="Unmatched schedule or no observed reserve")
+            else:
+                v.update(same_execution=True)
+        else:
+            v.update(extra_body_wait_s=cost,estimate_same_answers_s=original["elapsed_s"]+cost)
     # Independent partition of every measured body/service intersection.
     # Preserve the on-site shutter, then charge movement and later shutters.
     stay=flight=other=0.
@@ -218,12 +234,15 @@ def study(ep):
 if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
     p.add_argument("groups",nargs="+")
+    p.add_argument("--fixed-controls",action="store_true")
     p.add_argument("--out",type=Path,required=True)
     a=p.parse_args()
-    output=[study(BASE/k/"flexed") for k in a.groups]
+    output=[study(BASE/k/"flexed",fixed=a.fixed_controls) for k in a.groups]
     write(a.out,dict(program=digest(Path(__file__)),groups=output,
-           scope="Same nonclock dialogue only, fixed real services and moves. No online counterfactual. "
-                 "Original wall time plus lost overlap, no change to residual setup or overhead."))
+           scope=("Exact nonclock request, answer, movement, early work, evidence and report only. "
+                  "First divergence ends support. No alternate wall clock or new model outcome." if a.fixed_controls else
+                  "Same nonclock dialogue, real services and moves. Original wall time plus lost overlap. "
+                  "No online counterfactual or change to residual setup or overhead.")))
     for g in output:
         for v in g["rows"]:
             print(g["group"],v["setting"],v["calls"],v.get("fields"),v.get("reason"),v.get("extra_body_wait_s"))

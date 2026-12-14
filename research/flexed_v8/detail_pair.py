@@ -79,7 +79,7 @@ def layouts(stops):
                 yield (tuple(stops[:size]),)+tail
 
 
-def witness(s,groups,opt,misses=3):
+def witness(s,groups,opt,misses=3,*,partner=None):
     """Joint reserve for one to three missed fields, in either repair order.
 
     The vehicle has reached the second member. Each omission can cost a
@@ -89,6 +89,12 @@ def witness(s,groups,opt,misses=3):
     from itertools import product
     from .inbound import hops
     valid=route(s)
+    if partner is not None:
+        # Only exchange the partner of the actual first exposure.
+        # Real authorization and admission are checked by the actuator.
+        if partner not in valid[2:] or not groups or tuple(groups[0])!=(s.at,partner):
+            return dict(ok=False,why="invalid-partner")
+        valid=(s.at,partner)+tuple(k for k in valid[1:] if k!=partner)
     if (not valid or not groups or any(len(g) not in (1,2) for g in groups)
             or tuple(x for group in groups for x in group)!=valid or type(misses) is not int
             or not 0<=misses<=3 or any(not isfinite(x) or x<0 for x in (s.sends,s.remaining,s.motion_left))):
@@ -126,6 +132,78 @@ def witness(s,groups,opt,misses=3):
                 miss_allowance=misses,packets=[list(v) for v in groups])
 
 
+def live_support(history,minimum):
+    """Descriptive paired loss stress for terminal reads in ordinary layouts.
+
+    Classify by the question form and information known at issue. Do not
+    mix static-photo accuracy checks into the denominator for live losses.
+    Unmatched histories still contribute to the audit and timing guard.
+    """
+    from collections import Counter,defaultdict
+    from statistics import mean
+    live=history.get("online_pair_trials")
+    if live is None:
+        return None  # historical estimator before this field was registered
+    groups=[defaultdict(list),defaultdict(list)]
+    observed=defaultdict(list)
+    census=[]
+    seen=set()
+    unknown=False
+    for arm,rows in enumerate((history.get("read_pairs",()),live)):
+        totals=Counter()
+        for x in rows:
+            idx=x["layout"],x["block"],x["call"]
+            if idx in seen or not x["layout"]:
+                raise ValueError("Duplicated online pair or missing layout")
+            seen.add(idx)
+            if arm and type(x.get("terminal")) is not bool:
+                raise ValueError("Unknown service phase")
+            if arm and not x["terminal"]:
+                totals["other_phase"]+=1
+                continue
+            if (arm and x["images"]!=3 or not arm and
+                    (not x["images"] or x["images"][0]!=3 or any(n not in (3,4) for n in x["images"]))):
+                totals["other_inputs"]+=1
+                continue
+            key=x.get("status","unknown")
+            totals[key]+=1
+            if key not in ("complete","network_error","timeout"):
+                unknown=True
+                continue
+            complete=key=="complete"
+            groups[arm][x["layout"]].append(int(not complete))
+            if arm:
+                d=x["duration"]
+                if type(d) not in (float,int) or not isfinite(d) or not 0<d<=48:
+                    raise ValueError("Unverified charged interval")
+                if complete:
+                    observed[x["layout"]].append(d)
+        census.append(dict(totals))
+    shared=sorted(set(groups[0])&set(groups[1]))
+    effects=[mean(groups[1][g])-mean(groups[0][g]) for g in shared]
+    diffs=[mean(effects)] if effects else []
+    if len(effects)>1:
+        diffs.extend((sum(effects)-e)/(len(effects)-1) for e in effects)
+    slowest=max((t for observed_group in observed.values() for t in observed_group),default=None)
+    # Count a layout toward the minimum only if each form actually
+    # produced a usable clock. The interruptions stay in the denominator.
+    usable=[g for g in shared if g in observed and 0 in groups[0][g]]
+    successful=[mean(t) for t in observed.values()]
+    upper=max(successful) if successful else None
+    if len(successful)>1:
+        upper=(sum(successful)-min(successful))/(len(successful)-1)
+    clocks=[dict(layout=k,single_attempts=len(groups[0][k]),pair_attempts=len(groups[1][k]),
+                 single_interruptions=sum(groups[0][k]),pair_interruptions=sum(groups[1][k])) for k in shared]
+    # The difference includes a service burst scenario. It is not a
+    # causal error-rate estimate or an upper confidence limit.
+    supported=bool(len(usable)>=max(2,minimum) and not unknown)
+    return dict(comparable=len(shared),with_both_clocks=len(usable),supported=supported,layouts=clocks,
+          single=census[0],joint=census[1],incomplete_or_unbound=unknown,
+          observed_difference=diffs[0] if diffs else None,
+          excess_stress=max([0.]+diffs) if diffs else None,
+          completed_upper_s=upper,max_complete_s=slowest)
+
+
 def timing(s,costs,opt,*,via=None):
     """Counterfactual from this D exposure to the same return boundary.
 
@@ -147,12 +225,26 @@ def timing(s,costs,opt,*,via=None):
         return dict(reason="no-quality-support")
     # A changed condition, failed transport or missing answer is never
     # treated as a favorable short observation.
+    live=live_support(costs.prior,minimum)
     clocks=defaultdict(list)
-    for row in costs.prior.get("mobile",[]):
+    for row in (() if live else costs.prior.get("mobile",[])):
         if row["role"]=="D" and not row["block"].endswith("/original"):
             clocks[row["block"]].append(row)
     groups=defaultdict(list)
     failed=0
+    # New histories identify the two released obligations at dispatch.
+    # Reading twice somewhere in a trip is insufficient to establish this.
+    if live:
+        from .clock_support import checked
+        if not checked(costs.prior,s.order,opt):
+            return dict(reason="unverified-live-inputs",live_comparison=live)
+        for row in costs.prior["read_pairs"]:
+            if row["images"][0]!=s.images:
+                continue
+            if row["status"]=="complete":
+                groups[row["layout"]].append(tuple(row["times"]))
+            else:
+                failed+=1
     for name,rows in clocks.items():
         if any(r["status"] not in ("complete","network_error","timeout") for r in rows):
             return dict(reason="unknown-detail-outcome")
@@ -186,22 +278,74 @@ def timing(s,costs,opt,*,via=None):
     floors.append(max(0.,local-body)+local)
     low=min(floors)
     high=max(leave_one(merged))
+    slow_clock=max(merged)
+    if live:
+        # Keep clocks separate. A failed send has a cost in the loss
+        # stress, and can never improve an estimated successful duration.
+        high=max(high,live["completed_upper_s"] or 0.)
+        slow_clock=max(slow_clock,live["max_complete_s"] or 0.)
     per_group=failed/(failed+sum(map(len,groups.values())))
     shock=max(per_group,costs.prior.get("entry_outage",0.))
     fee=opt["compute_ms"]/1000.
     average=(1-shock)*(low-high)-fee
-    slow=(1-shock)*(low-max(merged))-fee
+    slow=(1-shock)*(low-slow_clock)-fee
     # A mean with one group removed can hide a damaging but already
     # observed delay. Require the choice to survive that complete request,
     # even if the predicted average is shorter. No quantile guarantee.
     robust=bool(opt.get("detail_latency_stress"))
-    return dict(reason="matched",gain_s=min(average,slow) if robust else average,risk_delta=0.,
-                mean_gain_s=average,max_observed_s=max(merged),stress_required=robust,
+    timing_gain=min(average,slow) if robust else average
+    evidence=not live or live["supported"]
+    risk=0. if not live else live["excess_stress"]
+    net=timing_gain-risk*s.remaining if evidence else None
+    return dict(reason="matched" if evidence else "insufficient-live-support",gain_s=net,risk_delta=risk,
+                live_comparison=live,timing_gain_s=timing_gain,
+                mean_gain_s=average,max_observed_s=slow_clock,stress_required=robust,
                 ordinary_floor_s=low,paired_upper_s=high,body_s=body,shared_outage=shock,overlap_to=via or left[1],
                 includes_shutter=not via,
                 single_groups=len(groups),paired_groups=len(pairs),failed=failed,
                 onset_stress_s=slow,
-                assumption="Common transport shock and calibrated source accuracy only. No population guarantee.")
+                assumption="Common outage and adverse observed layout differences. No population guarantee.")
+
+
+def required_pairs(s,costs,opt,proof,via):
+    """Find a resource-feasible continuation before comparing optional speed.
+
+    An ordinary first request leaves the other IDs in the offered order.
+    Compare to every supported subsequent partition, allowing the same
+    number of outstanding repairs and a separate home acknowledgement.
+    An untried via needs a serial rollback, so cannot save a reserved slot.
+    This is a conditional certificate for the current repair contract.
+    """
+    from .mobile import distance
+    left=route(s)
+    losses=proof.get("miss_allowance")
+    if (not opt.get("guarded_detail_route") or via or not proof.get("ok") or not left
+            or not proof.get("extra_confirmation") or type(losses) is not int or not 0<=losses<=3
+            or proof["sends"]>s.sends or len(proof["packets"][0])!=2
+            or len(left)+losses+1<=s.sends):
+        return None
+    pairs=costs.prior.get("released_detail_pairs",())
+    minimum=opt["min_rows"]
+    if (len(pairs)<minimum or len({x["group"] for x in pairs})!=len(pairs)
+            or any(x["ok"] is not True or not isfinite(x["duration"]) or x["duration"]<=0 for x in pairs)):
+        return None
+    # No claim about service time or a reliability improvement. Reject a
+    # previously observed binding failure. An interruption does not become
+    # an answer or invalidate the reservation for a functioning service.
+    if any(x.get("status") not in ("complete","network_error","timeout")
+           for x in costs.prior.get("online_pair_trials",())):
+        return None
+    span=opt.get("leg_span")
+    if not span or not isfinite(span) or span<=0 or any(k not in costs.goals for k in left):
+        return None
+    def can_reserve(plan):
+        return all(len(g)==1 or 0<distance(costs.goals[g[0]],costs.goals[g[1]])<=span for g in plan)
+    single=1+min(len(p) for p in layouts(left[1:]) if can_reserve(p))+losses+1
+    if single<=s.sends or not can_reserve(proof["packets"]):
+        return None
+    return dict(remaining=s.sends,first_single_minimum=single,readings=len(proof["packets"]),
+                losses=losses,confirmation=1,
+                assumption="Ordered partitions, serial repairs, direct pairs subject to live admission.")
 
 
 def select(s,costs,opt,method,*,committed=None,misses=3,via=None):
@@ -218,14 +362,24 @@ def select(s,costs,opt,method,*,committed=None,misses=3,via=None):
         for plan in candidates:
             if len(plan[0])!=2:
                 continue
-            proof=witness(s,plan,opt,misses if committed else 3)
+            proof=witness(s,plan,opt,misses)
             if proof["ok"]:
                 plans.append(proof)
         if plans:
             # Fewest requests, then least return motion, then stable order.
             proof=min(plans,key=lambda q:(q["sends"],q["motion"],q["packets"]))
             result.update(proof=proof,target=left[1])
-            if committed or method=="without-history":
+            needed=required_pairs(s,costs,opt,proof,via) if not committed else None
+            if needed:
+                # The only complete ordering within this consent and
+                # request envelope is the fallback itself. No optional
+                # time/risk benefit is assigned to this decision.
+                result.update(selected="combine",why="joint-continuation",necessity=needed)
+            elif (method=="without-history" and opt.get("fixed_separate") and not committed
+                    and len(left)==2 and witness(s,tuple((k,) for k in left),opt,misses)["ok"]):
+                result.update(selected="single",why="fixed-separate",alternative_proof=proof,
+                              proof=witness(s,tuple((k,) for k in left),opt,misses))
+            elif committed or method=="without-history":
                 result.update(selected="combine",why="carry-over" if committed else "fixed-legal")
             else:
                 price=timing(s,costs,opt,via=via)
@@ -245,6 +399,10 @@ class DetailContinuation:
     """Attach a released detail option to the next ordinary controller call."""
     def __init__(self):
         self.book=()
+        # Guarded schedules reserve later requests. They do not grant a
+        # third movement while two photographed IDs are still being read.
+        self.suffix=()
+        self.suffix_grant=None
         self.debt=()
         self.misses=3
         self.active=None
@@ -253,6 +411,10 @@ class DetailContinuation:
 
     def clear(self):
         self.book=()
+        # Guarded schedules reserve later requests. They do not grant a
+        # third movement while two photographed IDs are still being read.
+        self.suffix=()
+        self.suffix_grant=None
         self.debt=()
         self.active=None
         self.attached_grant=None
@@ -331,13 +493,29 @@ class DetailContinuation:
                        exposures=[first["exposure"],second["exposure"]])
         return amended,attached,loop.system+NOTICE
 
-    def receipt(self,loop,reply,prior_offer,at,*,attached=()):
+    def after_request(self,loop,reply,prior_offer,at,attached,data,facts):
+        """Account for requested, unfilled IDs independently of the new action."""
+        from .mobile_execution import shown_ids
+        unanswered=()
+        if (loop.options.get("guarded_detail_route") and not self.active and not attached
+                and all(type(facts.get(k)) is bool for k in loop.ledger.sites)
+                and not loop.ledger.violations and not loop.ledger.conflict and loop.robot.fresh()):
+            jobs=(data.get("pending_details") or [data.get("pending_recheck") or
+                  dict(station=at,image_id=data["current_image_id"])])
+            unanswered=tuple(v["station"] for v in jobs if v["station"].startswith("D")
+                  and v.get("image_id") in shown_ids(data) and v["station"] not in facts
+                  and loop.ledger.permits(v["station"]) and v["station"] not in loop.ledger.facts)
+        return self.receipt(loop,reply,prior_offer,at,attached=attached,unanswered=unanswered)
+
+    def receipt(self,loop,reply,prior_offer,at,*,attached=(),unanswered=()):
         """Never infer a missing identifier. Stop speculative travel until repaired."""
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
             self.clear()
             return reply
         action=reply["action"]
         self.blocked=bool(action.get("immediate") is True)
+        during_pair=bool(self.active or attached)
+        guarded=loop.options.get("guarded_detail_route")
         if attached:
             grant=loop.robot.intent
             if (not grant.on_order or not grant.on_owed or grant.order!=prior_offer
@@ -345,12 +523,7 @@ class DetailContinuation:
                 self.clear()
                 return reply
             self.attached_grant=grant
-        if loop.options.get("guarded_detail_route") and (self.active or self.debt or attached):
-            from .detail_route import may_repair
-            if not may_repair(self,loop,reply,prior_offer,at):
-                self.clear()
-                return reply
-        if (self.attached_grant is not None
+        if (not guarded and self.attached_grant is not None
                 and (self.attached_grant!=loop.robot.intent or reply.get("report")
                      or action.get("type") not in ("record","move")
                      or action.get("immediate",False) is not False
@@ -359,6 +532,7 @@ class DetailContinuation:
             # Stop automatic repair and give the original action back.
             self.clear()
             return reply
+        used_before=self.misses
         if self.active or attached:
             expected=attached or (self.active[0]["key"],self.active[2]["key"])
             self.debt=tuple(k for k in reversed(expected) if k not in loop.ledger.facts)
@@ -366,17 +540,54 @@ class DetailContinuation:
             loop.robot.log("detail-receipt",step=loop.step,accepted=[k for k in expected if k not in self.debt],
                            missing=self.debt,remaining_repairs=self.misses)
             self.active=None
-        elif self.debt and at in self.debt:
-            if at not in loop.ledger.facts:
+        else:
+            if guarded and unanswered:
+                # Includes a first single read and a retry. Only actually
+                # requested and missing fields consume a repair reservation.
+                self.misses-=len(unanswered)
+            elif self.debt and at in self.debt and at not in loop.ledger.facts:
                 self.misses-=1
-            self.debt=tuple(k for k in self.debt if k not in loop.ledger.facts)
+            if self.debt and at in self.debt:
+                self.debt=tuple(k for k in self.debt if k not in loop.ledger.facts)
+        consumed=used_before-self.misses
+        if guarded and consumed:
+            loop.robot.log("detail-loss",step=loop.step,consumed=consumed,allowance=self.misses)
+        if guarded and self.suffix:
+            loop.protected=max(0,loop.protected-consumed)
+            # A reservation cannot outlive the work it was attached to.
+            # In particular an old right must not be revived by re-grant.
+            ordered=tuple(k for part in self.suffix for k in part)
+            live=tuple(q for q in ordered if q not in loop.ledger.facts)
+            from .detail_route import same_scope
+            keep=bool(same_scope(self.suffix_grant,loop.robot.intent) and not reply.get("report")
+                    and action.get("immediate",False) is False and live==ordered
+                    and action.get("type") in ("move","record") and not loop.ledger.conflict
+                    and not loop.ledger.violations and self.misses>=0)
+            if not self.debt:
+                keep=keep and action.get("type")=="move" and loop.robot.resolve(action.get("goal"))==ordered[0]
+            loop.robot.log("detail-suffix-receipt",step=loop.step,pending=ordered,consumed=consumed,
+                           allowance=self.misses,kept=keep)
+            if not keep:
+                self.suffix=()
+                self.suffix_grant=None
         if not self.debt:
+            # A report on two accepted records needs no repair decision.
             self.attached_grant=None
+        elif guarded:
+            from .detail_route import may_repair
+            if not may_repair(self,loop,reply,prior_offer,at):
+                self.clear()
+                return reply
         if (self.blocked or prior_offer!=loop.ledger.offer or loop.ledger.violations or
                 loop.ledger.conflict or not loop.robot.fresh() or self.misses<0):
             self.clear()
             return reply
         if self.debt and action.get("type")=="record" and not reply.get("report"):
+            if guarded and (not during_pair or len(self.debt)!=1):
+                # The optional repair applies to this pair's own receipt
+                # only. Two omissions never authorize a later movement.
+                loop.robot.log("detail-repair-held",step=loop.step,pending=self.debt)
+                return reply
             due=self.debt[0]
             if at!=due and loop.ledger.permits(due) and loop.model.calls<loop.model.request_budget.limit:
                 loop.robot.log("detail-repair",step=loop.step,origin=at,target=due)

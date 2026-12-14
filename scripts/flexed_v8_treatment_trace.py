@@ -305,6 +305,41 @@ def pair(a,b):
              seconds_difference=a["cost"]-b["cost"],closeup=closeup_difference(a,b))
 
 
+def crossover(single,joint,calibration):
+    """Vary the terminal joint service only, with zero post-dispatch overlap.
+
+    Use only earlier calibration. These are conditional algebraic changes,
+    not outcomes or frequencies of beating a policy on a new task.
+    """
+    from statistics import mean,median
+    from math import isfinite
+    diff=closeup_difference(single,joint)
+    if not diff:
+        return None
+    one,two=single["closeups"],joint["closeups"]
+    if (not single["pass_ok"] or not joint["pass_ok"] or (one["questions"],two["questions"])!=(2,1)
+            or one["disclosed_pair"] or not two["disclosed_pair"] or abs(two["overlap_s"])>1.e-6):
+        return None
+    if (not calibration or len({v["group"] for v in calibration})!=len(calibration)
+            or not all(v["ok"] is True and isfinite(v["duration"]) and v["duration"]>0 for v in calibration)):
+        raise ValueError("Cannot silently omit a failed or repeated fixed-photo attempt")
+    prior=[v["duration"] for v in calibration]
+    observed=two["service_s"]
+    by_phase={"closeup":diff["right_minus_left"]["charged_s"],"mission":joint["seconds"]-single["seconds"]}
+    result={}
+    for phase,delta in by_phase.items():
+        threshold=observed-delta
+        summary=dict(mean=mean(prior),median=median(prior))
+        if len(prior)>=5:
+            summary["last_five_mean"]=mean(prior[-5:])
+        result[phase]=dict(observed_joint_minus_single_s=delta,break_even_s=threshold,
+                        joint_minus_single_s={k:v-threshold for k,v in summary.items()},
+                        above=sum(t>threshold for t in prior),below=sum(t<threshold for t in prior),
+                        ties=sum(t==threshold for t in prior))
+    return dict(issued_joint_s=observed,prior_calibrations=len(prior),prior_seconds_s=summary,
+           results=result,scope="Unchanged response and movements, changing one unoverlapped terminal duration only.")
+
+
 def summarize(group):
     reg=BASE/group/"registration.json"
     cfg=read(reg)["config"]
@@ -315,7 +350,17 @@ def summarize(group):
     records=[around(BASE/group/k,cfg) for k in family if k in cfg["order"]]
     if len({z["prompt"] for z in records if z.get("prompt")})>1:
         raise ValueError("Unshared initial prompt")
-    return dict(group=group,registry=digest(reg),script=digest(Path(__file__)),
+    by={r["name"]:r for r in records}
+    changed=None
+    if "flexed" in by and "without-history" in by and cfg["policy"].get("guarded_detail_route"):
+        prior=Path(cfg["history"])
+        if digest(prior)!=read(reg)["files"][str(prior)]:
+            raise ValueError("Unsealed calibration")
+        h=read(prior)
+        if any(str(BASE/group)+"/" in name for name in h["sources"]):
+            raise ValueError("Current observations in prior")
+        changed=crossover(by["flexed"],by["without-history"],h["released_detail_pairs"])
+    return dict(group=group,registry=digest(reg),script=digest(Path(__file__)),crossover=changed,
                 rows=records,pairs=[pair(a,b) for a,b in combinations(records,2)],
                 scope="Natural dialogue diagnostic. Same recommended ID is not the same service clock or full prompt state. "
                       "An opportunity requires the joint resource and quality checks in addition to consent and an image.")

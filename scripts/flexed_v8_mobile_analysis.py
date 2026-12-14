@@ -201,6 +201,19 @@ def paired_history(rows,counts):
                 entry["all_slots"][name]=dict(success=sum(map(good,obs)),
                     mean_restricted_s=total(obs,"restricted_s")/len(pairs),calls=total(obs,"dispatched"),
                     mean_wait_s=total(obs,"wait_s")/len(pairs))
+            # Exact decomposition of the registered cost, with no
+            # imputation of a successful continuation after a timeout.
+            blocks={}
+            for left,right,label in ((True,True,"both"),(True,False,"flexed_only"),
+                                     (False,True,"reference_only"),(False,False,"neither")):
+                part=[(a,b) for a,b in pairs if good(a)==left and good(b)==right]
+                blocks[label]=dict(groups=[a["group"] for a,b in part],
+                    sum_saved_s=sum(float(b["restricted_s"])-float(a["restricted_s"]) for a,b in part))
+            net=sum(v["sum_saved_s"] for v in blocks.values())
+            arm=entry["all_slots"]
+            if abs(net/len(pairs)-arm["reference"]["mean_restricted_s"]+arm["flexed"]["mean_restricted_s"])>1.e-6:
+                raise ValueError("Unbalanced cost decomposition")
+            entry["restricted"]=dict(parts=blocks,sum_saved_s=net,mean_saved_s=net/len(pairs))
             if both:
                 gains=[1-float(a["elapsed_s"])/float(b["elapsed_s"]) for a,b in both]
                 delta=[float(b["elapsed_s"])-float(a["elapsed_s"]) for a,b in both]

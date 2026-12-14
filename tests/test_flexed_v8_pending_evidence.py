@@ -63,7 +63,10 @@ class Attached(TestCase):
 
     def test_revoke_in_the_middle_of_a_repair(self):
         intact,owed,order=revocations()
-        self.assertEqual(intact["action"],dict(type="move",goal="D6"))
+        # Both fields were originally omitted. A later ordinary record
+        # cannot reuse the one-shot permission from that pair.
+        self.assertEqual(intact["action"],dict(type="record"))
+        self.assertEqual(intact["remaining"],["D6"])
         for row in (owed,order):
             self.assertEqual(row["action"],dict(type="record"))
             self.assertFalse(row["auto_remaining"])

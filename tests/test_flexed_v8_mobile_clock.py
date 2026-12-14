@@ -144,6 +144,10 @@ class PairDenominators(unittest.TestCase):
         self.assertEqual(record["all_slots"]["flexed"]["mean_restricted_s"],18.5)
         self.assertEqual(record["all_slots"]["reference"]["mean_restricted_s"],20.)
         self.assertEqual(record["conditional"]["signs"],[1,0,0])
+        self.assertEqual(record["restricted"]["sum_saved_s"],6.)
+        self.assertEqual(record["restricted"]["mean_saved_s"],1.5)
+        self.assertEqual(record["restricted"]["parts"]["neither"]["sum_saved_s"],0.)
+        self.assertEqual(record["restricted"]["parts"]["flexed_only"]["groups"],["2"])
         self.assertAlmostEqual(record["conditional"]["median_ratio_saved"],.3)
         with self.assertRaises(ValueError):
             paired_history(cases+cases,sizes)
