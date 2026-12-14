@@ -70,6 +70,7 @@ class RowRobot:
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
         self.intent=Intention()
         self.update_work=settings['policy'].get('reconcile_updates',False)
+        self.many_order=bool(settings["policy"].get("many_order") and settings["policy"].get("released_order"))
         self.dispatch_clock=settings['policy'].get('dispatch_clock',False)
         self.costs=Costs(flight.goals,history)
         self.motion_limit=settings["motion_budget"]
@@ -185,7 +186,7 @@ class RowRobot:
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
-                         on_order=self.intent.on_order)
+                         on_order=self.intent.on_order,many_order=self.many_order)
             source=shown.get(data.get("current_image_id"))
             seconds=None
             if (source and source["key"] in added and not data.get("pending_surveys")
@@ -264,7 +265,10 @@ class Loop:
 如果没有这个授权，按你的近拍移动指令执行。如必须立即近拍，可在 action 中写 immediate 为 true。
 """)
         if self.options.get("released_order"):
-            from .released_order import NOTICE as order_notice
+            if self.options.get("many_order"):
+                from .many_released import NOTICE as order_notice
+            else:
+                from .released_order import NOTICE as order_notice
             self.system+=order_notice
         if self.options.get("pair_survey"):
             from .survey_pair import NOTICE
@@ -902,6 +906,12 @@ class Loop:
                         if self.protected and not paired and not rescue and at.startswith("D"):
                             from .released_order import protect
                             selection=protect(state,selection,self.protected,self.options)
+                            if self.options.get("many_order"):
+                                from .many_released import protect as keep_cover
+                                selection=keep_cover(state,selection,self.protected,self.options)
+                        if self.options.get("insert_ready") and not paired and not rescue and at.startswith("D"):
+                            from .insert_ready import reconsider
+                            selection=reconsider(self,state,selection,prior,f,signal)
                         if (not paired and self.packet_tail and self.packet_tail==offer
                                 and self.sweep_return==offer and prior.on_owed):
                             from .packet_stage import preserve_reverse
@@ -922,7 +932,7 @@ class Loop:
                             if ((k.startswith("S") or facts.get(shell(k)) is True)
                                     and self.robot.single_leg(k) and not f.done()):
                                 if not rescue:
-                                    saved=self.before_departure(state,k,f)
+                                    saved=[] if selection.get("inserted") else self.before_departure(state,k,f)
                                 proof=selection.get("proof",{})
                                 # Recheck the release, resources and order just before
                                 # committing. A fast return still follows normal processing.
@@ -935,12 +945,16 @@ class Loop:
                                         and not f.done()):
                                     self.robot.log("advance",step=step,site=k,origin=at,
                                               selected=selection["selected"],sent=signal.sent_at)
-                                    try:
-                                        self.robot.move(k,single=True)
-                                        self.held=self.robot.observe()
-                                        early=selection
-                                    except (ValueError,RuntimeError,TimeoutError) as exc:
-                                        self.robot.log("advance-failed",step=step,error=type(exc).__name__)
+                                    if selection.get("inserted"):
+                                        from .insert_ready import perform
+                                        early=perform(self,f,selection,data,prior)
+                                    else:
+                                        try:
+                                            self.robot.move(k,single=True)
+                                            self.held=self.robot.observe()
+                                            early=selection
+                                        except (ValueError,RuntimeError,TimeoutError) as exc:
+                                            self.robot.log("advance-failed",step=step,error=type(exc).__name__)
                             elif (not paired and not f.done() and at.startswith("D") and k.startswith("D")
                                   and abs(int(at[1:])-int(k[1:]))==1):
                                 # A direct-only map can require the already observed
@@ -961,7 +975,8 @@ class Loop:
                             # A rejected end-to-end transfer need not reject
                             # the shorter reversible prefix. It has its own proof.
                             transit=self.consider_transit(state,selection["target"],signal,f)
-                    reply=f.result()
+                    from .insert_ready import receive
+                    reply,early=receive(self,f,early,data,prior)
             finally:
                 model.dispatch_signal=None
         if survey_move:

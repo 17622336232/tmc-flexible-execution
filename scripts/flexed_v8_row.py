@@ -179,7 +179,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered"}
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release"}
 
 
 def fixture(cfg):
@@ -270,6 +270,12 @@ def controller_run(folder,reg,method):
         if method=="early-group":
             run_method="without-history"
             controls["policy"]["earliest_group"]=True
+        if method=="without-many-order":
+            run_method="flexed"
+            controls["policy"]["disable_many_order"]=True
+        if method=="nearest-release":
+            run_method="flexed"
+            controls["policy"]["nearest_only"]=True
         if method=="without-ordered":
             run_method="flexed"
             controls["policy"]["ordered_services"]=False

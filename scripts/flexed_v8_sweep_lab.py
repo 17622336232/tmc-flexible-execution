@@ -136,6 +136,10 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             advances=[(v["step"],v["site"]) for v in log if v["event"] in ("advance","advance-followup")],
             transfers=[v for v in log if v["event"].startswith("survey-transfer-")],
             released_orders=[v for v in log if v["event"]=="released-order"],
+            intervening=[v for v in log if v["event"].startswith("intervening-") or
+                         v["event"]=="selection" and (v.get("inserted") or v.get("direct_alternative"))],
+            later=[(v["step"],v["at"],v.get("why"),v.get("target")) for v in log
+                       if v["event"]=="selection" and v["at"].startswith("D")],
             transits=[v for v in log if v["event"].startswith("transit-")],
             packet_stages=[v for v in log if v["event"].startswith(("packet-stage-","packet-repair-"))],
             packet_events=[v for v in log if v["event"] in ("adopt-exposure","sweep-spare",

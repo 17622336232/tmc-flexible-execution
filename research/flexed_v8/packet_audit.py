@@ -109,3 +109,78 @@ def verify(log,timings,body,grade,receipts,calls):
         result.append(dict(step=i,via=via,target=target,delivered=delivered,restored="restored" in row,
                 overlap_s=max(0.,min(leg[1],stop)-leg[0])))
     return result
+def verify_intervening(log,timings,body,grade,receipts,calls,opt):
+    """Only claim early work if the exact exposure appears in the final report."""
+    work={e["call"]:e for e in log if e["event"]=="work-update"}
+    bids={e["step"]:e for e in log if e["event"]=="selection" and e.get("inserted")}
+    events={}
+    for v in log:
+        if not v["event"].startswith("intervening-"):
+            continue
+        group=events.setdefault(v["step"],{})
+        if v["event"] in group or v["step"] not in bids:
+            raise ValueError("Unbound intervening action")
+        group[v["event"]]=v
+    out=[]
+    for i,pick in bids.items():
+        prev=receipts[i-1]
+        before=work[i-1]
+        data=pick["inserted"]
+        site,from_site,old=pick["target"],pick["at"],data["from_target"]
+        t,end=timings[i]
+        p=pick["proof"]
+        if (not opt.get("many_order") or not opt.get("insert_ready") or opt.get("disable_many_order")
+                or not before.get("many_order") or not before["on_order"] or not before["on_owed"]
+                or set(prev["remaining"])!=set(pick["pending"]) or prev["violations"] or prev["conflict"]
+                or prev["t"]>t or pick["t"]<t or any(k[0]!="D" for k in prev["remaining"])
+                or any(k not in prev["remaining"] for k in (from_site,site,old))
+                or not int(from_site[1:])<int(site[1:])<int(old[1:])
+                or data["admission"]!="goal_unobserved" or site!=data["site"] or not p["ok"]
+                or p["sends"]>data["slots"] or p["seconds"]>=data["remaining"]
+                or p["motion"]>=data["motion_left"] or p["sends"]!=len(prev["remaining"])+3):
+            raise ValueError("Unfunded or unlicensed intervening order")
+        for dest in (site,from_site,old):
+            label="S"+dest[1:]
+            if not any(j<i and label in v["accepted"] and any(q.get("object_id")==label
+                    and q.get("evidence_image_id") in v["source_ids"] and q.get("facts",{}).get("cracked") is True
+                    for q in (calls[j-1].get("output") or {}).get("records",())) for j,v in receipts.items()):
+                raise ValueError("Unreleased detail in proposed order")
+        e=events.get(i,{})
+        arrival=e.get("intervening-arrived")
+        adopted=e.get("intervening-adopt")
+        restored=e.get("intervening-restored")
+        if not arrival:
+            if e:
+                raise ValueError("No actual arrival")
+            continue
+        motion=next((v for v in body if v[0]>=pick["t"]),None)
+        if (not motion or motion[2:]!=("move",site) or motion[1]>arrival["t"]
+                or bool(adopted)==bool(restored) and (grade["strict"] or adopted)):
+            raise ValueError("Ambiguous intervening arrival")
+        delivered=False
+        if adopted:
+            cur=receipts[i]
+            q=calls[i-1]
+            request=q["input"]
+            action=q["output"]["action"]
+            if (adopted["t"]<max(end,cur["t"],arrival["t"]) or cur["conflict"] or cur["violations"]
+                    or from_site not in cur["accepted"] or site not in cur["remaining"]
+                    or not all(work[i].get(k)==before.get(k) for k in ("scope","on_order","on_owed","local","finish"))
+                    or adopted["source"]!=request["current_image_id"] or adopted["source"] not in cur["source_ids"]
+                    or set(cur["remaining"])!=set(prev["remaining"])-{from_site}
+                    or action.get("immediate",False) is not False or q["output"].get("report")
+                    or action!={"type":"record"} and (adopted["requested"] not in cur["remaining"]
+                        or not moved_to(q,adopted["requested"]))):
+                raise ValueError("Lost obligation or revoked intervening authority")
+            proof=grade["evidence"].get(site,{})
+            delivered=bool(grade["strict"] and motion[0]<end and proof.get("call",0)>i
+                 and proof["exposure"]==adopted["exposure"] and proof["camera"]>=motion[1]
+                 and any(x["step"]==i and x["key"]==site for x in grade["adopted"]))
+        if restored:
+            reverse=e.get("intervening-return")
+            if not reverse or not any(v[2:]==("move",from_site)
+                    and reverse["t"]<=v[0]<=v[1]<=restored["t"] for v in body):
+                raise ValueError("Missing reverse movement")
+        out.append(dict(step=i,site=site,origin=from_site,adopted=bool(adopted),delivered=delivered,
+                        restored=bool(restored),movement_overlap_s=max(0.,min(motion[1],end)-motion[0])))
+    return out

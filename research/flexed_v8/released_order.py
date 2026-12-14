@@ -127,7 +127,7 @@ def choose(state,target,goals,history,opt,mode):
     return decision
 
 
-def delegated(prior,current,ledger,action,reply,at,goal,now):
+def delegated(prior,current,ledger,action,reply,at,goal,now,*,many=False):
     """A previous explicit grant and an unchanged, completed survey are required."""
     return bool(prior.on_order and current.on_order and prior.on_owed and current.on_owed
         and prior.order==current.order==ledger.offer and set(prior.order)==set(ledger.sites)
@@ -135,7 +135,8 @@ def delegated(prior,current,ledger,action,reply,at,goal,now):
         and not reply.get("report") and action.get("type")=="move"
         and set(action)<=set(("type","goal","immediate")) and action.get("immediate",False) is False
         and all(type(ledger.facts.get(k)) is bool for k in ledger.sites)
-        and len(ledger.outstanding)==2 and goal in {v.name for v in ledger.outstanding}
+        and (len(ledger.outstanding)==2 or many and 3<=len(ledger.outstanding)<=6)
+        and goal in {v.name for v in ledger.outstanding}
         and all(v.name.startswith("D") and ledger.permits(v.name)
                 and 0<=ledger.released.get(shell(v.name),-1)<=now for v in ledger.outstanding))
 
@@ -145,8 +146,12 @@ def release(loop,model,prior,reply,at,goal,src):
     r,ledger=loop.robot,loop.ledger
     action=reply["action"]
     start=perf_counter()
+    many=(len(ledger.outstanding)>2 and getattr(r,"many_order",False)
+          and loop.options.get("many_order") and not loop.options.get("disable_many_order"))
+    def live():
+        return delegated(prior,r.intent,ledger,action,reply,at,goal,monotonic(),many=many)
     if (loop.method=="common" or not at.startswith("S") or r.active()!=at
-            or not delegated(prior,r.intent,ledger,action,reply,at,goal,monotonic())
+            or not live()
             or ledger.rows[at]["evidence_image_id"]!=src or not r.fresh()
             or r.scene["catalog"]["scene_conditions"].get("dynamic") is not False
             or loop.sweep or loop.held or loop.front_repairs or loop.repair_front or loop.retained
@@ -156,13 +161,23 @@ def release(loop,model,prior,reply,at,goal,src):
         return State(ledger.offer,ledger.facts,at,0.,r.execution_deadline_monotonic-monotonic(),
                      model.request_budget.limit-model.calls,0,r.motion_limit-r.flight.motion)
     state=actual()
-    d=choose(state,goal,r.flight.goals,r.costs.prior,loop.options,loop.policy_method)
+    if many:
+        from .many_released import choose as reorder,booking,available
+        if len(available(state))!=len(ledger.outstanding):
+            return None
+        mode="without-history" if loop.options.get("nearest_only") else loop.policy_method
+        d=reorder(state,goal,r.flight.goals,r.costs.prior,loop.options,mode)
+        d["expanded"]=True
+    else:
+        d=choose(state,goal,r.flight.goals,r.costs.prior,loop.options,loop.policy_method)
     new=d["selected"]
     if new!=goal:
+        admitted=r.single_leg(new)
         now=actual()
-        if (not r.single_leg(new) or not r.fresh() or r.active()!=at
-                or not delegated(prior,r.intent,ledger,action,reply,at,goal,monotonic())
-                or not capacity(actual(),new,loop.options)["ok"] or state.facts!=now.facts):
+        certificate=booking(now,d["proof"]["order"],loop.options) if many else capacity(now,new,loop.options)
+        if (not admitted or not r.fresh() or r.active()!=at or not live()
+                or not certificate["ok"] or state.facts!=now.facts or state.order!=now.order
+                or now.sends!=state.sends):
             d.update(selected=goal,why="not-admitted")
     d["compute_s"]=perf_counter()-start
     if d["compute_s"]>loop.options["compute_ms"]/1000.:

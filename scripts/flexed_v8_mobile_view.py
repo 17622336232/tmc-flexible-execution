@@ -13,7 +13,7 @@ from research.flexed_v8.history import digest
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
-NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
+NAMES={"nearest-release":"获准后就近","without-many-order":"保持多项原序","original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly 适配","srdrone":"SRDrone 适配",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
        "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","without-detail-merge":"关闭编号合问",
        "without-survey-transit":"关闭末台等待期回查","marginal-survey":"不区分已确认状态",
@@ -24,7 +24,7 @@ GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台"
         "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
         "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台","row-dev12":"第 12 组 · 6 台",
         "row-pressure01":"高负荷校准 1 · 单独报告","row-pressure02":"高负荷校准 2 · 单独报告",
-        "row-pressure03":"四项近拍 · 压力 3"}
+        "row-pressure03":"四项近拍 · 压力 3","row-pressure04":"多项许可 · 压力 4"}
 
 
 def record(root,cfg,blobs):
@@ -114,6 +114,10 @@ def record(root,cfg,blobs):
             comments[step]="等最后一台的判断时先去 "+e["via"]+"，回包后继续查 "+e["target"]
         elif e["event"]=="survey-transfer-restore":
             comments[step]="回包改变了下一步，已退回 "+e["at"]
+        elif e["event"]=="intervening-adopt":
+            comments[step]="等 "+e["origin"]+" 的回包时先查已获许可的 "+e["site"]+"，保留其余读号"
+        elif e["event"]=="intervening-restored":
+            comments[step]="回包要求变化或未取得证据，已恢复 "+e["origin"]
         elif e["event"]=="sweep-cancel":
             comments[step]="收到新指令或余量变化，结束预排的后续动作"
         elif e["event"] in ("single-release","authorized-release"):
@@ -315,8 +319,8 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','without-many-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','without-many-order'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '推迟近拍 '+x.changed+' 次，另做现场复核 '+x.reconsidered+' 次。':''):'';

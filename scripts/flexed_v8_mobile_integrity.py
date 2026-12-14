@@ -374,7 +374,7 @@ def verify_id_legs(journal,timings,body,g,receipts,details,calls):
     return out
 
 
-def order_audit(journal,calls,body,receipts,strict):
+def order_audit(journal,calls,body,receipts,strict,policy=None):
     """Reconstruct each permitted work-order comparison including abstentions."""
     steps=[]
     work={e["call"]:e for e in journal if e["event"]=="work-update"}
@@ -392,11 +392,16 @@ def order_audit(journal,calls,body,receipts,strict):
                    and abs(v["yaw"]-raw["yaw"])<.05]
             raw=close[0] if len(close)==1 else None
         receipt=receipts[step]
+        many=bool(e.get("expanded"))
+        if many and (not (policy or {}).get("many_order") or policy.get("disable_many_order")
+                     or not all(work[i].get("many_order") for i in (step-1,step))):
+            raise ValueError("Legacy two-item consent does not extend to a larger set")
         if (step<2 or not all(work[i]["on_order"] and work[i]["on_owed"] for i in (step-1,step))
                 or work[step]["scope"]!=work[step-1]["scope"] or receipt["t"]>e["t"]
                 or cmd.get("type")!="move" or raw!=e["suggested"] or cmd.get("immediate",False) is not False
                 or set(receipt["remaining"])!=set(e["due"]) or set(e["sources"])!=set(e["due"])
-                or len(e["due"])!=2 or raw not in e["due"] or e["selected"] not in e["due"]
+                or not (3<=len(e["due"])<=6 if many else len(e["due"])==2)
+                or raw not in e["due"] or e["selected"] not in e["due"]
                 or receipt["conflict"] or receipt["violations"] or reply.get("report")):
             raise ValueError("Order change has no current delegation")
         for site,src in e["sources"].items():
@@ -409,7 +414,9 @@ def order_audit(journal,calls,body,receipts,strict):
                 raise ValueError("Unreleased alternative")
         separate=e["selected"]!=raw
         proof=e.get("proof",{})
-        if separate and (not proof.get("ok") or proof["sends"]<6 or proof["order"][0]!=e["selected"]):
+        if separate and (not proof.get("ok") or proof["sends"]<len(e["due"])+4
+                or proof["order"][0]!=e["selected"] or set(proof["order"])!=set(e["due"])
+                or len(proof["order"])!=len(e["due"])):
             raise ValueError("Missing joint completion reserve")
         goal=next((k for a,_,ty,k in body if a>=e["t"] and ty=="move" and not k.startswith("via-")),None)
         if goal!=e["selected"] and (goal or strict):
@@ -442,7 +449,7 @@ def timing_and_adoption(ep,cfg,g):
              ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection","id-leg-choice","sweep-renew","sweep-reprice","survey-transfer-choice")]
     if abs(sum(compute)-g["compute_s"])>1e-6:
         raise ValueError("Incomplete decision overhead")
-    orders=order_audit(journal,calls,body,receipts,g["strict"])
+    orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     compute.extend(r["compute_s"] for r in orders)
     compute.extend(r["compute_s"] for r in journal if r["event"]=="packet-stage-choice")
     for e in receipts.values():
@@ -612,13 +619,14 @@ def timing_and_adoption(ep,cfg,g):
     useful=sum(v["overlap_s"] for v in id_legs if v["delivered"])
     last=verify_survey_transfers(journal,timings,body,g,receipts,calls)
     cover=sum(v["overlap_s"] for v in last if v["delivered"])
-    from research.flexed_v8.packet_audit import verify
+    from research.flexed_v8.packet_audit import verify,verify_intervening
+    inserted=verify_intervening(journal,timings,body,g,receipts,calls,cfg["policy"])
     new=verify(journal,timings,body,g,receipts,calls)
     packet=sum(v["overlap_s"] for v in new if v["delivered"])
     if packet+cover+credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
     return dict(advances=travel,combined=paired,detail_pairs=details,transits=transits,transit_overlap_s=credited,
-                order_checks=orders,packet_paths=new,adopted_packet_overlap_s=packet,
+                order_checks=orders,intervening=inserted,packet_paths=new,adopted_packet_overlap_s=packet,
                 id_legs=id_legs,adopted_id_leg_overlap_s=useful,
                 survey_transfers=last,adopted_survey_transfer_s=cover,
                 permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
