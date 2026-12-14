@@ -451,7 +451,7 @@ def timing_and_adoption(ep,cfg,g):
         raise ValueError("Incomplete decision overhead")
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan"))
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("packet-stage-choice","attached-scan","return-join-check"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]
@@ -634,7 +634,7 @@ def timing_and_adoption(ep,cfg,g):
     cover=sum(v["overlap_s"] for v in last if v["delivered"])
     from research.flexed_v8.packet_audit import verify,verify_intervening
     inserted=verify_intervening(journal,timings,body,g,receipts,calls,cfg["policy"])
-    new=verify(journal,timings,body,g,receipts,calls)
+    new=verify(journal,timings,body,g,receipts,calls,cfg["policy"])
     packet=sum(v["overlap_s"] for v in new if v["delivered"])
     if packet+cover+credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")

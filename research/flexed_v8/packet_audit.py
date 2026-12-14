@@ -4,13 +4,14 @@
 def moved_to(q,target):
     answer=q.get("output") or {}
     action=answer.get("action") or {}
+    from .mobile import resolve_station
     poses=q.get("input",{}).get("scene_conditions",{}).get("service_poses",{})
     return (isinstance(action,dict) and action.get("type")=="move" and
         action.get("immediate",False) is False and not answer.get("report")
-        and (action.get("goal")==target or target in poses and action.get("goal")==poses[target]))
+        and (action.get("goal")==target or target in poses and resolve_station(action.get("goal"),poses)==target))
 
 
-def verify(log,timings,body,grade,receipts,calls):
+def verify(log,timings,body,grade,receipts,calls,opt=None):
     entries={}
     for e in log:
         if e["event"].startswith("packet-stage-"):
@@ -68,10 +69,11 @@ def verify(log,timings,body,grade,receipts,calls):
         if not grade["strict"] and ("landed" not in row or not leg):
             continue
         if (not leg or leg[2:]!=("move","via-"+via) or leg[1]>row["landed"]["t"]
-                or ("continued" in row)==("return" in row) or
+                or len(set(row).intersection(("continued","redirect","return")))!=1 or
                 "restored" in row and "return" not in row):
             raise ValueError("Disputed approach or missing resolution")
-        keep="continued" in row
+        redirected="redirect" in row
+        keep=redirected or "continued" in row
         delivered=False
         if keep:
             same=all(work[i].get(k)==before.get(k) for k in ("scope","on_owed","on_order","local","finish"))
@@ -80,10 +82,25 @@ def verify(log,timings,body,grade,receipts,calls):
                 z.get("object_id")==k and z.get("evidence_image_id")==name
                 and (z.get("facts") or {}).get("cracked") is True for z in claims)}
             due={k for k in old["remaining"] if k.startswith("D")}|added
-            if (not same or row["continued"]["sources"]!=names or not moved_to(calls[i-1],target)
-                or set(row["continued"].get("added",()))!=added
-                or set(row["continued"]["owed"])!=due or set(receipts[i]["remaining"])!=due
-                or row["continued"]["t"]<max(receipts[i]["t"],leg[1],stop) or
+            event=row["redirect"] if redirected else row["continued"]
+            destination=event.get("requested") if redirected else target
+            if redirected:
+                checks=[x for x in log if x["event"]=="return-join-check" and x["step"]==i]
+                first=next((m for m in body if m[0]>=leg[1]),None)
+                if (not opt or not opt.get("packet_stage") or not opt.get("rejoin_on_reply")
+                        or opt.get("disable_redirection") or destination not in added or target not in due
+                        or destination==target or len(checks)!=1 or not checks[0]["eligible"]
+                        or checks[0]["requested"]!=destination or checks[0]["via"]!=via
+                        or checks[0]["target"]!=target or checks[0]["at"]!=at
+                        or not 0<=checks[0]["compute_s"]<=opt["compute_ms"]/1000.
+                        or not max(receipts[i]["t"],stop,leg[1])<=checks[0]["t"]<=event["began"]
+                        or not first or first[2:]!=("move",destination)
+                        or not event["began"]<=first[0]<=first[1]<=event["t"]):
+                    raise ValueError("Unverified first leg after a changed order")
+            if (not same or event["sources"]!=names or not moved_to(calls[i-1],destination)
+                or set(event.get("added",()))!=added
+                or set(event["owed"])!=due or set(receipts[i]["remaining"])!=due
+                or event["t"]<max(receipts[i]["t"],leg[1],stop) or
                 receipts[i]["violations"] or receipts[i]["conflict"] or
                 any(k not in receipts[i]["accepted"] or name not in receipts[i]["source_ids"] or
                     not any(z.get("object_id")==k and z.get("evidence_image_id")==name
@@ -91,13 +108,23 @@ def verify(log,timings,body,grade,receipts,calls):
                     for k,name in names.items())):
                 raise ValueError("Prospective leg adopted without the actual reply")
             proof=grade["evidence"]
-            dest=proof.get(target,{})
+            dest=proof.get(destination,{})
             delivered=bool(grade["strict"] and all(proof.get(k,{}).get("call")==i
                  and proof[k]["source"]==name for k,name in names.items())
                  and all(proof.get(k,{}).get("call",0)>i and proof[k]["camera"]>stop for k in due)
-                 and dest.get("call",0)>i and dest["camera"]>row["continued"]["t"] and leg[0]<stop)
-            if delivered and any(v[2]=="photo" and leg[0]<v[0]<dest["camera"] for v in body):
-                raise ValueError("Unaccounted exposure before authorized close-up")
+                 and dest.get("call",0)>i and dest["camera"]>event["t"] and leg[0]<stop)
+            # A valid answer may cite a fresh repeat after an omitted ID.
+            # Guard the first photograph independently of the final exposure.
+            if delivered:
+                earlier=[v for v in body if v[2]=="photo" and leg[0]<v[0]<dest["camera"]]
+                if earlier:
+                    head=earlier[0]
+                    if head[3]!=destination or head[0]<event["t"] or not any(
+                            v[2:]==("move",destination) and leg[1]<=v[0]<=v[1]<=head[0] for v in body):
+                        raise ValueError("Unreleased or unrelated first exposure")
+                    # Later repairs can yield an accepted report without
+                    # proving adoption of the first attempt.
+                    delivered=False
         else:
             end=row.get("restored",{}).get("t")
             if grade["strict"] or end is not None:
@@ -107,6 +134,7 @@ def verify(log,timings,body,grade,receipts,calls):
                         any(q[2]=="photo" and leg[0]<q[0]<end for q in body)):
                     raise ValueError("Unverified physical reversal")
         result.append(dict(step=i,via=via,target=target,delivered=delivered,restored="restored" in row,
+                **({"redirected":destination} if redirected else {}),
                 overlap_s=max(0.,min(leg[1],stop)-leg[0])))
     return result
 def verify_intervening(log,timings,body,grade,receipts,calls,opt):

@@ -146,6 +146,19 @@ def distance(a,b):
     return dist([a[k] for k in "xyz"],[b[k] for k in "xyz"])
 
 
+def resolve_station(value,goals):
+    """Public goal vocabulary. A tolerance match must name exactly one pose."""
+    if isinstance(value,str) and value in goals:
+        return value
+    if (isinstance(value,dict) and set(value)=={"x","y","z","yaw"}
+            and all(type(v) in (float,int) and isfinite(v) for v in value.values())):
+        matches=[k for k,p in goals.items()
+                 if distance(p,value)<.06 and abs(p["yaw"]-value["yaw"])<.05]
+        if len(matches)==1:
+            return matches[0]
+    return None
+
+
 @dataclass(frozen=True)
 class State:
     order: tuple

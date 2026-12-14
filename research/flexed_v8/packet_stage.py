@@ -176,10 +176,14 @@ def selection(s,target,via,costs,opt,carry,mode,**guard):
     elif proof["ok"] and mode=="flexed":
         forward=costs.travel(s.at,via)
         undo=costs.travel(via,s.at)
-        estimate=benefit(tag,costs.prior,s.age,forward,undo,opt,marginal=opt.get("pool_packet_state",False))
+        if opt.get("rejoin_on_reply"):
+            from .return_join import benefit as evaluate
+            estimate=evaluate(s,via,costs.prior,opt)
+        else:
+            estimate=benefit(tag,costs.prior,s.age,forward,undo,opt,marginal=opt.get("pool_packet_state",False))
         d.update(estimate=estimate,forward=forward,undo=undo,why=estimate["why"])
         if estimate["why"]=="measured":
-            if estimate["gain"]>opt["margin"]:
+            if estimate["gain"]>opt["margin"] and (not opt.get("rejoin_on_reply") or not opt.get("return_join_extra_failure",0.)):
                 d.update(selected="stage",why="positive-net")
             else:
                 d.update(why="preserve")
@@ -298,6 +302,7 @@ def start(loop,job,task,signal,facts):
     if not r.fresh() or r.active()!=via or not matches(r.snapshot(),waypoint):
         raise RuntimeError("Unconfirmed provisional position")
     job.provisional=move,origin,dict(facts)
+    job.provisional_proof=proof
     r.log("packet-stage-landed",**move)
 
 
@@ -313,7 +318,9 @@ def settlement(loop,job,reply,data,before):
     command=action if isinstance(action,dict) else {}
     requested=r.resolve(command.get("goal")) if command.get("type")=="move" else None
     row=data.get("pending_surveys",())
-    names=grounded_tail(row,job.groups[job.i],ledger,prior,loop.options.get("same_owed_goal",False))
+    rejoin=loop.options.get("rejoin_on_reply",False)
+    names=grounded_tail(row,job.groups[job.i],ledger,prior,
+                        loop.options.get("same_owed_goal",False) or rejoin)
     here=move["at"]
     target=move["target"]
     if (not r.fresh() or r.active()!=move["via"] or not ledger.permits(here)
@@ -332,6 +339,24 @@ def settlement(loop,job,reply,data,before):
         r.log("packet-stage-continued",**move,sources=names,added=added,
               owed=[x.name for x in ledger.outstanding])
         return
+    if (rejoin and grounded and ordinary and requested!=target and r.intent==before
+            and job.valid(loop) and not loop.options.get("disable_redirection")):
+        from .return_join import redirect,perform
+        tick=perf_counter()
+        supported=redirect(loop,job,here,move["via"],requested,names,command)
+        seconds=perf_counter()-tick
+        r.log("return-join-check",**move,requested=requested,eligible=supported,compute_s=seconds)
+        if (supported and seconds<=loop.options["compute_ms"]/1000. and r.intent==before
+                and r.active()==move["via"] and job.valid(loop) and r.ledger.permits(requested)):
+            began=monotonic()
+            feedback=perform(loop,job,move["via"],requested,before)
+            if feedback:
+                job.direct_feedback=feedback
+                job.provisional=None
+                loop.packet_tail=ledger.offer
+                r.log("packet-stage-redirect",**move,requested=requested,sources=names,began=began,
+                      added=[detail(k) for k in names if ledger.facts[k]],owed=[x.name for x in ledger.outstanding])
+                return
     # Clearance of the new target, the scope and the old defer grant can
     # all be revoked without preventing the physical undo.
     r.log("packet-stage-return",**move,grounded=grounded)

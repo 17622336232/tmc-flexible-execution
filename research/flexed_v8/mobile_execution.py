@@ -102,15 +102,8 @@ class RowRobot:
                 and self.flight.motion<self.motion_limit and monotonic()<self._end)
 
     def resolve(self,g):
-        if isinstance(g,str) and g in self.flight.goals:
-            return g
-        if isinstance(g,dict) and set(g)=={"x","y","z","yaw"} and all(
-                type(v) in (float,int) and isfinite(v) for v in g.values()):
-            matches=[k for k,p in self.flight.goals.items()
-                     if distance(p,g)<.06 and abs(p["yaw"]-g["yaw"])<.05]
-            if len(matches)==1:
-                return matches[0]
-        return None
+        from .mobile import resolve_station
+        return resolve_station(g,self.flight.goals)
 
     def single_leg(self,k):
         if not self.ledger.permits(k) or k=="H" or not self.fresh():
@@ -920,7 +913,8 @@ class Loop:
                                 and self.sweep_return==offer and prior.on_owed):
                             from .packet_stage import preserve_reverse
                             if preserve_reverse(state):
-                                selection=dict(selection,selected="wait",why="preserve-return-witness",target=None)
+                                from .return_join import protected_choice
+                                selection=protected_choice(state,selection,self.options,self.protected)
                         if attached and not paired and not rescue:
                             from .pending_evidence import consider
                             selection=consider(self,state,selection,prior,f,attached)
@@ -1088,7 +1082,12 @@ class Loop:
                     self.held=self.represent
                 self.repair_at=None
         if paired and self.sweep:
+            redirected=getattr(self.sweep,"direct_feedback",None)
             fb=self.sweep.answer(self,reply,prior,goal)
+            if redirected:
+                if fb or self.robot.active()!=goal or not self.robot.fresh() or self.sweep:
+                    raise RuntimeError("Direct continuation changed before feedback")
+                return reply,redirected
             if fb:
                 return reply,fb
         if (paired and self.cover and self.robot.fresh() and self.ledger.offer==offer
