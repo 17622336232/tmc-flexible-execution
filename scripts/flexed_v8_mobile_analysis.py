@@ -85,6 +85,9 @@ def audit(folder,cfg):
             if g["strict"] else cfg["deadline"] for t in STANDARD}
     records=lines(folder/"private/robot/scheduler.jsonl")
     actions=lines(folder/"private/flight/flight.jsonl")
+    # Preserve the frozen referee measure and include later order checks
+    # in the analysis without changing the signed grade or elapsed time.
+    extra=sum(r["compute_s"] for r in records if r["event"]=="released-order")
     native_stops=sum(r["event"]=="native_stop" for r in actions)
     recovered=sum(r["event"]=="measured_hover" for r in actions)
     roles=[]
@@ -103,7 +106,7 @@ def audit(folder,cfg):
         delivered=g["delivered"],required=g["required"],returned=g["return_home"],early=g["advances"],
         deferred=g["postponements"],adopted=len(g["adopted"]),
         photographed_while_waiting=sum(e["exposure_before_return"] for e in g["adopted"]),
-        decision_ms=1000*g["compute_s"],native_stops=native_stops,recovered=recovered,
+        decision_ms=1000*(g["compute_s"]+extra),native_stops=native_stops,recovered=recovered,
         serial_same_trace_s=g["elapsed_s"]+g["overlap_s"] if g["strict"] else cfg["deadline"],
         fixed_3_5s=clocks["3.5"],fixed_6s=clocks["6.0"],fixed_9s=clocks["9.0"],
         errors="|".join(g["failures"]),route=" ".join("R" if v.startswith("home-leg-") else v for v in g["route"]),

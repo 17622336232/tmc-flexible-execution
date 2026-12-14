@@ -374,6 +374,51 @@ def verify_id_legs(journal,timings,body,g,receipts,details,calls):
     return out
 
 
+def order_audit(journal,calls,body,receipts,strict):
+    """Reconstruct each permitted work-order comparison including abstentions."""
+    steps=[]
+    work={e["call"]:e for e in journal if e["event"]=="work-update"}
+    for e in journal:
+        if e["event"]!="released-order":
+            continue
+        step=e["step"]
+        reply=calls[step-1]["output"]
+        cmd=reply["action"]
+        raw=cmd.get("goal")
+        if isinstance(raw,dict):
+            goals=calls[step-1]["input"]["scene_conditions"]["service_poses"]
+            from math import dist
+            close=[k for k,v in goals.items() if dist([v[j] for j in "xyz"],[raw[j] for j in "xyz"])<.06
+                   and abs(v["yaw"]-raw["yaw"])<.05]
+            raw=close[0] if len(close)==1 else None
+        receipt=receipts[step]
+        if (step<2 or not all(work[i]["on_order"] and work[i]["on_owed"] for i in (step-1,step))
+                or work[step]["scope"]!=work[step-1]["scope"] or receipt["t"]>e["t"]
+                or cmd.get("type")!="move" or raw!=e["suggested"] or cmd.get("immediate",False) is not False
+                or set(receipt["remaining"])!=set(e["due"]) or set(e["sources"])!=set(e["due"])
+                or len(e["due"])!=2 or raw not in e["due"] or e["selected"] not in e["due"]
+                or receipt["conflict"] or receipt["violations"] or reply.get("report")):
+            raise ValueError("Order change has no current delegation")
+        for site,src in e["sources"].items():
+            parent="S"+site[1:]
+            if site[0]!="D" or not any(parent in r["accepted"] and src in r["source_ids"] and i<=step and
+                    any(row.get("evidence_image_id")==src and row.get("object_id")==parent and
+                        (row.get("facts") or {}).get("cracked") is True
+                        for row in (calls[i-1].get("output") or {}).get("records",()))
+                    for i,r in receipts.items()):
+                raise ValueError("Unreleased alternative")
+        separate=e["selected"]!=raw
+        proof=e.get("proof",{})
+        if separate and (not proof.get("ok") or proof["sends"]<6 or proof["order"][0]!=e["selected"]):
+            raise ValueError("Missing joint completion reserve")
+        goal=next((k for a,_,ty,k in body if a>=e["t"] and ty=="move" and not k.startswith("via-")),None)
+        if goal!=e["selected"] and (goal or strict):
+            raise ValueError("Subsequent physical order differs")
+        steps.append(dict(step=step,changed=separate,suggested=raw,selected=e["selected"],
+                       why=e["why"],compute_s=e["compute_s"]))
+    return steps
+
+
 def timing_and_adoption(ep,cfg,g):
     """Measure the dispatch-to-motion interval, not only the selector call.
 
@@ -397,6 +442,8 @@ def timing_and_adoption(ep,cfg,g):
              ("survey-choice","selection","arrival-choice","transit-choice","detail-choice","return-protection","id-leg-choice","sweep-renew","sweep-reprice","survey-transfer-choice")]
     if abs(sum(compute)-g["compute_s"])>1e-6:
         raise ValueError("Incomplete decision overhead")
+    orders=order_audit(journal,calls,body,receipts,g["strict"])
+    compute.extend(r["compute_s"] for r in orders)
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]
@@ -567,6 +614,7 @@ def timing_and_adoption(ep,cfg,g):
     if cover+credited+useful+sum(v["real_overlap_s"] for v in travel)>g["overlap_s"]+.001:
         raise ValueError("Credited two actions during a single segment")
     return dict(advances=travel,combined=paired,detail_pairs=details,transits=transits,transit_overlap_s=credited,
+                order_checks=orders,
                 id_legs=id_legs,adopted_id_leg_overlap_s=useful,
                 survey_transfers=last,adopted_survey_transfer_s=cover,
                 permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
