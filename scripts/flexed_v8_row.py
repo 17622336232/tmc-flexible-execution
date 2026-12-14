@@ -179,7 +179,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return"}
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep"}
 
 
 def fixture(cfg):
@@ -261,6 +261,9 @@ def controller_run(folder,reg,method):
         if method=="fixed-no-id-leg":
             run_method="without-history"
             controls["policy"]["pair_motion"]=False
+        if method=="without-sweep":
+            run_method="flexed"
+            controls["policy"]["sweep_pipeline"]=False
         if method=="without-joint-return":
             run_method="flexed"
             controls["policy"]["joint_return"]=False

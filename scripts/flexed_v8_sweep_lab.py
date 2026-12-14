@@ -1,0 +1,185 @@
+"""Exercise the actual observation loop with controlled, local answers only.
+
+Keep synthetic sensor data, answer latency and labels out of all empirical
+clocks. The actor never receives any of the arbiter's expected results.
+"""
+from argparse import ArgumentParser
+from collections import Counter
+from hashlib import sha256
+from itertools import combinations_with_replacement,product
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic,sleep
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from research.flexed_v8 import mobile_execution as control
+from research.flexed_v8.history import digest
+from research.flexed_v8.referee import read,lines
+from scripts.flexed_v8_diagnostics import write
+from scripts.flexed_v8_mobile_repair_loop import Answers,Row,SITES,Timeline,record,ModelAttemptLimitExceeded
+
+DEVELOPMENT=Path("config/flexed_v8_pressure_02.json")
+
+
+class Respond(Answers):
+    def __init__(self,bits,omitted,behavior,delay):
+        super().__init__(bits,0,delay)
+        self.scope.update(on_owed="on_return")
+        self.missing=Counter(omitted)
+        self.issued=[]
+        self.tried=set()
+        self.behavior=behavior
+        self.asked=[]
+        self.repairs=[]
+        self.observed=set()
+        if behavior=="no-consent":
+            self.scope.pop("on_owed")
+
+    def request(self,prompt,data,images):
+        if self.calls>=self.request_budget.limit:
+            raise ModelAttemptLimitExceeded("Control replay budget")
+        self.requests.append(data)
+        self.calls+=1
+        signal=self.dispatch_signal
+        if signal and self.delay:
+            signal.set()
+            sleep(self.delay)
+        if self.calls==1:
+            return dict(work=self.scope,action=dict(type="move",goal="S1"))
+        here=data["geometry"]["station"]
+        if here=="H":
+            return dict(action=dict(type="submit"),report=dict(outcome="accepted",include_verified=True))
+        items=data.get("pending_surveys") or data.get("pending_details") or [data.get("pending_recheck")
+                        or dict(station=here,image_id=data["current_image_id"])]
+        names=control.shown_ids(data)
+        if (len(names)!=len(images) or len(set(names))!=len(names)
+                or self.calls!=len(self.requests)):
+            raise ValueError("Attachment or dispatch accounting")
+        self.issued.append([v["station"] for v in items])
+        rows=[]
+        for field in items:
+            k,src=field["station"],field["image_id"]
+            picture=read(self.directory/(src+".json"))
+            if (src not in names or picture["key"]!=k or
+                    picture["sha256"]!=sha256(images[names.index(src)]["data"]).hexdigest()):
+                raise ValueError("Unattached evidence")
+            if k.startswith("D") and self.done.get("S"+k[1:]) is not True:
+                raise ValueError("Unreleased detail")
+            if k in self.done:
+                raise ValueError("Repeated settled field "+k)
+            if picture["exposure"] in self.observed:
+                raise ValueError("Same image reused as a fresh repair")
+            self.observed.add(picture["exposure"])
+            self.tried.add(k)
+            self.asked.append(k)
+            if data.get("pending_recheck"):
+                self.repairs.append(k)
+            if self.missing[k]:
+                self.missing[k]-=1
+                continue
+            self.done[k]=self.labels[k] if k.startswith("S") else "ID-4"+k[1:]
+            rows.append(record(k,self.done[k],src))
+        result=dict(records=rows)
+        unvisited=[v for v in SITES if v not in self.tried]
+        open_s=[v for v in SITES if v not in self.done]
+        released=["D"+v[1:] for v in reversed(SITES) if self.done.get(v) is True and "D"+v[1:] not in self.done]
+        if self.calls==2 and self.behavior in ("cancel","immediate","request-id") and released:
+            if self.behavior=="cancel":
+                result["work"]=dict(self.scope,on_owed="cancel")
+            result["action"]=dict(type="move",goal=released[0],immediate=self.behavior=="immediate")
+            return result
+        if unvisited:
+            goal=unvisited[0]
+        elif (open_s and (data.get("pending_surveys") or data.get("pending_recheck"))
+              and any(k not in self.repairs for k in open_s)):
+            return dict(result,action=dict(type="record"))
+        elif open_s:
+            goal=open_s[0]
+        else:
+            goal=released[0] if released else "H"
+        result["action"]=(dict(type="record") if goal==here else dict(type="move",goal=goal))
+        return result
+
+
+def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",delay=0.,enabled=True,**options):
+    cfg=read(DEVELOPMENT)
+    policy=dict(cfg["policy"],sweep_pipeline=enabled,count_deadlines=True)
+    policy.update(options)
+    # Only the public capability parameters reach the ordinary controller.
+    public=dict(policy=policy,motion_budget=cfg["motion_budget"])
+    actor=Respond(bits,missed,behavior,delay)
+    with TemporaryDirectory() as tmp,patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
+        root=Path(tmp)
+        actor.directory=root
+        flight=Row(root/"photos")
+        flight.visited={}
+        r=control.RowRobot(flight,dict(history,leg_span=policy["leg_span"]),public,root)
+        r.costs.update=lambda *a,**k:None
+        result,stats=control.run(r,cfg["instruction"],root,lambda *args,**kw:None,cfg["deadline"],
+               model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=public,started=monotonic())
+        log=lines(root/"scheduler.jsonl")
+        needed=set(SITES)|{"D"+s[1:] for s,b in zip(SITES,bits) if b}
+        records=result["records"]
+        done=(result["outcome"]=="accepted" and len(records)==len(needed)
+              and set(r.ledger.facts)==needed and r.ledger.facts==actor.done
+              and not r.ledger.violations and not r.ledger.conflict and actor.calls<=cfg["per_arm"]
+              and not any(actor.missing.values()) and flight.route[-1]=="H"
+              and actor.requests[-1]["geometry"]["station"]=="H" and not r.intent.on_finish
+              and all(read(root/(entry["evidence_image_id"]+".json"))["key"]==
+                      (entry["object_id"] if "cracked" in entry["facts"] else "D"+entry["object_id"][1:])
+                      for entry in records))
+        return dict(method=method,enabled=enabled,mask="".join("1" if b else "0" for b in bits),
+            behavior=behavior,omitted=list(missed),complete=done,dispatches=actor.calls,records=len(records),
+            consumed=sum(len(fields) for fields in actor.issued),photos=len(flight.frames),order=flight.route,
+            questions=actor.issued,held=actor.repairs,
+            advances=[(v["step"],v["site"]) for v in log if v["event"] in ("advance","advance-followup")],
+            spares=sum(v["event"]=="sweep-spare" for v in log),
+            rejections=[v.get("reason") for v in log if v["event"] in ("sweep-cancel","sweep-rejected")],
+            deferred=[v["site"] for v in log if v["event"]=="postponed"],
+            checks=[v["compute_s"]*1000 for v in log if "compute_s" in v],
+            exhausted=actor.calls==cfg["per_arm"] and not done)
+
+
+def matrix(history,plan,renew=False):
+    if plan=="observations":
+        for bits in product((True,False),repeat=len(SITES)):
+            for enabled in (False,True):
+                for method in ("flexed","without-history"):
+                    yield trial(history,bits,enabled=enabled,method=method,sweep_renew=renew)
+    elif plan=="losses":
+        sites=SITES+tuple("D"+k[1:] for k in SITES)
+        for n in range(4):
+            for pattern in combinations_with_replacement(sites,n):
+                yield trial(history,missed=pattern,sweep_renew=renew)
+    elif plan=="concurrent":
+        for beh in ("follow","cancel","immediate","request-id","no-consent"):
+            for delay in (0.,.055):
+                yield trial(history,behavior=beh,delay=delay,sweep_renew=renew)
+        for loss in (("S1","S1","S1"),("S2","S3","S4"),("S1","S6","D2"),("D6","D5","D1")):
+            yield trial(history,missed=loss,delay=.055,sweep_renew=renew)
+
+
+if __name__=="__main__":
+    p=ArgumentParser()
+    p.add_argument("plan",choices=["observations","losses","concurrent"])
+    p.add_argument("--prior",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--renew",action="store_true")
+    args=p.parse_args()
+    if args.out.exists():
+        p.error("Existing results")
+    data=[]
+    errors=[]
+    try:
+        for row in matrix(read(args.prior),args.plan,args.renew):
+            data.append(row)
+    except Exception as exc:
+        errors.append(dict(type=type(exc).__name__,message=str(exc)))
+        raise
+    finally:
+        write(args.out,dict(scope="Scripted observations and feedback. No measured flight or model time.",
+                script=digest(Path(__file__)),renew=args.renew,inputs={str(p):digest(p) for p in [
+                    args.prior,DEVELOPMENT,Path(control.__file__),Path("research/flexed_v8/sweep.py"),
+                    Path("research/flexed_v8/sweep_runtime.py")]},rows=data,errors=errors))
+        print(len(data),"complete",sum(r["complete"] for r in data),"exhausted",sum(r["exhausted"] for r in data))

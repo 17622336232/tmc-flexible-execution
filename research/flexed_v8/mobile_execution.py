@@ -269,6 +269,11 @@ class Loop:
         self.held=None
         self.releases=[]
         self.step=0
+        self.sweep=None
+        self.sweep_return=None
+        self.front_repairs=[]
+        self.repair_front=None
+        self.current_geometry=None
 
     def release(self):
         if self.arrival_pair:
@@ -302,6 +307,10 @@ class Loop:
         self.cover=None
         pending,self.standby=self.standby,None
         self.ask_held=None
+        self.repair_front=None
+        if self.front_repairs:
+            from .sweep_runtime import release_front
+            return release_front(self)
         if self.retained:
             self.release_retained()
         self.ids.consider(self)
@@ -348,8 +357,21 @@ class Loop:
                     and one_by_one["motion"]<self.robot.motion_limit-self.robot.flight.motion):
                 # Only an equally complete witness can retire a prior booking.
                 pending=None
-        choice=pair_select(state,self.robot.costs,self.options,self.policy_method,recovery=pending,
-                          can_redirect=self.robot.intent.on_owed)
+        choice=None
+        if (self.options.get("sweep_pipeline") and not pending and not self.recovery_due and not self.releases
+                and self.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False):
+            from .sweep import applicable,propose
+            if applicable(state,self.options):
+                trial=propose(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
+                if trial["selected"]=="combine":
+                    choice=trial
+                else:
+                    precheck+=trial["compute_s"]
+                    self.robot.log("sweep-rejected",step=self.step+1,reason=trial["why"],
+                                   estimate=trial.get("value"),proof=trial["proof"])
+        if not choice:
+            choice=pair_select(state,self.robot.costs,self.options,self.policy_method,recovery=pending,
+                              can_redirect=self.robot.intent.on_owed)
         choice["compute_s"]+=precheck
         if choice["compute_s"]>self.options["compute_ms"]/1000.:
             choice.update(selected="single",why="calculation-limit")
@@ -361,6 +383,16 @@ class Loop:
                 or choice["proof"]["seconds"]>=self.robot.execution_deadline_monotonic-monotonic()
                 or choice["proof"]["motion"]>=self.robot.motion_limit-self.robot.flight.motion):
             return
+        if choice["proof"].get("mode")=="sweep":
+            from .sweep_runtime import Booking
+            self.sweep=Booking(self,state,choice["proof"])
+            from .sweep import figures
+            _,p,_,_,c=figures(self.options)
+            if (not self.sweep.valid(self)
+                    or choice["proof"]["seconds"]-p-c>=self.robot.execution_deadline_monotonic-monotonic()
+                    or not self.robot.single_leg(choice["target"])):
+                self.sweep.abandon(self,"first-spare-cost")
+                return
         self.collect_pair(choice,one,geometry,here)
 
     def collect_pair(self,choice,one,geometry,here):
@@ -419,7 +451,7 @@ class Loop:
         if self.held:
             item,self.held=self.held,None
             if self.robot.fresh() and item[0]["key"]==self.robot.active():
-                if self.ask_held:
+                if self.ask_held or self.repair_front:
                     self.represent=item
                 self.robot.log("adopt-exposure",exposure=item[0]["exposure"],site=item[0]["key"])
                 return item
@@ -707,9 +739,15 @@ class Loop:
         early=None
         transit=None
         saved=[]
+        rescue=None
         prompt=self.pair_prompt if paired else self.system
         if self.ids.active:
             data,images,prompt=self.ids.inputs(self,data,images)
+        if self.repair_front:
+            if self.repair_front["image_id"] not in shown_ids(data)[:-1] or paired or self.ids.active:
+                raise RuntimeError("Invalid historical attachment")
+            data=dict(data,pending_recheck=self.repair_front)
+            prompt+="\n先前的正面漏答，pending_recheck 指向同一工位的另一张实拍，请只用该图号补答该工位裂纹。末张是当前停留位置的已有图，未取得的字段请保留。仍要在此补答时选 record。"
         if self.ask_held:
             if self.ask_held["image_id"] not in shown_ids(data)[:-1] or paired:
                 raise ValueError("Retained original must be attached as history")
@@ -727,7 +765,26 @@ class Loop:
         def ask():
             with trace.measure("model_request",step,image_id=data["current_image_id"]):
                 return model.request(prompt,data,images)
-        if (self.ids.active and self.ids.book and self.options.get("pair_motion")
+        if self.repair_front:
+            reply=ask()
+        elif paired and self.sweep:
+            self.current_geometry=data["geometry"]
+            if self.sweep.before_question(self,paired):
+                model.dispatch_signal=signal
+                try:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        f=pool.submit(ask)
+                        while not f.done() and not signal.wait(.005):
+                            pass
+                        if signal.is_set() and not f.done():
+                            self.sweep.pending(self,f,signal,facts)
+                        reply=f.result()
+                finally:
+                    model.dispatch_signal=None
+            else:
+                self.sweep=None
+                reply=ask()
+        elif (self.ids.active and self.ids.book and self.options.get("pair_motion")
                 and offer and self.robot.fresh() and not self.ledger.conflict and not self.ledger.violations):
             from .pair_transit import candidate,settle
             model.dispatch_signal=signal
@@ -765,9 +822,31 @@ class Loop:
                             selection=overlap(state,paired,self.options,unanswered=debt,
                                               committed=bool((self.cover or {}).get("committed")))
                         else:
-                            permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
-                            selection=select(state,self.robot.costs,self.options,self.policy_method,
-                                             can_defer=permission)
+                            if self.sweep_return==offer and prior.on_owed and not self.recovery_due:
+                                from .sweep import return_option
+                                rescue=return_option(state,self.options,self.protected)
+                            if rescue:
+                                from .sweep_runtime import hold_before_transfer
+                                selection=rescue
+                                key=data["current_image_id"]
+                                import json
+                                meta=json.loads((self.root/(key+".json")).read_text())
+                                current=({**meta,"data":images[-1]["data"]},data["geometry"])
+                                saved=hold_before_transfer(self,state,rescue,f,current)
+                                if saved is None:
+                                    selection=dict(rescue,selected="wait")
+                                    saved=[]
+                                elif not f.done():
+                                    # The server ran during the paid spare
+                                    # shutters. Those seconds are already
+                                    # included in this return-stage bound.
+                                    spent=min(self.options["service_bound"],monotonic()-signal.sent_at)
+                                    selection=dict(rescue,proof=dict(rescue["proof"],
+                                                   seconds=rescue["proof"]["seconds"]-spent))
+                            else:
+                                permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
+                                selection=select(state,self.robot.costs,self.options,self.policy_method,
+                                                 can_defer=permission)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if selection["selected"]!="wait" and not f.done() and self.robot.fresh():
@@ -776,7 +855,8 @@ class Loop:
                             # receipt arriving during travel cannot predate it.
                             if ((k.startswith("S") or facts.get(shell(k)) is True)
                                     and self.robot.single_leg(k) and not f.done()):
-                                saved=self.before_departure(state,k,f)
+                                if not rescue:
+                                    saved=self.before_departure(state,k,f)
                                 proof=selection.get("proof",{})
                                 # Recheck the release, resources and order just before
                                 # committing. A fast return still follows normal processing.
@@ -800,7 +880,8 @@ class Loop:
                                 # A direct-only map can require the already observed
                                 # front of the same bay before its authorized D pose.
                                 # Both directions have been charged independently.
-                                saved=self.before_departure(state,k,f)
+                                if not rescue:
+                                    saved=self.before_departure(state,k,f)
                                 if saved is not None:
                                     moved=self.adjacent_detail(state,k,selection,f,signal)
                                     if moved=="arrived":
@@ -833,6 +914,15 @@ class Loop:
                     self.held=self.represent
                 return reply,dict(ok=True,note="仅记录实际给出的证据，仍欠的字段保持未完成。",**self.robot.snapshot())
             self.retained=[]
+        if (rescue and not early and saved and self.robot.active()==at and at not in self.ledger.facts
+                and isinstance(reply,dict) and (reply.get("action") or {}).get("type")=="record"
+                and not reply.get("report") and self.robot.fresh() and self.ledger.offer==offer
+                and not self.ledger.violations and not self.ledger.conflict):
+            # Re-present only a separate, unasked exposure at this same pose.
+            self.held=saved[0]
+            self.protected=max(0,self.protected-1)
+            self.robot.log("sweep-local-repair",step=step,site=at,exposure=saved[0][0]["exposure"])
+            return reply,dict(ok=True,note="保留本工位另一次实际曝光补查。",**self.robot.snapshot())
         if early and at.startswith("D") and at not in self.ledger.facts and isinstance(reply,dict):
             action=reply.get("action") or {}
             next_goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
@@ -865,6 +955,19 @@ class Loop:
         fb=None
         action=reply["action"]
         goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
+        if self.repair_front:
+            if self.repair_front["station"] not in self.ledger.facts:
+                self.protected=max(0,self.protected-1)
+            if (action["type"]=="record" and not reply.get("report") and self.front_repairs
+                    and self.ledger.offer==offer and self.robot.fresh() and not self.ledger.conflict
+                    and not self.ledger.violations):
+                self.held=self.represent
+                return reply,dict(ok=True,note="保留其余未决项。",**self.robot.snapshot())
+            self.front_repairs=[]
+        if paired and self.sweep:
+            fb=self.sweep.answer(self,reply,prior,goal)
+            if fb:
+                return reply,fb
         if (paired and self.cover and self.robot.fresh() and self.ledger.offer==offer
                 and not self.ledger.conflict and not self.ledger.violations and not reply.get("report")):
             # Both answers can be positive. Even a complete reply does

@@ -248,7 +248,7 @@ def score(folder,cfg):
     # An early leg is only adopted when its own exposure has a later
     # evidenced judgment, and the exact source survived final delivery.
     used=[]
-    advances=[r for r in timeline if r["event"]=="advance"]
+    advances=[r for r in timeline if r["event"] in ("advance","advance-followup")]
     for r in advances:
         picked=evidence.get(r["site"])
         span=next((q for q in services if q[3]==r["step"]),None)
@@ -272,4 +272,4 @@ def score(folder,cfg):
                 eligible=len(decisions),advances=len(advances),adopted=used,evidence=evidence,
                 postponements=sum(e["event"]=="postponed" for e in timeline),
                 choices=dict(Counter(q["selected"] for q in decisions)),
-                compute_s=sum(q["compute_s"] for q in timeline if q["event"] in ("selection","arrival-choice","survey-choice","transit-choice","return-protection","detail-choice","id-leg-choice")),**metrics(spans))
+                compute_s=sum(q["compute_s"] for q in timeline if q["event"] in ("selection","arrival-choice","survey-choice","transit-choice","return-protection","detail-choice","id-leg-choice","sweep-renew","sweep-reprice")),**metrics(spans))

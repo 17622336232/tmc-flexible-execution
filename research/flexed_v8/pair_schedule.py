@@ -98,7 +98,7 @@ def estimate(s,costs,opt):
         return dict(reason="unsupported-pair")
     ordinary=defaultdict(list)
     excluded=0
-    dropped=0
+    dropped=deadlines=0
     for r in service:
         if r["role"]!="S" or r["n"]!=s.images:
             continue
@@ -106,6 +106,12 @@ def estimate(s,costs,opt):
             # Settled no-response disconnect. Do not price it as a fast
             # successful read or create an incentive to combine jobs.
             dropped+=1
+            continue
+        if (opt.get("count_deadlines") and r["status"]=="timeout"
+                and r["outcome"] is None and 44.5<=r["duration"]<=45.5):
+            # The same dispatch outage is charged to both schedules. Do not
+            # let an interrupted single turn make merging look faster.
+            deadlines+=1
             continue
         if r["status"]!="complete":
             return dict(reason="uncertain-single")
@@ -158,14 +164,14 @@ def estimate(s,costs,opt):
     # proposal. An unmeasured semantic error is not guaranteed impossible.
     failures=sum(not v["ok"] for v in static)/len(static)
     single=[r for r in service if r["role"]=="S" and r["n"]==s.images]
-    outage=max(outage,dropped/len(single))
-    per_call=sum(r["status"] not in ("complete","network_error") for r in single)/len(single)
+    outage=max(outage,(dropped+deadlines)/len(single))
+    per_call=(sum(r["status"] not in ("complete","network_error") for r in single)-deadlines)/len(single)
     change=(1-outage)*(failures-(1-(1-per_call)**2))
     return dict(reason="matched",gain_s=gross*(1-outage)-overhead,
                 group_floor=min(single_prices),pair_upper=max(paired),legs=[t1,t2],
                 joint_support=len(static),distinct_sources=len(visible),blocks=len(ordinary),
                 ordinary_support=sum(map(len,ordinary.values())),different_reader=excluded,
-                probability_shared_outage=outage,disconnected=dropped,risk_delta=change,
+                probability_shared_outage=outage,disconnected=dropped,deadlines=deadlines,risk_delta=change,
                 assumption="Same outage shock. Recoverable omissions budgeted separately.")
 
 

@@ -1,0 +1,322 @@
+"""Run the two-front sequence inside the normal GPT decision pipeline.
+
+The next leg can cross the response time. The next request never can.
+No candidate derives a D release from a camera observation alone.
+"""
+from hashlib import sha256
+from time import monotonic,perf_counter
+
+from .arrival import matches
+from .mobile import shell
+from .sweep import figures,paid
+
+
+def stable(loop,order):
+    r=loop.robot
+    return (r.fresh() and not loop.ledger.violations and not loop.ledger.conflict
+            and r.scene["catalog"]["scene_conditions"].get("dynamic") is False
+            and loop.ledger.offer==order and r.intent.on_owed)
+
+
+def spare(loop,item):
+    """A second, genuinely distinct exposure while still at its origin."""
+    r=loop.robot
+    initial=item[0]
+    if r.active()!=initial["key"] or not r.fresh() or initial["epoch"]!=r.epoch:
+        raise RuntimeError("Stale camera state")
+    sample=r.observe()
+    photo=sample[0]
+    if (photo["received"]<photo["camera_begin"] or photo["camera_begin"]<=initial["received"]
+            or photo["ros_stamp"]<=max(photo["after"],initial["ros_stamp"])
+            or photo["exposure"]==initial["exposure"] or photo["key"]!=initial["key"]
+            or photo["epoch"]!=r.epoch or sha256(photo["data"]).hexdigest()!=photo["sha256"]
+            or not matches(photo,r.flight.goals[photo["key"]])):
+        raise RuntimeError("No distinct lawful exposure")
+    r.log("sweep-spare",step=loop.step,site=photo["key"],original=initial["exposure"],
+          exposure=photo["exposure"])
+    return sample
+
+
+class Booking:
+    def __init__(self,loop,state,proof):
+        self.start=state
+        self.proof=proof
+        self.groups=tuple(tuple(v) for v in proof["packets"])
+        self.i=0
+        self.staged=[]
+        self.backup={}
+        self.lost=[]
+        self.opened=0.
+        self.cancelled=None
+        self.plain=None
+        self.backup[state.at]=spare(loop,loop.held)
+
+    def valid(self,loop):
+        return not self.cancelled and stable(loop,self.start.order)
+
+    def bound(self,loop,pending):
+        r=loop.robot
+        return paid(self.start,loop.options,self.proof,packet=self.i,now=r.execution_deadline_monotonic-monotonic(),
+                    left=r.motion_limit-r.flight.motion,slots=loop.model.request_budget.limit-loop.model.calls,
+                    pending=pending,ready=len(self.staged))
+
+    def notice(self,loop,why):
+        loop.robot.log("sweep-cancel",step=loop.step,packet=self.i,reason=why)
+        self.cancelled=why
+
+    def renew(self,loop):
+        """Use actual slack to avoid future spare shots, never past failures."""
+        from .mobile import State
+        from .survey_reserve import reserve
+        if self.lost or self.plain or not self.i or not loop.options.get("sweep_renew"):
+            return
+        start=perf_counter()
+        r=loop.robot
+        # The two frames already exist. Charge the imminent request by
+        # deducting its slot, granting no elapsed service time.
+        s=State(self.start.order,loop.ledger.facts,r.active(),0.,r.execution_deadline_monotonic-monotonic(),
+                loop.model.request_budget.limit-loop.model.calls-1,3,r.motion_limit-r.flight.motion)
+        other=reserve(s,loop.options,sent=True,committed=True)
+        dt=perf_counter()-start
+        changed=False
+        if (other["ok"] and dt<=loop.options["compute_ms"]/1000.
+                and other["seconds"]<r.execution_deadline_monotonic-monotonic()
+                and other["motion"]<r.motion_limit-r.flight.motion and self.valid(loop)):
+            self.plain=other
+            loop.protected=3
+            changed=True
+        r.log("sweep-reprice",step=loop.step,compute_s=dt,proof=other,changed=changed)
+
+    def before_question(self,loop,shown):
+        if (self.valid(loop) and tuple(shown[:2])==self.groups[self.i] and not self.staged
+                and self.bound(loop,False)["ok"] and loop.robot.active()==shown[1]):
+            self.renew(loop)
+            self.opened=monotonic()
+            return True
+        self.notice(loop,"changed-before-send")
+        return False
+
+    def following(self):
+        return self.groups[self.i+1] if self.i+1<len(self.groups) else ()
+
+    def pending(self,loop,future,signal,facts):
+        """Act only against the definite, pre-dispatch offer and station list."""
+        t0=perf_counter()
+        r=loop.robot
+        group=self.groups[self.i]
+        following=self.following()
+        proof=self.bound(loop,True)
+        may=self.valid(loop) and proof["ok"] and facts==loop.ledger.facts
+        if self.plain and self.plain["seconds"]>=r.execution_deadline_monotonic-monotonic():
+            # A prolonged preparation can invalidate the newer bound.
+            if self.groups[self.i][0] in self.backup and not self.lost:
+                self.plain=None
+            else:
+                self.notice(loop,"late-setup")
+                may=False
+        elapsed=perf_counter()-t0
+        if elapsed>loop.options["compute_ms"]/1000.:
+            may=False
+        r.log("selection",step=loop.step,method=loop.method,at=group[1],pending=list(self.start.order),
+              selected="defer" if may and following else "wait",proof=proof,
+              age=monotonic()-signal.sent_at,target=following[0] if following else None,
+              compute_s=elapsed,why="scheduled-sweep" if may else proof["why"],
+              preparation_s=signal.sent_at-self.opened)
+        if not may:
+            if not future.done() and not proof["ok"]:
+                self.notice(loop,"dispatch-"+proof["why"])
+            return
+        def live():
+            return (not future.done() and self.valid(loop) and loop.ledger.facts==facts
+                    and not loop.ledger.violations and not future.done())
+        if not live():
+            return
+        if not self.plain:
+            self.backup[group[1]]=spare(loop,loop.pair[2:])
+        for i,site in enumerate(following):
+            if not live():
+                break
+            if (site in facts or not r.single_leg(site) or not loop.ledger.permits(site)
+                    or not live()):
+                break
+            if i and not self.plain and following[0] not in self.backup:
+                self.backup[following[0]]=spare(loop,self.staged[0])
+            if not live():
+                break
+            if monotonic()-signal.sent_at>=loop.options["service_bound"]:
+                break
+            origin=r.active()
+            if origin!=(group[1] if i==0 else following[0]) or not live():
+                break
+            r.log("advance" if i==0 else "advance-followup",step=loop.step,origin=origin,
+                  site=site,selected="defer",sent=signal.sent_at)
+            r.move(site,single=True)
+            self.staged.append(r.observe())
+
+    def abandon(self,loop,reason):
+        """Do not represent a discarded historical camera as a current one."""
+        self.notice(loop,reason)
+        r=loop.robot
+        for obs,g in self.staged:
+            r.log("sweep-unused",step=loop.step,site=obs["key"],exposure=obs["exposure"])
+        self.staged=[]
+        loop.sweep=None
+
+    def answer(self,loop,reply,before,goal):
+        """Return feedback only when a real continuation has been taken."""
+        r=loop.robot
+        action=reply.get("action") or {}
+        group=self.groups[self.i]
+        following=self.following()
+        self.lost.extend(k for k in group if k not in loop.ledger.facts)
+        if (not self.valid(loop) or not before.on_owed or reply.get("report") or
+                action.get("immediate") is True or len(self.lost)>3 or
+                any(k in loop.ledger.facts for k in following)):
+            self.abandon(loop,"changed-permission")
+            return None
+        if self.lost and self.plain:
+            r.log("sweep-revisit-required",step=loop.step,due=list(self.lost))
+        if not self.plain and group[1] in self.lost and group[1] not in self.backup:
+            # Very fast response. The current actual pose must still match.
+            if r.active()!=group[1]:
+                self.abandon(loop,"missing-reserve")
+                return None
+            self.backup[group[1]]=spare(loop,loop.pair[2:])
+        if not following:
+            loop.sweep=None
+            loop.protected=3-len(self.lost)
+            loop.sweep_return=self.start.order
+            if not self.lost:
+                r.log("sweep-complete",step=loop.step,remaining=[v.name for v in loop.ledger.outstanding])
+                return None
+            # Explicit reinspection, a plan change and return instructions
+            # are never converted into a reading of archived data.
+            if action.get("type")=="record" and all(k in self.backup for k in self.lost):
+                loop.front_repairs=[self.backup[k] for k in self.lost]
+                loop.held=(loop.pair[2],loop.current_geometry)
+                return dict(ok=True,note="尚欠正面判读。请按实际备用照片逐项确认。",**r.snapshot())
+            if action.get("type")=="record" and self.plain:
+                # On a record-only response, the next outstanding survey
+                # remains in the offered work. Revisit it physically.
+                pending=next(k for k in reversed(self.start.order) if k in self.lost)
+                if r.active()!=pending:
+                    r.move(pending)
+                r.log("sweep-revisit",step=loop.step,site=pending)
+                return dict(ok=True,note="正面仍欠判读，已回到尚欠工位重新取证。",**r.snapshot())
+            return None
+        deferred=(goal and goal.startswith("D") and shell(goal) in loop.ledger.facts
+                  and loop.ledger.permits(goal) and goal not in loop.ledger.facts and self.staged)
+        if not (goal==following[0] or goal==following[1] and self.staged
+                or action.get("type")=="record" or deferred):
+            self.abandon(loop,"new-controller-order")
+            return None
+        if deferred:
+            r.log("postponed",step=loop.step,site=goal,now=r.active(),reason="confirmed-forward-sweep",
+                  exposure=self.staged[0][0]["exposure"])
+        self.i+=1
+        self.prepare(loop)
+        if self.cancelled:
+            return None
+        return dict(ok=not bool(deferred),note="延后已放行的读号，仍欠该次近拍。" if deferred else
+                     "按原检查计划已到达下一组正面。",**r.snapshot())
+
+    def prepare(self,loop):
+        """Complete any part of the next pair that the response overtook."""
+        r=loop.robot
+        group=self.groups[self.i]
+        m,p,a,h,c=figures(loop.options)
+        t0=perf_counter()
+        check=paid(self.start,loop.options,self.proof,packet=self.i,now=r.execution_deadline_monotonic-monotonic(),
+                   left=r.motion_limit-r.flight.motion,slots=loop.model.request_budget.limit-loop.model.calls)
+        missing=2-len(self.staged)
+        check["motion"]+=m*missing
+        check["seconds"]+=(p+c)*int(not self.plain and group[0] not in self.backup)+(m+p+c)*missing
+        check["ok"]=(check["ok"] and check["seconds"]<r.execution_deadline_monotonic-monotonic()
+                     and check["motion"]<r.motion_limit-r.flight.motion)
+        if not check["ok"] or not self.valid(loop):
+            self.abandon(loop,"unfunded-next-packet")
+            return
+        decision=perf_counter()-t0
+        r.log("sweep-renew",step=loop.step+1,packet=self.i,carried=len(self.staged),proof=check,
+              compute_s=decision)
+        while len(self.staged)<2:
+            site=group[len(self.staged)]
+            if (not self.valid(loop) or not r.single_leg(site) or site in loop.ledger.facts):
+                self.abandon(loop,"no-next-leg")
+                return
+            if self.staged and not self.plain and group[0] not in self.backup:
+                self.backup[group[0]]=spare(loop,self.staged[0])
+            if not self.valid(loop):
+                self.abandon(loop,"changed-before-move")
+                return
+            r.move(site,single=True)
+            self.staged.append(r.observe())
+        first,last=self.staged
+        if (first[0]["key"]!=group[0] or last[0]["key"]!=group[1] or r.active()!=group[1]
+                or first[0]["received"]>=last[0]["camera_begin"] or loop.releases or loop.held
+                or not self.valid(loop)):
+            raise RuntimeError("Broken sequence of survey exposures")
+        # Publication in the native observation archive comes after the
+        # receipt. The two real shutter times remain their original times.
+        loop.held=first
+        loop.archive()
+        first_id=loop.releases[-1]["image_id"]
+        loop.held=last
+        nxt=self.following()
+        loop.pair=(dict(first[0],image_id=first_id),first[1],last[0],group+(nxt[0] if nxt else None,))
+        loop.arrival_pair=dict(facts=loop.ledger.facts,intent=r.intent,calls=loop.model.calls)
+        r.log("sweep-ready",step=loop.step+1,packet=self.i,group=group,source=first_id,
+              exposures=[v[0]["exposure"] for v in self.staged])
+        self.staged=[]
+        if self.plain:
+            # The previous rebooking charged an entire stage. Keep
+            # unanswered prior fields in its replacement reserve.
+            from .mobile import State
+            from .survey_reserve import reserve
+            prior=State(self.start.order,loop.ledger.facts,r.active(),0.,
+                        r.execution_deadline_monotonic-monotonic(),
+                        loop.model.request_budget.limit-loop.model.calls-1,3,r.motion_limit-r.flight.motion)
+            t=perf_counter()
+            renewed=reserve(prior,loop.options,unanswered=tuple(self.lost),sent=True,committed=True)
+            duration=perf_counter()-t
+            self.plain=renewed
+            r.log("sweep-reprice",step=loop.step+1,compute_s=duration,proof=renewed,changed=renewed["ok"])
+            if not renewed["ok"]:
+                self.notice(loop,"late-rebooking")
+
+
+def release_front(loop):
+    r=loop.robot
+    backup=loop.front_repairs.pop(0)
+    obs=backup[0]
+    k=obs["key"]
+    if (not loop.held or not stable(loop,loop.ledger.offer) or not loop.ledger.offer
+            or k not in loop.ledger.offer or k in loop.ledger.facts or obs["epoch"]!=r.epoch
+            or not r.fresh() or not matches(obs,r.flight.goals[k])
+            or sha256(obs["data"]).hexdigest()!=obs["sha256"] or loop.releases
+            or obs["ros_stamp"]<=obs["after"]):
+        raise RuntimeError("Invalid supplemental camera source")
+    here=loop.held
+    loop.held=backup
+    loop.archive()
+    loop.held=here
+    loop.repair_front=dict(station=k,image_id=loop.releases[-1]["image_id"],field="cracked")
+    r.log("sweep-repair",step=loop.step+1,site=k,exposure=obs["exposure"],
+          image_id=loop.repair_front["image_id"])
+    items,loop.releases=loop.releases,[]
+    return items
+def hold_before_transfer(loop,state,decision,task,current):
+    """Keep distinct spare exposures at a stationary paid repair or before flight."""
+    r=loop.robot
+    saved=[]
+    condition=decision["proof"]
+    if (not stable(loop,state.order) or condition["repair"]!=loop.protected or
+            not loop.ledger.permits(state.at)):
+        return None
+    for _ in range(condition["repair"]):
+        if (task.done() or not stable(loop,state.order) or r.active()!=state.at
+                or state.facts!=loop.ledger.facts or not loop.ledger.permits(state.at)):
+            break
+        initial=saved[-1] if saved else current
+        saved.append(spare(loop,initial))
+    return saved
