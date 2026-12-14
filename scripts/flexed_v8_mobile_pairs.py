@@ -100,17 +100,17 @@ def registration():
              max_sends=len(SLOTS))
 
 
-def verify_registration(frozen):
-    if frozen["source"]!=digest(TRIAL/"digests.json"):
+def verify_registration(frozen,root=ROOT):
+    if root==ROOT and frozen["source"]!=digest(TRIAL/"digests.json"):
         raise ValueError("Changed raw archive")
     for pair in frozen["order"]:
-        case=ROOT/pair
+        case=root/pair
         if not case.exists():
             break
         rows=lines(case/"model_calls.jsonl")
         sends=lines(case/"sends.jsonl")
         if (not (case/"digests.json").is_file() or len(rows)!=1 or len(sends)!=1 or
-                read(case/"start.json")["registration"]!=digest(ROOT/"registration.json")):
+                read(case/"start.json")["registration"]!=digest(root/"registration.json")):
             raise ValueError("Unsettled call. No retry.")
         check_attempts(sends,rows,1)
         for k,v in read(case/"digests.json").items():
@@ -118,26 +118,30 @@ def verify_registration(frozen):
                 raise ValueError("Fixed receipt changed")
         r=rows[0]
         spec=frozen["inputs"][pair]
+        if root!=ROOT and spec["source"]!=digest(BASE/pair/"flexed"/"digests.json"):
+            raise ValueError("Changed source archive")
         if (r["instructions_sha256"],r["input"],r["image_sha256"])!=(spec["prompt"],spec["payload"],spec["images"]):
             raise ValueError("Input mismatch")
         yield pair,r
 
 
-def assess(frozen):
+def assess(frozen,root=ROOT):
     # Controller, dispatch and all input bindings are frozen before labels
     # are read. No label, crop, object mask or evaluation result is relayed.
     from research.flexed_v8.mobile_referee import single_record
-    complete=list(verify_registration(frozen))
+    complete=list(verify_registration(frozen,root))
     if not complete:
         raise ValueError("No sealed position")
-    for file in ("masks.json","simulation/private/truth.json"):
-        if digest(TRIAL/file)!=read(TRIAL/"digests.json")[file]:
-            raise ValueError("Changed independent labels or geometry")
-    masks=read(TRIAL/"masks.json")
-    devices=read(TRIAL/"simulation/private/truth.json")["devices"]
-    targets={"S%d"%(i+1):v["cracked"] for i,v in enumerate(devices)}
     results=[]
     for pair,r in complete:
+        trial=TRIAL if root==ROOT else BASE/pair/"flexed"
+        count=2 if root==ROOT else 3
+        for file in ("masks.json","simulation/private/truth.json"):
+            if digest(trial/file)!=read(trial/"digests.json")[file]:
+                raise ValueError("Changed independent labels or geometry")
+        masks=read(trial/"masks.json")
+        devices=read(trial/"simulation/private/truth.json")["devices"]
+        targets={"S%d"%(i+1):v["cracked"] for i,v in enumerate(devices)}
         output=r.get("output") or {}
         requested={v["station"]:v["image_id"] for v in r["input"]["pending_surveys"]}
         entries=output.get("records") or []
@@ -148,24 +152,24 @@ def assess(frozen):
             view_ok=masks[pic]["valid"] and masks[pic]["site"]==site
             valid+=int(view_ok and len(matching)==1 and matching[0][1] is targets[site] and matching[0][2]==pic)
         action=(output.get("action") or {}).get("type")
-        ok=(valid==2 and len(evidence)==2 and not r.get("error") and not output.get("report")
+        ok=(valid==count and len(requested)==count and len(evidence)==count and not r.get("error") and not output.get("report")
             and action in ("record","move","observe"))
         results.append(dict(pair=pair,valid=valid,strict=ok,action=action,
                   error=(r.get("error") or {}).get("code"),sent=1,
                   elapsed=r["return_monotonic_seconds"]-r["dispatched_monotonic_seconds"]))
-    if len(list(ROOT.glob("*/sends.jsonl")))!=len(complete):
+    if len(list(root.glob("*/sends.jsonl")))!=len(complete):
         raise ValueError("Unsettled or noncontiguous metering")
     return results
 
 
-def issue(frozen):
-    if frozen!=registration() or (ROOT/"summary.json").exists() or any((ROOT/k).exists() for k in SLOTS):
+def issue(frozen,root=ROOT,register=registration,source=binding):
+    if frozen!=register() or (root/"summary.json").exists() or any((root/k).exists() for k in frozen["order"]):
         raise ValueError("Registration mismatch or already started. No repeat.")
     for key in frozen["order"]:
-        prompt,data,images=binding(key)
-        office=ROOT/key
+        prompt,data,images=source(key)
+        office=root/key
         office.mkdir()
-        write(office/"start.json",dict(registration=digest(ROOT/"registration.json")))
+        write(office/"start.json",dict(registration=digest(root/"registration.json")))
         try:
             client(office,CONFIG).request(prompt,data,images)
         except Exception as exc:

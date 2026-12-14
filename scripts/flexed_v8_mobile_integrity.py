@@ -424,9 +424,9 @@ def timing_and_adoption(ep,cfg,g):
             pay=continued[step]
             groups=picked["proof"]["packets"]
             source=receipts[first_step-1]
-            if (began or not pay["proof"]["ok"] or not 0<=pay["carried"]<=2
+            if (began or not pay["proof"]["ok"] or not 0<=pay["carried"]<=len(staged["group"])
                     or pay["packet"]!=staged["packet"] or not pay["t"]<=staged["t"]<=ev["t"]
-                    or picked["proof"].get("mode")!="sweep"
+                    or picked["proof"].get("mode") not in ("sweep","variable-fronts")
                     or staged["exposures"]!=ev["exposures"]
                     or [k for k in source["offer"] if k in source["remaining"]]!=[k for pair in groups for k in pair]
                     or set(picked["proof"].get("owed",[]))!={k for k in source["remaining"] if k.startswith("D")}
@@ -445,25 +445,33 @@ def timing_and_adoption(ep,cfg,g):
         ids=[row["image_id"] for row in ev["fields"]]
         prev=receipts[step-1]
         if staged:
+            release=step-1 if staged["packet"]==0 else step-2
             if (prev["t"]>pay["t"] or prev["offer"]!=source["offer"]
                     or staged["group"]!=targets or staged["source"]!=ids[0]
-                    or set(targets)-set(receipts[step-2]["remaining"])
-                    or not any(v["event"]=="work-update" and v["call"]==step-2
+                    or set(targets)-set(receipts[release]["remaining"])
+                    or not any(v["event"]=="work-update" and v["call"]==release
                                and v.get("on_owed") for v in journal)):
                 raise ValueError("Invalid pending survey renewal")
         elif (prev["t"]>picked["t"] or picked["t"]>began["t"] or began["t"]>ev["t"]
               or targets!=[began["origin"],began["site"]]):
             raise ValueError("Undocumented collection")
-        if (ev["t"]>t or q["input"].get("pending_surveys")!=ev["fields"] or len(set(ids))!=2
+        if (ev["t"]>t or q["input"].get("pending_surveys")!=ev["fields"]
+                or len(set(ids))!=len(ids) or len(set(targets))!=len(ids)
+                or len(ids) not in (2,3) or (len(ids)==3 and (not staged or picked["proof"].get("mode")!="variable-fronts"))
                 or set(targets)-set(prev["remaining"]) or set(targets)-set(prev["offer"])):
             raise ValueError("Undocumented deferred request")
         photos=[read(ep/"private/robot"/(pic+".json")) for pic in ids]
         if staged:
             if (photos[0]["camera_begin"]<timings[step-1][0]
-                    or photos[0]["received"]>=photos[1]["camera_begin"]
-                    or photos[1]["received"]>staged["t"]):
+                    or any(x["received"]>=y["camera_begin"] for x,y in zip(photos,photos[1:]))
+                    or photos[-1]["received"]>staged["t"]):
                 raise ValueError("Reversed staged camera order")
             for j,item in enumerate(photos):
+                if staged["packet"]==0 and j==0:
+                    if (pay["carried"]!=1 or item["received"]>picked["t"] or picked["t"]>pay["t"]
+                        or item["exposure"]!=picked["first"] or picked["proof"].get("mode")!="variable-fronts"):
+                        raise ValueError("Unknown initial exposure")
+                    continue
                 if j<pay["carried"]:
                     early=[v for v in actions if v["step"]==step-1 and v["site"]==item["key"]]
                     if len(early)!=1 or early[0]["t"]>item["camera_begin"] or item["received"]>pay["t"]:
@@ -472,8 +480,9 @@ def timing_and_adoption(ep,cfg,g):
                     raise ValueError("Unreported early photo")
         elif photos[0]["received"]>picked["t"] or photos[1]["camera_begin"]<began["t"]:
             raise ValueError("Unsupported ordinary collection")
-        if (photos[1]["received"]>t or [m["exposure"] for m in photos]!=ev["exposures"]
-                or [m["key"] for m in photos]!=targets or any(m["sha256"] not in q["image_sha256"] for m in photos)):
+        if (photos[-1]["received"]>t or [m["exposure"] for m in photos]!=ev["exposures"]
+                or [m["key"] for m in photos]!=targets or [m["sha256"] for m in photos]!=q["image_sha256"][-len(ids):]
+                or [r["image_id"] for r in q["input"]["recent_images"]][1:]+[q["input"]["current_image_id"]]!=ids):
             raise ValueError("Synthetic or chronologically invalid pair")
         accepted=receipts_pending.get(step,{}).get("accepted",[])
         issued=[k for k in targets if k in receipts.get(step,{}).get("accepted",[])]
@@ -484,8 +493,8 @@ def timing_and_adoption(ep,cfg,g):
         if any(x not in issued for x in cited):
             raise ValueError("Unreported fact credited")
         paired.append(dict(step=step,fields=targets,answered=issued,in_report=cited,
-               both_delivered=len(cited)==2 and g["strict"],seconds=z-t,first_from_advance=photos[0]["exposure"] in adopted,
-               second_in_preparation=photos[1]["received"]<=t,time_before_send_s=t-(pay["t"] if staged else picked["t"]),
+               both_delivered=len(cited)==len(ids)==2 and g["strict"],all_delivered=len(cited)==len(ids) and g["strict"],seconds=z-t,first_from_advance=photos[0]["exposure"] in adopted,
+               second_in_preparation=photos[1]["received"]<=t,exposure_count=len(photos),time_before_send_s=t-(pay["t"] if staged else picked["t"]),
                forecast=None if staged else picked.get("value",{}).get("gain_s"),status=(q.get("error") or {}).get("code","complete")))
     details=[]
     for ev in journal:

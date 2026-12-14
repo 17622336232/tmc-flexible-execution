@@ -135,6 +135,10 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             questions=actor.issued,held=actor.repairs,
             advances=[(v["step"],v["site"]) for v in log if v["event"] in ("advance","advance-followup")],
             transfers=[v for v in log if v["event"].startswith("survey-transfer-")],
+            opened=[v["group"] for v in log if v["event"]=="sweep-ready"],
+            renewed=[(v["packet"],v["carried"],v["proof"]["ok"]) for v in log if v["event"]=="sweep-renew"],
+            priced=[v["proof"]["packets"] for v in log if v["event"]=="survey-choice"
+                and v["selected"]=="combine" and v["proof"].get("mode")=="variable-fronts"],
             spares=sum(v["event"]=="sweep-spare" for v in log),
             rejections=[v.get("reason") for v in log if v["event"] in ("sweep-cancel","sweep-rejected")],
             deferred=[v["site"] for v in log if v["event"]=="postponed"],
@@ -142,7 +146,42 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             exhausted=actor.calls==cfg["per_arm"] and not done)
 
 
+def width_matrix(history,forms=((1,2,3),(1,3,2),(3,3),(2,2,2))):
+    """Force only the first legal choice to check all subsequent actions.
+
+    These controls exercise scheduling and the real evidence loop. They do
+    not evaluate autonomous selection or claim observed model accuracy.
+    """
+    from research.flexed_v8 import frontier_batches
+    original=frontier_batches.catalogue
+    for form in forms:
+        def eligible(s,opt):
+            return [q for q in original(s,opt) if tuple(map(len,q["packets"]))==form]
+        with patch.object(frontier_batches,"catalogue",eligible):
+            def single(**kw):
+                r=trial(history,method="without-history",enabled=True,flexible_width=True,
+                        pair_details=False,compute_ms=125,**kw)
+                r["forced"]=form
+                r["used"]=bool(r["priced"] and tuple(map(len,r["opened"]))==form)
+                return r
+            for bits in product((True,False),repeat=6):
+                yield single(bits=bits)
+            for n in range(1,4):
+                for omitted in combinations_with_replacement(SITES+tuple("D"+k[1:] for k in SITES),n):
+                    yield single(missed=omitted)
+            for behavior in ("follow","cancel","immediate","request-id","no-consent"):
+                yield single(behavior=behavior,delay=.06)
+            for hidden in (("S1","S2","S3"),("S3","S3","S3"),("S3","S6","D2")):
+                yield single(missed=hidden,delay=.06)
+
+
 def matrix(history,plan,renew=False):
+    if plan=="pair-control":
+        yield from width_matrix(history,((2,2,2),))
+        return
+    if plan=="width":
+        yield from width_matrix(history)
+        return
     if plan=="observations":
         for bits in product((True,False),repeat=len(SITES)):
             for enabled in (False,True):
@@ -163,7 +202,7 @@ def matrix(history,plan,renew=False):
 
 if __name__=="__main__":
     p=ArgumentParser()
-    p.add_argument("plan",choices=["observations","losses","concurrent"])
+    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control"])
     p.add_argument("--prior",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--renew",action="store_true")
@@ -182,5 +221,5 @@ if __name__=="__main__":
         write(args.out,dict(scope="Scripted observations and feedback. No measured flight or model time.",
                 script=digest(Path(__file__)),renew=args.renew,inputs={str(p):digest(p) for p in [
                     args.prior,DEVELOPMENT,Path(control.__file__),Path("research/flexed_v8/sweep.py"),
-                    Path("research/flexed_v8/sweep_runtime.py")]},rows=data,errors=errors))
+                    Path("research/flexed_v8/sweep_runtime.py"),Path("research/flexed_v8/frontier_batches.py")]},rows=data,errors=errors))
         print(len(data),"complete",sum(r["complete"] for r in data),"exhausted",sum(r["exhausted"] for r in data))

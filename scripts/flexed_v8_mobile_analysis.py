@@ -180,7 +180,7 @@ def paired_history(rows,counts):
     tables=[]
     for length in sorted(set(counts.values())):
         same=[local for group,local in groups.items() if counts[group]==length and "flexed" in local]
-        for ref in ("original","common","typefly","srdrone","prefetch","without-history","without-merge","without-transit","without-detail-merge"):
+        for ref in ("original","common","typefly","srdrone","prefetch","without-history","without-merge","without-transit","without-detail-merge","without-sweep","without-variable"):
             pairs=[(d["flexed"],d[ref]) for d in same if ref in d]
             if not pairs:
                 continue

@@ -38,6 +38,10 @@ def spare(loop,item):
 
 
 class Booking:
+    variable=False
+
+    def current(self,loop):
+        return loop.pair[2],loop.current_geometry
     def __init__(self,loop,state,proof):
         self.start=state
         self.proof=proof
@@ -120,7 +124,7 @@ class Booking:
         elapsed=perf_counter()-t0
         if elapsed>loop.options["compute_ms"]/1000.:
             may=False
-        r.log("selection",step=loop.step,method=loop.method,at=group[1],pending=self.start.work(),
+        r.log("selection",step=loop.step,method=loop.method,at=group[-1],pending=[k.name for k in loop.ledger.outstanding],
               selected="defer" if may and following else "wait",proof=proof,
               age=monotonic()-signal.sent_at,target=following[0] if following else None,
               compute_s=elapsed,why="scheduled-sweep" if may else proof["why"],
@@ -135,21 +139,21 @@ class Booking:
         if not live():
             return
         if not self.plain:
-            self.backup[group[1]]=spare(loop,loop.pair[2:])
+            self.backup[group[-1]]=spare(loop,self.current(loop))
         for i,site in enumerate(following):
             if not live():
                 break
             if (site in facts or not r.single_leg(site) or not loop.ledger.permits(site)
                     or not live()):
                 break
-            if i and not self.plain and following[0] not in self.backup:
-                self.backup[following[0]]=spare(loop,self.staged[0])
+            if i and not self.plain and following[i-1] not in self.backup:
+                self.backup[following[i-1]]=spare(loop,self.staged[i-1])
             if not live():
                 break
             if monotonic()-signal.sent_at>=loop.options["service_bound"]:
                 break
             origin=r.active()
-            if origin!=(group[1] if i==0 else following[0]) or not live():
+            if origin!=(group[-1] if i==0 else following[i-1]) or not live():
                 break
             r.log("advance" if i==0 else "advance-followup",step=loop.step,origin=origin,
                   site=site,selected="defer",sent=signal.sent_at)
@@ -179,12 +183,12 @@ class Booking:
             return None
         if self.lost and self.plain:
             r.log("sweep-revisit-required",step=loop.step,due=list(self.lost))
-        if not self.plain and group[1] in self.lost and group[1] not in self.backup:
+        if not self.plain and group[-1] in self.lost and group[-1] not in self.backup:
             # Very fast response. The current actual pose must still match.
-            if r.active()!=group[1]:
+            if r.active()!=group[-1]:
                 self.abandon(loop,"missing-reserve")
                 return None
-            self.backup[group[1]]=spare(loop,loop.pair[2:])
+            self.backup[group[-1]]=spare(loop,self.current(loop))
         if not following:
             loop.sweep=None
             loop.protected=3-len(self.lost)
@@ -196,7 +200,7 @@ class Booking:
             # are never converted into a reading of archived data.
             if action.get("type")=="record" and all(k in self.backup for k in self.lost):
                 loop.front_repairs=[self.backup[k] for k in self.lost]
-                loop.held=(loop.pair[2],loop.current_geometry)
+                loop.held=self.current(loop)
                 return dict(ok=True,note="尚欠正面判读。请按实际备用照片逐项确认。",**r.snapshot())
             if action.get("type")=="record" and self.plain:
                 # On a record-only response, the next outstanding survey
@@ -209,7 +213,7 @@ class Booking:
             return None
         deferred=(goal and goal.startswith("D") and shell(goal) in loop.ledger.facts
                   and loop.ledger.permits(goal) and goal not in loop.ledger.facts and self.staged)
-        if not (goal==following[0] or goal==following[1] and self.staged
+        if not (goal==following[0] or goal in following and self.staged
                 or action.get("type")=="record" or deferred):
             self.abandon(loop,"new-controller-order")
             return None
@@ -323,3 +327,137 @@ def hold_before_transfer(loop,state,decision,task,current):
         initial=saved[-1] if saved else current
         saved.append(spare(loop,initial))
     return saved
+class VariableBooking(Booking):
+    """A prefix of 1–3 fronts on each ordinary controller turn.
+
+    Photographs become history only after an earlier reply is checked.
+    The normal receiver owns semantic facts, ID release and the final report.
+    """
+    variable=True
+
+    def __init__(self,loop,state,proof):
+        self.start=state
+        self.proof=proof
+        self.groups=tuple(tuple(g) for g in proof["packets"])
+        if (tuple(x for g in self.groups for x in g)!=state.order or
+                not all(1<=len(g)<=3 for g in self.groups) or not loop.held or
+                proof["mode"]!="variable-fronts" or not proof["ok"]):
+            raise ValueError("Mismatch between inspection scope and proposed groups")
+        self.i=0
+        self.staged=[loop.held]
+        loop.held=None
+        self.batch=[]
+        self.backup={}
+        self.lost=[]
+        self.opened=0.
+        self.cancelled=None
+        self.plain=None
+        self.queued=None
+
+    def current(self,loop):
+        return self.batch[-1]
+
+    def bound(self,loop,pending,carried=None):
+        from .frontier_batches import due
+        r=loop.robot
+        return due(self.proof,loop.options,self.i,remaining=r.execution_deadline_monotonic-monotonic(),
+                   motion=r.motion_limit-r.flight.motion,slots=loop.model.request_budget.limit-loop.model.calls,
+                   pending=pending,carried=carried,
+                   secured=bool(self.staged and self.staged[-1][0]["key"] in self.backup))
+
+    def prepare(self,loop):
+        r=loop.robot
+        group=self.groups[self.i]
+        def stop(why):
+            if self.staged and r.active()==self.staged[-1][0]["key"]:
+                loop.held=self.staged.pop()
+            self.abandon(loop,why)
+        if (loop.held or loop.releases or not self.valid(loop)
+                or tuple(f[0]["key"] for f in self.staged)!=group[:len(self.staged)]):
+            stop("stage-changed")
+            return
+        start=perf_counter()
+        check=self.bound(loop,False,len(self.staged))
+        dt=perf_counter()-start
+        r.log("sweep-renew",step=loop.step+1,packet=self.i,carried=len(self.staged),
+              proof=check,compute_s=dt)
+        if not check["ok"] or dt>loop.options["compute_ms"]/1000.:
+            stop("unfunded-group")
+            return
+        while len(self.staged)<len(group):
+            k=group[len(self.staged)]
+            if k in loop.ledger.facts or not r.single_leg(k) or not self.valid(loop):
+                stop("no-admission")
+                return
+            if self.staged:
+                last=self.staged[-1][0]["key"]
+                if last not in self.backup:
+                    self.backup[last]=spare(loop,self.staged[-1])
+            if (not self.bound(loop,False,len(self.staged))["ok"] or not self.valid(loop)
+                    or not loop.ledger.permits(k) or not r.single_leg(k)):
+                stop("post-shutter-limit")
+                return
+            r.move(k,single=True)
+            self.staged.append(r.observe())
+        if (not self.valid(loop) or r.active()!=group[-1] or not self.bound(loop,False)["ok"]
+                or any(obs["key"]!=k or obs["epoch"]!=r.epoch for k,(obs,_) in zip(group,self.staged))):
+            stop("unavailable-after-collection")
+            return
+        self.batch=[]
+        for item in self.staged[:-1]:
+            loop.held=item
+            loop.archive()
+            self.batch.append((dict(item[0],image_id=loop.releases[-1]["image_id"]),item[1]))
+        loop.held=self.staged[-1]
+        self.batch.append(loop.held)
+        self.staged=[]
+        if self.i:
+            self.queued=dict(facts=loop.ledger.facts,intent=r.intent,calls=loop.model.calls)
+        r.log("sweep-ready",step=loop.step+1,packet=self.i,group=group,
+              source=self.batch[0][0].get("image_id"),exposures=[f[0]["exposure"] for f in self.batch])
+
+    def release(self,loop):
+        if (not self.valid(loop) or loop.ledger.facts!=self.queued["facts"]
+                or self.queued["intent"]!=loop.robot.intent or self.queued["calls"]!=loop.model.calls
+                or loop.held is not self.batch[-1] or len(loop.releases)!=len(self.batch)-1):
+            raise RuntimeError("Changed batch between reply and observation")
+        self.queued=None
+        items,loop.releases=loop.releases,[]
+        return items
+
+    def inputs(self,loop,data,images):
+        from .survey_pair import bundle_block,MANY_NOTICE
+        from .mobile_execution import bound_pair_images
+        group=self.groups[self.i]
+        count=len(group)
+        last=self.current(loop)[0]
+        if (not self.valid(loop) or self.queued or not images or last["key"]!=data["geometry"]["station"]
+                or sha256(images[-1]["data"]).hexdigest()!=last["sha256"]
+                or loop.robot.active()!=group[-1]):
+            raise ValueError("Wrong exposure at the active position")
+        nxt=self.following()
+        expected=group+(nxt[0] if nxt else None,)
+        if count==1:
+            return data,images,expected,loop.system
+        photos=[s[0] for s in self.batch[:-1]]+[dict(last,image_id=data["current_image_id"])]
+        first=dict(data,current_image_id=photos[0]["image_id"],geometry=self.batch[0][1],
+                   view_history=data["view_history"][:1-count])
+        packet=bundle_block(first,photos,data["geometry"],loop.ledger.offer,
+                      [v.name for v in loop.ledger.outstanding],0.,data["view_history"][0])
+        if packet["view_history"]!=data["view_history"]:
+            raise ValueError("One or more held observations changed")
+        chosen=bound_pair_images(loop.robot,data,images,packet)
+        if (len(chosen)!=count+1 or any(sha256(v["data"]).hexdigest()!=m["sha256"]
+                                      for v,m in zip(chosen[1:],photos))):
+            raise ValueError("Unverified survey attachment")
+        loop.robot.log("paired-input",step=loop.step,fields=packet["pending_surveys"],
+                       exposures=[m["exposure"] for m in photos])
+        return packet,chosen,expected,loop.system+MANY_NOTICE
+
+    def before_question(self,loop,shown):
+        if (not self.valid(loop) or tuple(shown[:-1])!=self.groups[self.i] or self.staged
+                or not self.bound(loop,False)["ok"] or loop.robot.active()!=shown[-2]):
+            self.notice(loop,"changed-before-question")
+            return False
+        self.opened=monotonic()
+        return True

@@ -27,8 +27,8 @@ CONFIG=dict(per_arm=1,per_request=45)
 GROUPS=tuple("row-dev%02d"%i for i in range(4,12))
 
 
-def binding(group):
-    trial=BASE/group/"flexed"
+def binding(group,arm="flexed",*,native_config=False):
+    trial=BASE/group/arm
     robot=trial/"private/robot"
     seal=read(trial/"digests.json")
     cfg=read(trial.parent/"registration.json")["config"]
@@ -77,6 +77,8 @@ def binding(group):
                 or place not in missing or not all(ledger.permits(k) for k in missing)
                 or any(k not in ledger.facts for k in ledger.sites)):
             return None
+        if data.get("pending_details") or data.get("pending_recheck"):
+            return None
         following=request_only(next(stream))
         second_id=following["current_image_id"]
         geometry=following["geometry"]
@@ -113,7 +115,7 @@ def binding(group):
     common=read(Path("config/flexed_v8_mobile_11.json"))
     if cfg["instruction"]!=common["instruction"]:
         raise ValueError("Task instruction changed")
-    prompt=Loop(SimpleNamespace(ledger=None),robot,"flexed",common).system+NOTICE
+    prompt=Loop(SimpleNamespace(ledger=None),robot,"flexed",cfg if native_config else common).system+NOTICE
     amended=bundle(data,first,second,geometry,ledger.sites,missing,ledger.released,physical,view(anchor))
     images=[observation_attachment(m["image_id"],b,current=m is second)
             for m,b in ((anchor,b0),(first,b1),(second,b2))]
@@ -143,17 +145,17 @@ def registration():
                 scope="Fixed authorized detail photos only. No action execution, mission time or new online trial.")
 
 
-def metered(frozen):
+def metered(frozen,root=ROOT):
     result=[]
     absent=None
     for group in frozen["order"]:
-        ep=ROOT/group
+        ep=root/group
         if not ep.exists():
             absent=absent or group
             continue
         if absent or not (ep/"digests.json").is_file():
             raise ValueError("Unclosed or out-of-order dispatch. No retry.")
-        if read(ep/"start.json")["registration"]!=digest(ROOT/"registration.json"):
+        if read(ep/"start.json")["registration"]!=digest(root/"registration.json"):
             raise ValueError("Changed registration")
         if read(ep/"digests.json")!={p.name:digest(p) for p in ep.iterdir() if p.is_file() and p.name!="digests.json"}:
             raise ValueError("Changed evidence")
@@ -162,10 +164,10 @@ def metered(frozen):
         r,=calls
         ref=frozen["inputs"][group]
         if ((r["instructions_sha256"],r["input"],r["image_sha256"])!=(ref["prompt"],ref["payload"],ref["images"])
-                or ref["receipts"]!=digest(BASE/group/"flexed/digests.json")):
+                or ref["receipts"]!=digest(BASE/group/ref.get("arm","flexed")/"digests.json")):
             raise ValueError("Input mismatch")
         result.append((group,r))
-    if len(result)>frozen["max_sends"] or len(list(ROOT.glob("*/sends.jsonl")))!=len(result):
+    if len(result)>frozen["max_sends"] or len(list(root.glob("*/sends.jsonl")))!=len(result):
         raise ValueError("Unsettled reservations")
     return result
 
@@ -191,13 +193,13 @@ def issue(frozen,n):
             break
 
 
-def assess(frozen):
+def assess(frozen,root=ROOT):
     # Independent grading only after metering. This data never goes into a request.
     from research.flexed_v8.mobile_referee import single_record
     from scripts.flexed_v8_mobile_analysis import clock_data,overlap_at
     results=[]
-    for group,r in metered(frozen):
-        ep=BASE/group/"flexed"
+    for group,r in metered(frozen,root):
+        ep=BASE/group/frozen["inputs"][group].get("arm","flexed")
         seal=read(ep/"digests.json")
         for rel in ("masks.json","simulation/private/truth.json","private/robot/model_calls.jsonl","private/flight/flight.jsonl"):
             if digest(ep/rel)!=seal[rel]:

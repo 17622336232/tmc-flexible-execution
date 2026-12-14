@@ -187,10 +187,17 @@ def timing(s,costs,opt):
     per_group=failed/(failed+sum(map(len,groups.values())))
     shock=max(per_group,costs.prior.get("entry_outage",0.))
     fee=opt["compute_ms"]/1000.
-    return dict(reason="matched",gain_s=(1-shock)*(low-high)-fee,risk_delta=0.,
+    average=(1-shock)*(low-high)-fee
+    slow=(1-shock)*(low-max(merged))-fee
+    # A mean with one group removed can hide a damaging but already
+    # observed delay. Require the choice to survive that complete request,
+    # even if the predicted average is shorter. No quantile guarantee.
+    robust=bool(opt.get("detail_latency_stress"))
+    return dict(reason="matched",gain_s=min(average,slow) if robust else average,risk_delta=0.,
+                mean_gain_s=average,max_observed_s=max(merged),stress_required=robust,
                 ordinary_floor_s=low,paired_upper_s=high,body_s=body,shared_outage=shock,
                 single_groups=len(groups),paired_groups=len(pairs),failed=failed,
-                onset_stress_s=(1-shock)*(low-max(merged))-fee,
+                onset_stress_s=slow,
                 assumption="Common transport shock and calibrated source accuracy only. No population guarantee.")
 
 

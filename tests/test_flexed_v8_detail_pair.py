@@ -115,6 +115,31 @@ class Check(TestCase):
         history["released_detail_pairs"][0]["ok"]=False
         self.assertEqual(select(near,cost,OPT,"flexed")["selected"],"single")
 
+    def test_slow_pair_and_crossover_at_fixed_permissions(self):
+        old=dict(OPT,detail_latency_stress=False)
+        new=dict(OPT,detail_latency_stress=True)
+        now=released([1,2])
+        def option(clock,travel,method,opt):
+            prior=dict(HISTORY,
+                released_detail_pairs=[dict(group=i,duration=t,ok=True)
+                                       for i,t in enumerate((4.8,5.1,5.,6.,6.2))],
+                mobile=[dict(block=str(i)+"/common",role="D",status="complete",duration=clock,n=3)
+                        for i in range(6) for j in range(2)])
+            costs=Costs(POSES,prior)
+            costs.travel=lambda a,b:travel
+            costs.shots=[.4]
+            return select(now,costs,opt,method)
+        # Same complete clocks and candidate. The observed slow joint answer
+        # would lose the available margin over two already overlapping asks.
+        a=option(5.,3.55,"flexed",old)
+        b=option(5.,3.55,"flexed",new)
+        self.assertEqual(a["proof"],b["proof"])
+        self.assertEqual((a["selected"],b["selected"]),("combine","single"))
+        self.assertLess(b["value"]["onset_stress_s"],new["margin"])
+        self.assertEqual(option(5.,3.55,"without-history",new)["selected"],"combine")
+        self.assertEqual(option(6.1,3.55,"flexed",new)["selected"],"combine")
+        self.assertEqual(option(6.1,6.1,"flexed",new)["selected"],"single")
+
     def test_full_delivery_not_just_two_detections(self):
         before=episode([True]*6,3)
         after=episode([True]*6,3,details=True)

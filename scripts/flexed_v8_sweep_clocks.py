@@ -17,7 +17,7 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 
 
-def brute(order,positive,missing,opt,*,confirmed=(),settled=()):
+def brute(order,positive,missing,opt,*,confirmed=(),settled=(),widths=None):
     """Simulate a fixed policy at the stage maxima, one body and one server.
 
     Each lost field consumes another response. Repeated failures of a single
@@ -28,21 +28,29 @@ def brute(order,positive,missing,opt,*,confirmed=(),settled=()):
     exposure=opt["photo_bound"]
     job=opt["service_bound"]
     release=opt["home_bound"]
-    # Acquire a reserve of the first, get the second primary, and ask.
-    time=exposure+check+move+check+exposure
-    motion=move
-    count=0
+    # Independent discrete-event clocks. At an exposure, issue if the
+    # last item of this group was reached. Otherwise collect a spare
+    # before departing. The body never shares a slot with another motion.
     outward=order[len(confirmed):]
-    for i in range(0,len(outward),2):
-        body=exposure+check
-        if i+2<len(outward):
-            for offset in (2,3):
-                body+=move+check+exposure
+    widths=widths or (2,)*(len(outward)//2)
+    if sum(widths)!=len(outward) or min(widths)<1 or max(widths)>3:
+        raise ValueError("Unavailable group")
+    time=motion=server=0.
+    count=0
+    seen=0
+    for width in widths:
+        for offset in range(width):
+            if seen:
+                time+=move+check+exposure
                 motion+=move
-                if offset==2:
-                    body+=exposure+check
-        time+=max(body,job)+check
-        count+=1
+            if offset==width-1:
+                if count:
+                    time=max(time,server)+check
+                server=time+job
+                count+=1
+            time+=exposure+check
+            seen+=1
+    time=max(time,server)+check
     # All surveys have actually been requested. While still at the final
     # station, present one distinct backup for each missing field.
     losses=Counter(missing)

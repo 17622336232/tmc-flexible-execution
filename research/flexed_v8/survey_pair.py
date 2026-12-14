@@ -48,3 +48,61 @@ def bundle(data,first,second,geometry,order,remaining,elapsed,anchor):
                 last_tool_feedback=status,current_image_id=second["image_id"],
                 view_history=(data["view_history"]+[view(second)])[-80:],
                 recent_images=[anchor,view(first)],pending_surveys=ask)
+MANY_NOTICE="""
+pending_surveys 中每个工位都有各自单独拍摄的必查正面。请对列出的每项只判断裂纹，按对应工位名和它自己的
+image_id 各写一条 records，读不清的保留未决。不要读或写任何编号。末图是当前停留的位置。
+请给出正常的下一步 action，不要省去此前已确认裂纹而仍欠的编号复查。
+"""
+
+
+def bundle_block(data,photos,geometry,order,remaining,elapsed,anchor):
+    """Construct the newly authorized group without mixing another active turn.
+
+    Input represents the first picture. Carry only the original departure,
+    the unasked intermediate material and the new current picture. Every
+    sensor read must be an independently acquired, correctly aligned front.
+    """
+    scene=data["scene_conditions"]
+    goals=scene["service_poses"]
+    scope={k for k in goals if k.startswith("S")}
+    if (not 2<=len(photos)<=3 or set(order)!=scope or len(order)!=len(scope)
+        or scene.get("dynamic") is not False or not scene.get("state_version")
+        or not isfinite(elapsed) or elapsed<0 or data.get("pending_surveys")
+        or data.get("pending_details") or data.get("pending_recheck")
+        or not matches(anchor,goals["H"]) or not data["view_history"]
+        or data["view_history"][0]!=anchor):
+        raise ValueError("Unsupported collection or scene")
+    sites=[item["key"] for item in photos]
+    ids=[p["image_id"] for p in photos]
+    if (not set(sites)<=scope or not set(sites)<=set(remaining)
+        or len({anchor["image_id"],*ids})!=len(photos)+1
+        or list(order[order.index(sites[0]):order.index(sites[0])+len(sites)])!=sites
+        or any(row.get("object_id") in sites for row in data["records"])
+        or data["current_image_id"]!=ids[0] or data["geometry"]["station"]!=sites[0]
+        or geometry["station"]!=sites[-1] or not matches(geometry,goals[sites[-1]])
+        or not matches(data["geometry"],goals[sites[0]])):
+        raise ValueError("Unknown, settled or misordered front")
+    previous=None
+    for shot in photos:
+        if (not shot["sha256"] or shot["epoch"]!=scene["state_version"]
+                or not matches(shot,goals[shot["key"]])
+                or not all(isfinite(shot[k]) for k in ("camera_begin","received","ros_stamp","after"))
+                or shot["ros_stamp"]<=shot["after"] or shot["camera_begin"]>shot["received"]
+                or previous and (previous["received"]>=shot["camera_begin"] or
+                                 previous["ros_stamp"]>=shot["ros_stamp"])):
+            raise ValueError("Unusable survey evidence")
+        previous=shot
+    clock=data["execution_clock"]
+    if not clock["remaining_seconds"]>elapsed:
+        raise ValueError("No remaining service budget")
+    views=[dict(image_id=v["image_id"],position=v["position"],yaw=v["yaw"],capture_ros=v["ros_stamp"])
+           for v in photos]
+    if not data["view_history"] or data["view_history"][-1]!=views[0]:
+        raise ValueError("First image does not match the history boundary")
+    fields=[dict(station=p["key"],field="cracked",image_id=p["image_id"]) for p in photos]
+    return dict(data,current_image_id=ids[-1],geometry=geometry,pending_surveys=fields,
+                execution_clock=dict(elapsed_seconds=clock["elapsed_seconds"]+elapsed,
+                                     remaining_seconds=clock["remaining_seconds"]-elapsed),
+                view_history=(data["view_history"]+views[1:])[-80:],recent_images=[anchor]+views[:-1],
+                last_tool_feedback=dict(ok=True,station=sites[-1],position=photos[-1]["position"],
+                        yaw=photos[-1]["yaw"],note="已按原计划取得所列正面，尚未判读。"))

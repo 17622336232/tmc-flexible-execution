@@ -46,7 +46,7 @@ def prior(groups,calibrations):
                 h["sources"][str(file)]=digest(file)
             # Use only observations on ordinary controller turns for a
             # forecast of its own next response. No site index enters the sample.
-            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge","without-sweep","without-survey-transit","marginal-survey"):
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit","without-detail-merge","without-sweep","without-survey-transit","marginal-survey","without-variable"):
                 continue
             seen_keys=set()
             for call in receipts:
@@ -182,25 +182,26 @@ def include_returned_packets(h,groups):
                 packet=q["input"].get("pending_surveys")
                 if not packet:
                     continue
-                if (len(packet)!=2 or len(q["image_sha256"])!=3 or
+                width=len(packet)
+                if (width not in (2,3) or len(q["image_sha256"])!=width+1 or
                         cfg["model"]!="gpt-6.1-terra" or cfg["effort"]!="medium"):
                     raise ValueError("Wrong historical packet class")
                 actual=[r["image_id"] for r in q["input"]["recent_images"]]+[q["input"]["current_image_id"]]
                 names=[r["station"] for r in packet]
-                if (len(set(names))!=2 or abs(int(names[1][1:])-int(names[0][1:]))!=1 or
-                        actual[-2:]!=[r["image_id"] for r in packet] or
+                if (len(set(names))!=width or any(abs(int(y[1:])-int(x[1:]))!=1 for x,y in zip(names,names[1:])) or
+                        actual[-width:]!=[r["image_id"] for r in packet] or
                         any(not r["station"].startswith("S") or r["field"]!="cracked" for r in packet)):
                     raise ValueError("Nonconforming historical packet")
                 keys=[]
-                for field,blob in zip(packet,q["image_sha256"][-2:]):
+                for field,blob in zip(packet,q["image_sha256"][-width:]):
                     meta=folder/(field["image_id"]+".json")
                     frame=folder/(field["image_id"]+".jpg")
                     if (digest(meta)!=seal[str(meta.relative_to(ep))] or digest(frame)!=blob
                             or read(meta)["key"]!=field["station"] or read(meta)["sha256"]!=blob):
                         raise ValueError("Reused unbound historical exposure")
                     keys.append(tagged.setdefault(blob,offset+len(tagged)))
-                if len(set(keys))!=2:
-                    raise ValueError("Two distinct exposures required")
+                if len(set(keys))!=width:
+                    raise ValueError("Distinct survey exposures required")
                 done=set(replies.get(i,{}).get("accepted",[]))
                 answers=(q.get("output") or {}).get("records") or []
                 bound=all(any(r.get("object_id")==field["station"] and
@@ -223,7 +224,8 @@ def include_returned_packets(h,groups):
                     deadline=terminal_timeout(read(path),jobs,len(sends),cfg["per_request"])
                 status=("deadline" if deadline else "transport" if error else
                         "bound" if binding else "unbound")
-                rows.append(dict(case=len(rows),sources=keys,source_kind="returned-packet",
+                dest=rows if width==2 else h.setdefault("triple_surveys",[])
+                dest.append(dict(case=len(dest),sources=keys,source_kind="returned-packet",
                             duration=elapsed,group=group,returned=returned,binding=binding if returned else None,
                             status=status,ok=binding))
     h["scope"]+=" Earlier solicited S + S costs include incompleteness and distinguish an expired request from an unbound receipt. D + S and hidden answers are excluded."

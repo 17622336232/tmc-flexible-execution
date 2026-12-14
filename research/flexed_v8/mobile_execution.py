@@ -265,7 +265,10 @@ class Loop:
         if self.options.get("pair_survey"):
             from .survey_pair import NOTICE
             self.pair_prompt=self.system+NOTICE
-            self.system+="\n你已明确给出的整排必查计划，可按实际时间在同一问前依次取得两个必查正面，再等待你的判读。所有近拍仍须等到对应裂纹判读已返回。\n"
+            if self.options.get("flexible_width"):
+                self.system+="\n你已明确给出的整排计划，可按时间依次拍好一至三个必查正面，再一起判读。所有近拍仍须等到对应裂纹判读已返回。\n"
+            else:
+                self.system+="\n你已明确给出的整排必查计划，可按实际时间在同一问前依次取得两个必查正面，再等待你的判读。所有近拍仍须等到对应裂纹判读已返回。\n"
         self.held=None
         self.releases=[]
         self.step=0
@@ -278,6 +281,8 @@ class Loop:
         self.current_geometry=None
 
     def release(self):
+        if self.sweep and self.sweep.variable and self.sweep.queued:
+            return self.sweep.release(self)
         if self.arrival_pair:
             # Already collected the second source on the controller's last
             # decision. Do not reprice or abandon half of that decision.
@@ -362,8 +367,16 @@ class Loop:
         choice=None
         if (self.options.get("sweep_pipeline") and not pending and not self.recovery_due and not self.releases
                 and self.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False):
+            if self.options.get("flexible_width") and not state.facts and not self.options.get("disable_width_plan"):
+                from .frontier_batches import propose as variable_plan
+                trial=variable_plan(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
+                if trial["selected"]=="combine":
+                    choice=trial
+                else:
+                    precheck+=trial["compute_s"]
+                    self.robot.log("front-schedule-declined",step=self.step+1,decision=trial)
             from .sweep import applicable,propose
-            if applicable(state,self.options):
+            if not choice and applicable(state,self.options):
                 trial=propose(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
                 if trial["selected"]=="combine":
                     choice=trial
@@ -384,6 +397,11 @@ class Loop:
                 or state.sends!=self.model.request_budget.limit-self.model.calls
                 or choice["proof"]["seconds"]>=self.robot.execution_deadline_monotonic-monotonic()
                 or choice["proof"]["motion"]>=self.robot.motion_limit-self.robot.flight.motion):
+            return
+        if choice["proof"].get("mode")=="variable-fronts":
+            from .sweep_runtime import VariableBooking
+            self.sweep=VariableBooking(self,state,choice["proof"])
+            self.sweep.prepare(self)
             return
         if choice["proof"].get("mode")=="sweep":
             from .sweep_runtime import Booking
@@ -468,7 +486,12 @@ class Loop:
             return
         obs,_=self.held
         self.held=None
-        name="onboard_lag%04d"%self.step
+        stem="onboard_lag%04d"%self.step
+        name=stem
+        ordinal=0
+        while (self.root/(name+".json")).exists() or (self.root/(name+".jpg")).exists():
+            ordinal+=1
+            name=stem+"v"+str(ordinal)
         (self.root/(name+".jpg")).write_bytes(obs["data"])
         meta={k:v for k,v in obs.items() if k!="data"}
         write_json(self.root/(name+".json"),{**meta,"image_id":name})
@@ -744,6 +767,10 @@ class Loop:
         saved=[]
         rescue=None
         prompt=self.pair_prompt if paired else self.system
+        if self.sweep and self.sweep.variable:
+            if paired or self.ids.active or self.repair_front or self.ask_held:
+                raise ValueError("Conflicting reservations")
+            data,images,paired,prompt=self.sweep.inputs(self,data,images)
         if self.ids.active:
             data,images,prompt=self.ids.inputs(self,data,images)
         if self.repair_front:
@@ -969,10 +996,10 @@ class Loop:
             if restore is not None:
                 return reply,restore
         if paired:
-            done=[k for k in paired[:2] if k in self.ledger.facts]
+            done=[k for k in paired[:-1] if k in self.ledger.facts]
             self.protected=max(0,self.protected-(2-len(done)))
             self.robot.log("paired-receipt",step=step,accepted=done,
-                           missing=[k for k in paired[:2] if k not in done])
+                           missing=[k for k in paired[:-1] if k not in done])
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
             return reply,None
         fb=None

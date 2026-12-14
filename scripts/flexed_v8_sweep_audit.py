@@ -47,7 +47,7 @@ def stage(ep,cfg):
     s=timing_and_adoption(ep,cfg,g)
     log=lines(ep/"private/robot/scheduler.jsonl")
     first=next((v for v in log if v["event"]=="survey-choice" and
-                v.get("proof",{}).get("mode")=="sweep"),None)
+                v.get("proof",{}).get("mode") in ("sweep","variable-fronts")),None)
     rejections=[v.get("reason") for v in log if v["event"] in ("sweep-cancel","sweep-rejected")]
     shifts=[v["site"] for v in log if v["event"]=="postponed"]
     credits=[v for v in s["advances"] if v["delivered"] and a["passed"]]
@@ -58,7 +58,7 @@ def stage(ep,cfg):
     billed=sum(v["both_delivered"] for v in s["combined"] if "both_delivered" in v)
     logs=dict(arm=ep.name,group=cfg["id"],entered=bool(first),declined=rejections,
         estimate=first.get("value") if first else None,postponed=shifts,
-        spares=spare,paired_delivered=billed,all_pairs=s["combined"],details=s["detail_pairs"],
+        spares=spare,triples_delivered=sum(v.get("all_delivered",False) and v["exposure_count"]==3 for v in s["combined"]),paired_delivered=billed,all_pairs=s["combined"],details=s["detail_pairs"],
         useful_wait_s=moves,early=[v["site"] for v in credits],preparation_s=s["setup_s"],
         survey_moves=s["survey_transfers"],survey_wait_s=s["adopted_survey_transfer_s"],
         compute_ms=a["decision_ms"],slow_checks=s["overruns"],paid_s=a["restricted_s"])
@@ -81,6 +81,7 @@ def calibrated(m,prior,n):
         return [k[0] for k in name.split("+")]
     merged=sorted(v["duration"] for v in prior["adjacent_surveys"] if v["ok"])
     details=sorted(v["duration"] for v in prior["released_detail_pairs"] if v["ok"])
+    triple=sorted(v["duration"] for v in prior.get("triple_surveys",()) if v["ok"])
     grid=[]
     for aggregate in (min,median,max):
         prices={"entry":n}
@@ -92,6 +93,8 @@ def calibrated(m,prior,n):
                 prices[name]=relevant[kinds[0]]
             elif kinds==["S","S"] and merged:
                 prices[name]=aggregate(merged)
+            elif kinds==["S","S","S"] and triple:
+                prices[name]=aggregate(triple)
             elif kinds==["D","D"] and details:
                 prices[name]=aggregate(details)
             else:
