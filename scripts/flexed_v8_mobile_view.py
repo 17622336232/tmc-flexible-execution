@@ -217,7 +217,7 @@ def record(root,cfg,blobs):
         if receipt["event"]!="receipt":
             continue
         due=receipt["remaining"]
-        if len(due)!=2 or not all(k.startswith("D") for k in due):
+        if len(due)<2 or not all(k.startswith("D") for k in due):
             continue
         step=receipt["call"]
         controller=normalized[step-1].get("output") or {}
@@ -227,6 +227,8 @@ def record(root,cfg,blobs):
             continue
         decision=next((v for v in timeline if v["event"] in ("released-order","landed-order") and
                        v.get("step")==step),None)
+        if len(due)>2 and not (decision and decision.get("expanded")):
+            continue
         response=normalized[step-1]
         dest,stage=first_detail(b,due,response["dispatched_monotonic_seconds"],
                                 response["return_monotonic_seconds"],arrivals)
@@ -237,6 +239,9 @@ def record(root,cfg,blobs):
             desc=("已授权改序" if chosen and chosen!=goal else "比较后保留建议")
             if decision.get("nearest")==chosen:
                 desc+="，与就近相同"
+            price=(decision.get("price") or {}).get("gain_s")
+            if price is not None and decision.get("expanded"):
+                desc+="，当时估计改序会"+("省" if price>=0 else "多用")+("%.2f 秒"%abs(price))
         elif g["method"]=="without-released-order":
             desc="本趟关闭读号重排"
         else:
@@ -245,7 +250,7 @@ def record(root,cfg,blobs):
             desc="答复返回时已先到第 "+dest[1:]+" 台"
         elif stage=="flying":
             desc="答复返回时已在飞往第 "+dest[1:]+" 台"
-        approvals.append(dict(time=response["return_monotonic_seconds"]-start,call=step,asked=goal,
+        approvals.append(dict(time=response["return_monotonic_seconds"]-start,count=len(due),call=step,asked=goal,
                executed=dest,text=desc,stage=stage,
                bound=bool(g["strict"] and dest in g["evidence"] and g["evidence"][dest]["call"]>step)))
     # Use full-precision times for the conditional clock control.
@@ -445,6 +450,8 @@ function choose(x){
     'common':'保留相同的照片记录、授权和交付接口，关闭额外的执行调度。',
     'without-approach':'使用与新版相同的执行器，把首段最坏情况的时间预留也用于估价。',
     'fixed-separate':'获准改序后，在预算允许时逐台问编号，等待中可以去下一台。',
+    'typefly':'先让 GPT 写飞行步骤，可从流式回复中先执行已完整收到的动作。由相同模型按现场图像判断。',
+    'srdrone':'先让 GPT 给出行为树，再按树中的条件执行。判断使用这趟实际取得的照片。',
     'without-history':'优先选择合法且问数较少的安排，符合条件时合并两张编号近照。',
     'flexed':'GPT 负责理解和判断。程序只在已获许可且能保留后续交付时，按历史耗时和风险调整执行。'
   };
@@ -460,9 +467,9 @@ function choose(x){
   const cover=x.reserves?' 另拍了 '+x.reserves+' 张备用照，报告采用 '+x.reserve_used+' 张。':'';
   by('receipt').textContent=face+extra+cover+(x.order_updates?' 获准重排编号 '+x.order_updates+' 次。':'')+' 实耗包含飞行、拍摄、单独等待及其他开销。';
   by('handoff').textContent=x.approvals.map(q=>
-    f(q.time)+' 秒，两项近拍都已获准。GPT 建议先去第 '+q.asked.slice(1)+' 台。'+q.text+'。'+
+    f(q.time)+' 秒，尚有 '+q.count+' 项已获准的读号任务。GPT 建议先去第 '+q.asked.slice(1)+' 台。'+q.text+'。'+
     (q.executed?(q.stage==='after'?'随后到第 '+q.executed.slice(1)+' 台。':'')+
-     (q.bound?'这张近照进入了最终报告。':'未确认这张近照被采用。'):'没有对应的到站记录。')).join(' ');
+     (q.bound?'报告最终包含该台编号和近照。':'未确认该台编号及近照进入报告。'):'没有对应的到站记录。')).join(' ');
   const marks=[];
   function jump(step,text,kind){
     const span=x.model.find(z=>z[3]===step);if(!span)return;
