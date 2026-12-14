@@ -109,7 +109,21 @@ def compare(group,reader,grouper):
             stresses[name]=estimates
         rows.append(dict(stations=r["path"][index:index+2],next=(r["path"][index+2:] or [None])[0],
                          separated=s,combined=p,stress=stresses))
-    return dict(group=group,read=reader,combined=grouper,archives=[l["seal"],r["seal"]],windows=rows)
+    scenarios={}
+    for name in (reader,grouper):
+        cells=[]
+        for row in rows:
+            joint=row["combined"]["plan"]
+            singles=row["separated"]["plan"]
+            clock=row["stress"][name]["6.0"]
+            eight=price(dict(singles,first=6.,second=6.),dict(joint,joint=8.),
+                        (row["combined"] if name==grouper else row["separated"])["body"])
+            cells.append(dict(same6=clock["gain_s"],
+                       no_pair_motion=clock["single_s"]-clock["pair_without_advance_s"],
+                       expensive_pair=eight["gain_s"]))
+        scenarios[name]={k:sum(x[k] for x in cells) for k in ("same6","no_pair_motion","expensive_pair")}
+    return dict(group=group,read=reader,combined=grouper,archives=[l["seal"],r["seal"]],windows=rows,
+                fixed_scenarios=scenarios)
 
 
 def study():

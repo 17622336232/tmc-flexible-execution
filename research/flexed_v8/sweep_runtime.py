@@ -184,9 +184,11 @@ class Booking:
             origin=r.active()
             if origin!=(group[-1] if i==0 else following[i-1]) or not live():
                 break
-            r.log("advance" if i==0 else "advance-followup",step=loop.step,origin=origin,
-                  site=site,selected="defer",sent=signal.sent_at)
-            r.move(site,single=True)
+            from .departure import launch
+            if not launch(loop,future,lambda:r.move(site,single=True),
+                    event="advance" if i==0 else "advance-followup",step=loop.step,origin=origin,
+                    site=site,selected="defer",sent=signal.sent_at)[0]:
+                break
             if strict and not live():
                 # The flight is sunk. The new shutter can still be chosen
                 # during prepare() if the actual reply allows it.

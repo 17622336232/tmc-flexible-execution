@@ -184,12 +184,14 @@ def dispatch(loop,s,target,signal,task,selection):
     if task.done():
         r.log("survey-transfer-cancel",**event)
         return None
+    from .departure import launch
+    t=monotonic()
+    act=(lambda:flight.move(via,single=True,waypoint=step[1])) if step else (lambda:r.move(target,single=True))
+    if not launch(loop,task,act,proof=proof)[0]:
+        r.log("survey-transfer-cancel",**event)
+        return None
     if step:
-        t=monotonic()
-        flight.move(via,single=True,waypoint=step[1])
         r.costs.update(s.at,via,monotonic()-t)
-    else:
-        r.move(target,single=True)
     if not r.fresh() or r.active()!=via:
         raise RuntimeError("No authorized arrival on survey decision")
     loop.survey_tail=frozenset(s.work()[1:]+[detail(s.at)])

@@ -155,8 +155,41 @@ def protect(s,choice,repairs,opt):
     return dict(choice,proof=proof,reservation=pay,compute_s=elapsed)
 
 
-def forecast_credits(s,order,opt):
-    """Deduct the gross serial cost before each prospective overlap.
+def approach_clock(s,order,history,opt,edge,photos):
+    """Historical approach quote only. Never reduce a flight or dispatch reserve.
+
+    Use an upper observed duration on an exact, well-supported local
+    front-to-detail route. Do not infer a supported arrival from an
+    unrelated move with a similar length. Later steps keep full charges.
+    """
+    if not opt.get("measured_approach") or not order or not s.at.startswith("S"):
+        return None
+    src=order[0]
+    if hops(s.at,src)!=1 or not edge or not edge[2] or edge[1] is None:
+        return None
+    tag=s.at+">"+src
+    record=history.get("release_routes",{}).get(str(len(s.order)),{}).get(tag,{})
+    groups=record.get("groups",0)
+    if (type(groups)!=int or groups<opt["min_rows"] or groups>record.get("n",0)
+            or record.get("failed")!=0 or s.facts.get("S"+src[1:]) is not True):
+        return None
+    m,p,c=(opt[k+"_bound"] for k in ("move","photo","check"))
+    travel,photo=edge[1],photos[1]
+    if not (0<travel<=m and 0<photo<=p and 0<record["max"]<=travel):
+        return None
+    elapsed=travel+photo+3*c+opt["compute_ms"]/1000.
+    if elapsed>=m+p+3*c:
+        return None
+    return dict(edge=tag,groups=groups,upper_movement_s=travel,upper_shutter_s=photo,
+                forecast_s=elapsed,reserve_s=m+p+3*c,source="earlier-directed-route")
+
+
+def forecast_credits(s,order,opt,*,approach=None):
+    """Forecast gross time before each prospective overlap.
+
+    The current approach may have a measured upper clock. Future actions
+    still use the full serial reserve. The motion and call limits stay
+    unchanged and the actual execution checks never consume this quote.
 
     A current exposure has no promised response; placeholders for earlier
     read IDs describe a successful suffix branch and are never ledger facts.
@@ -165,9 +198,12 @@ def forecast_credits(s,order,opt):
     m,p,a,c=(opt[k+"_bound"] for k in ("move","photo","service","check"))
     left=s
     checks=[]
-    for src,dst in zip(order,order[1:]):
+    for i,(src,dst) in enumerate(zip(order,order[1:])):
         units=hops(left.at,src)
-        ready=replace(left,at=src,remaining=left.remaining-units*(m+c)-p-2*c,
+        charge=units*(m+c)+p+2*c
+        if i==0 and approach:
+            charge=approach["forecast_s"]
+        ready=replace(left,at=src,remaining=left.remaining-charge,
                        motion_left=left.motion_left-units*m,sends=left.sends-1)
         checks.append(flight_reserve(ready,dst,opt))
         left=replace(ready,remaining=ready.remaining-a,facts={**ready.facts,src:"projected"})
@@ -208,7 +244,10 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
         return dict(why="unsupported-movement",missing=missing,transfers=transfers)
     if not trial[0][2]:
         return dict(why="not-local")
-    credits=tuple(v and i not in withhold for i,v in enumerate(forecast_credits(s,order,opt)))
+    quote=approach_clock(s,order,history,opt,trial[0],photos)
+    requested=forecast_credits(s,order,opt,approach=quote)
+    worst=forecast_credits(s,order,opt) if quote else requested
+    credits=tuple(v and i not in withhold for i,v in enumerate(requested))
     best={}
     count=0
     # A pending two-bay jump can require a map-specific detour. Favor
@@ -261,6 +300,7 @@ def estimate(s,suggested,order,history,goals,opt,*,withhold=()):
           sensitivities=cases,pricing_rule=robust,unconfirmed_jumps=long_legs,
           transfers=transfers,conditional_gain_s=guarded-extra*s.remaining,
           planned=order,credit_checks=credits,suggested_first=suggested,
+          approach_clock=quote,full_reserve_credits=worst,
           optimistic_reference=best[robust][1],trials=count,clock=clocks,
           raw_difference_s=best[robust][0],retained=retained,failed=failed,
           break_even_risk=max(0.,gross)/s.remaining,

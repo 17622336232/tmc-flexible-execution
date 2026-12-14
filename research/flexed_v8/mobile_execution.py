@@ -6,6 +6,8 @@ from math import isfinite
 from pathlib import Path
 
 from experiments.flexible_execution.adapters.original_controller import upstream
+from .attachments import shown_ids,bound_pair_images
+from .departure import launch,Pending,enabled as check_pending
 from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json
 from .mobile import Costs, Ledger, State, distance, select, detail, shell
@@ -28,39 +30,6 @@ detail_if（只有裂纹触发近拍时写 cracked）和 finish（要求的终�
 submit 也可这样简写。保留未完成的项目，历史照片可接续使用。"""
 
 
-def shown_ids(data):
-    prior=[v.get("image_id") for v in data.get("recent_images",[]) if isinstance(v,dict)]
-    return prior+([data["current_image_id"]] if data.get("current_image_id") else [])
-
-
-def bound_pair_images(robot,data,images,amended):
-    """Attach the original departure view even if seeded evidence filled memory."""
-    from experiments.task_attack.model import observation_attachment
-    import json
-    names=shown_ids(data)
-    if len(images)!=len(names) or len(set(names))!=len(names):
-        raise ValueError("Ambiguous attachment list")
-    available=dict(zip(names,images))
-    anchor=amended["recent_images"][0]
-    name=anchor["image_id"]
-    if name not in available:
-        if (not isinstance(name,str) or not name.startswith("onboard_") or not name[8:].isalnum()
-                or not data["view_history"] or anchor!=data["view_history"][0]):
-            raise ValueError("Departure image is not in prior observation history")
-        frame=json.loads((robot.root/(name+".json")).read_text())
-        raw=(robot.root/(name+".jpg")).read_bytes()
-        source=robot.flight.frames.get(frame.get("exposure"))
-        if (not source or frame["image_id"]!=name or frame["key"]!="H" or source["key"]!="H"
-                or frame.get("epoch")!=robot.epoch or source.get("epoch")!=robot.epoch
-                or source["sha256"]!=frame["sha256"] or source["sha256"]!=sha256(raw).hexdigest()
-                or source["ros_stamp"]!=anchor["capture_ros"] or frame["ros_stamp"]!=anchor["capture_ros"]
-                or source["position"]!=anchor["position"] or source["yaw"]!=anchor["yaw"]
-                or not robot.fresh()):
-            raise ValueError("Unbound departure image")
-        available[name]=observation_attachment(name,raw,current=False)
-    return [available[key] for key in shown_ids(amended)]
-
-
 class RowRobot:
     """Public capability adapter shared by all arms. No hidden assets available."""
     def __init__(self,flight,history,settings,root):
@@ -69,6 +38,7 @@ class RowRobot:
         self.epoch=flight.epoch
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
         self.return_boundary=self.last_return=None
+        self.presented=set()
         self.intent=Intention()
         self.update_work=settings['policy'].get('reconcile_updates',False)
         self.many_order=bool(settings["policy"].get("many_order") and settings["policy"].get("released_order"))
@@ -89,7 +59,7 @@ class RowRobot:
         self.flight.platform.execution_deadline_monotonic=self._end
 
     def log(self,kind,**info):
-        append_json(self.root/"scheduler.jsonl",dict(event=kind,t=monotonic(),**info))
+        append_json(self.root/"scheduler.jsonl",dict(event=kind,t=info.pop("_issued_at",monotonic()),**info))
 
     def snapshot(self):
         s=self.flight.platform.adapter.snapshot()
@@ -188,6 +158,7 @@ class RowRobot:
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
                          on_order=self.intent.on_order,many_order=self.many_order,on_pair=self.intent.on_pair,on_pair_leg=self.intent.on_pair_leg)
+            self.presented.update((v["key"],v["received"],v["sha256"]) for v in shown.values())
             source=shown.get(data.get("current_image_id"))
             seconds=None
             if (source and source["key"] in added and not data.get("pending_surveys")
@@ -674,7 +645,9 @@ class Loop:
             robot.log("transit-cancelled",step=self.step)
             return None
         launched=monotonic()
-        flight.move(name,single=True,waypoint=pose)
+        if not launch(self,task,lambda:flight.move(name,single=True,waypoint=pose),proof=decision["proof"])[0]:
+            robot.log("transit-cancelled",step=self.step)
+            return None
         robot.costs.update(known.at,name,monotonic()-launched)
         if not robot.fresh() or robot.active()!=name:
             raise RuntimeError("No verified intermediate arrival")
@@ -740,16 +713,19 @@ class Loop:
         if task.done():
             return None
         start=monotonic()
-        flight.move(via,single=True,waypoint=step[1])
+        if not launch(self,task,lambda:flight.move(via,single=True,waypoint=step[1]),proof=proof)[0]:
+            robot.log("adjacent-cancelled",step=self.step,site=target)
+            return None
         robot.costs.update(s.at,via,monotonic()-start)
         if robot.active()!=via or not robot.fresh():
             raise RuntimeError("Unconfirmed adjacent front")
         if (task.done() or self.ledger.facts!=s.facts or self.ledger.offer!=s.order or
                 not robot.single_leg(target) or self.ledger.violations or self.ledger.conflict or task.done()):
             return "partial"
-        robot.log("advance",step=self.step,site=target,origin=s.at,via=via,
-                  selected=selection["selected"],sent=signal.sent_at)
-        robot.move(target,single=True)
+        if not launch(self,task,lambda:robot.move(target,single=True),event="advance",
+                      step=self.step,site=target,origin=s.at,via=via,selected=selection["selected"],
+                      sent=signal.sent_at)[0]:
+            return "partial"
         self.held=robot.observe()
         return "arrived"
 
@@ -871,6 +847,8 @@ class Loop:
             try:
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     f=pool.submit(ask)
+                    if check_pending(self):
+                        f=Pending(self,f)
                     while not f.done() and not signal.wait(.005):
                         pass
                     if signal.is_set() and not f.done():
@@ -928,6 +906,10 @@ class Loop:
                         if attached and not paired and not rescue:
                             from .pending_evidence import consider
                             selection=consider(self,state,selection,prior,f,attached)
+                        if (self.options.get("pause_shown") and not paired and not attached and not rescue
+                                and at.startswith("D") and not f.done()):
+                            from .attachments import pause_shown
+                            selection=pause_shown(self,state,selection,prior,f,data,images)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if (self.options.get("survey_transit") and not paired and not rescue and not f.done()
@@ -954,18 +936,8 @@ class Loop:
                                         and (proof.get("motion") or 0)<self.robot.motion_limit-self.robot.flight.motion
                                         and (proof.get("seconds") or 0)<self.robot.execution_deadline_monotonic-monotonic()
                                         and not f.done()):
-                                    self.robot.log("advance",step=step,site=k,origin=at,
-                                              selected=selection["selected"],sent=signal.sent_at)
-                                    if selection.get("inserted"):
-                                        from .insert_ready import perform
-                                        early=perform(self,f,selection,data,prior)
-                                    else:
-                                        try:
-                                            self.robot.move(k,single=True)
-                                            self.held=self.robot.observe()
-                                            early=selection
-                                        except (ValueError,RuntimeError,TimeoutError) as exc:
-                                            self.robot.log("advance-failed",step=step,error=type(exc).__name__)
+                                    from .departure import advance
+                                    early=advance(self,f,selection,data,prior,at,k,signal)
                             elif (not paired and not f.done() and at.startswith("D") and k.startswith("D")
                                   and abs(int(at[1:])-int(k[1:]))==1):
                                 # A direct-only map can require the already observed

@@ -300,7 +300,10 @@ def start(loop,job,task,signal,facts):
         r.log("packet-stage-cancel",**move)
         return
     begin=monotonic()
-    flight.move(via,single=True,waypoint=waypoint)
+    from .departure import launch
+    if not launch(loop,task,lambda:flight.move(via,single=True,waypoint=waypoint),proof=proof)[0]:
+        r.log("packet-stage-cancel",**move)
+        return
     r.costs.update(at,via,monotonic()-begin)
     if not r.fresh() or r.active()!=via or not matches(r.snapshot(),waypoint):
         raise RuntimeError("Unconfirmed provisional position")

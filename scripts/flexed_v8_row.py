@@ -33,6 +33,8 @@ def flat(p):
 
 
 class Flight:
+    gate_at_departure=True
+
     def __init__(self, backend, root, count, deadline):
         self.platform=backend
         self.root=root
@@ -65,6 +67,8 @@ class Flight:
             from research.flexed_v8.pair_transit import Superseded
             raise Superseded
         self.event("move_start",key=key,goal=goal,origin=origin)
+        if gate is not None and hasattr(gate,"issued"):
+            gate.issued()
         try:
             try:
                 reached=flat(self.platform.move(goal))
@@ -184,7 +188,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","fixed-separate","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release","priority-first","stationary-first"}
+METHODS={"original","common","fixed-separate","without-approach","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit","without-detail-merge","fixed-no-id-leg","without-joint-return","without-sweep","without-survey-transit","marginal-survey","without-variable","without-released-order","early-group","without-ordered","without-many-order","nearest-release","priority-first","stationary-first"}
 
 
 def fixture(cfg):
@@ -265,6 +269,9 @@ def controller_run(folder,reg,method):
         # One-bit ablations. All candidate generation, prompt and actual
         # sensing remain those of the same parent procedure.
         run_method=method
+        if method=="without-approach":
+            run_method="flexed"
+            controls["policy"]["measured_approach"]=False
         if method=="fixed-separate":
             run_method="without-history"
             controls["policy"]["fixed_separate"]=True
