@@ -494,6 +494,8 @@ def _abort(control):
     control["cancelled"].set()
     response = control.get("response")
     sock = _socket_from(response)
+    if sock is None:
+        sock = control.get("waiting_socket")
     if sock is not None:
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -576,11 +578,73 @@ def _milestone(control, key):
         clock[key]=time.monotonic()
 
 
+def _timed_https_handler(control, deadline):
+    """Keep the standard HTTPS connection, TLS checks and proxy handling.
+
+    Only for a simulator clock. A successful write records local submission,
+    not server acceptance. No connection, body or identity enters the log.
+    An expired setup may not send the request after its owner has timed out.
+    """
+    def live():
+        if control["cancelled"].is_set() or time.monotonic() >= deadline:
+            raise TransportError("timeout", "模拟任务请求已到时限。")
+
+    class TimingConnection(http.client.HTTPSConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            original = self._create_connection
+
+            def dial(*args, **kwargs):
+                live()
+                socket_ = original(*args, **kwargs)
+                _milestone(control, "tcp")
+                try:
+                    live()
+                except TransportError:
+                    socket_.close()
+                    raise
+                return socket_
+            self._create_connection = dial
+
+        def connect(self):
+            live()
+            _milestone(control, "connecting")
+            super().connect()
+            control["waiting_socket"] = self.sock
+            _milestone(control, "tls")
+            try:
+                live()
+            except TransportError:
+                self.close()
+                raise
+
+        def send(self, data):
+            live()
+            return super().send(data)
+
+        def request(self, *args, **kwargs):
+            live()
+            result = super().request(*args, **kwargs)
+            _milestone(control, "submitted")
+            return result
+
+    class Handler(urllib.request.HTTPSHandler):
+        def do_open(self, http_class, req, **kwargs):
+            # The parent passes the interpreter's own TLS settings, including
+            # customizations on Python versions where these differ.
+            return super().do_open(TimingConnection, req, **kwargs)
+
+    return Handler()
+
+
 def _perform(request, deadline, control, token):
     request_id = None
     status = None
     try:
-        opener = urllib.request.build_opener(_NoRedirect())
+        handlers = [_NoRedirect()]
+        if control.get("simulation_clock") is not None:
+            handlers.append(_timed_https_handler(control, deadline))
+        opener = urllib.request.build_opener(*handlers)
         remaining = deadline - time.monotonic()
         if remaining <= 0 or control["cancelled"].is_set():
             raise TransportError("timeout", "Responses 请求超过总时限。")

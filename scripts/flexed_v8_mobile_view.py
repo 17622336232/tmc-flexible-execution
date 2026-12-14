@@ -44,6 +44,8 @@ def record(root,cfg,blobs):
     summary=audit(root,cfg)
     run=read(root/"result.json")
     g=read(root/"grade.json")
+    from scripts.flexed_v8_mobile_resume import completed_replan
+    recovered=completed_replan(run,g,lines(root/"private/robot/model_calls.jsonl"),cfg["per_request"])
     raw=root/"private/flight"
     start=run["started"]
     q,b,unfinished=clock_data(root)
@@ -53,7 +55,7 @@ def record(root,cfg,blobs):
     pictures=[]
     archive=lines(raw/"flight.jsonl")
     facts={}
-    if g["strict"]:
+    if g["strict"] or recovered:
         for r in run["report"]["records"]:
             d=r["facts"]
             if "cracked" in d:
@@ -290,7 +292,9 @@ def record(root,cfg,blobs):
                 cost=g["restricted_s"],wait=g["wait_s"],calls=g["sends"],shared=g["overlap_s"],
                 service=g["service_s"],body=g["physical_s"],sim=summary["fixed_6s"],compute=summary["decision_ms"],
                 delivered=g["delivered"],required=g["required"],back=g["return_home"],
-                reason="模型请求超时" if "timeout" in g["failures"] else
+                recovered_call=recovered,
+                reason="超时后补齐，严格未过" if recovered else
+                "模型请求超时" if "timeout" in g["failures"] else
                 "模型连接中断" if "network_error" in g["failures"] else
                 "已用完本趟请求" if "ModelAttemptLimitExceeded" in g["failures"] else
                 "工位状态与实测位置不一致" if cfg["id"]=="row-dev01" else
@@ -415,8 +419,8 @@ function chooseGroup(i){
     b.onclick=()=>chooseGroup(j);return b;
   }));
   by('mission').textContent=page.count+' 台机柜 · 同场景对照';
-  by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
-  by('cap').textContent='本组失败按 '+page.limit+' 秒计。未通过的实际秒数表示停止时刻。只对完成的路线按每问 6 秒重算，结果仅供参考。'+
+  by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 趟严格通过，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
+  by('cap').textContent='本组失败按 '+page.limit+' 秒计。未通过的实际秒数表示停止时刻。只对严格通过的路线按每问 6 秒重算，结果仅供参考。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
   for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
@@ -451,7 +455,7 @@ function compare(){
   const route=r=>r.route.filter(v=>v.startsWith('D')).map(v=>v.slice(1)).join(' → ')||'无';
   const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。'+(a!==b&&a.pass_ok&&b.pass_ok&&route(a)===route(b)?'两者读号顺序一致，时间差不能归因于读号重排。':'');
   by('contrast').textContent=intro+(a===b?'请选两种方法。':!a.pass_ok||!b.pass_ok?
-     '存在未完成任务，实际停止时间不能用来比较完成速度。':
+     '至少一趟未严格通过，实际用时单列，不能据此计算配对提速。':
      a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。');
 }
 function choose(x){
@@ -468,6 +472,7 @@ function choose(x){
   const meaning={
     'original':'GPT 每次选择一个动作，返航后另行提交报告。',
     'common':'保留相同的照片记录、授权和交付接口，关闭额外的执行调度。',
+    'early-group':'有合法分组时尽早发出首问，再选能留足补查预算的后续分组。',
     'prior-pricing':'共用相同路线检查和请求预算，保留第 7 组的首站价格计算。',
     'without-approach':'使用与新版相同的执行器，把首段最坏情况的时间预留也用于估价。',
     'fixed-separate':'获准改序后，在预算允许时逐台问编号，等待中可以去下一台。',
@@ -480,6 +485,7 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
+    (x.recovered_call?'第 '+x.recovered_call+' 问超时，后续规划补齐了证据。按登记规则仍记失败。':'')+
     (x.pair_option&&['flexed','without-history','fixed-separate','prior-pricing','without-approach','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
   const extra=['flexed','without-history','fixed-separate','prior-pricing','without-approach','without-merge','without-transit','without-detail-merge','without-sweep','without-survey-transit','marginal-survey','without-variable','early-group','without-ordered','without-released-order','nearest-release','stationary-first','priority-first','without-many-order'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?

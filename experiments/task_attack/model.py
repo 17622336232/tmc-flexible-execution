@@ -175,6 +175,9 @@ class ModelClient:
                     record['service_phase_seconds']={key:clock[key]-a for key in
                         ('open','headers','event','first_text','accepted')
                         if type(clock.get(key)) in (float,int) and a<=clock[key]<=b}
+                    record['connection_phase_seconds']={key:clock[key]-a for key in
+                        ('connecting','tcp','tls','submitted')
+                        if type(clock.get(key)) in (float,int) and a<=clock[key]<=b}
                 if self.experiment:
                     self.last_experiment_clock = (self.calls, record['dispatched_monotonic_seconds'],
                                                   record['return_monotonic_seconds'])

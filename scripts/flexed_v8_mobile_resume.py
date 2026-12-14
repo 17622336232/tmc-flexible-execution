@@ -1,6 +1,6 @@
 """Reconcile an interrupted group, issuing at most one unstarted arm.
 
-The first moving supervisor stops on any failed transport. Permit a new
+The worker can finish a distinct replan after a skill timeout. Permit a new
 position only after independent verification of each finalized single
 deadline timeout. Multiple incidents need an explicit digest of all seals,
 with successful intervening requests. Never retry a failed or partial arm.
@@ -36,6 +36,53 @@ def terminal_timeout(outcome,records,send_count,timeout):
         return False
     dt=last["return_monotonic_seconds"]-last["dispatched_monotonic_seconds"]
     return bool(abs(dt-timeout)<1 and 0<last.get("effective_timeout_seconds",0)<=timeout)
+
+
+def completed_replan(outcome,grade,records,timeout):
+    """Recognize an already completed MiniSpec replan, never authorize a retry.
+
+    The scorer is independently rerun by seal() before this check. The
+    transport failure and full time penalty stand, even when the later,
+    distinct planning turn supplied the missing evidence and reached H.
+    Return the one-based *actual* dispatch of the interruption.
+    """
+    if (grade.get("method")!="typefly" or outcome.get("method")!="typefly"
+            or grade.get("failures")!=["failed-request"] or grade.get("strict") is not False
+            or not grade.get("return_home") or not grade.get("required")
+            or grade["required"]!=grade.get("delivered")
+            or grade.get("sends")!=len(records) or outcome.get("error") or outcome.get("external")
+            or (outcome.get("report") or {}).get("outcome")!="accepted"):
+        return None
+    failures=[n for n,v in enumerate(records) if v.get("error")]
+    if len(failures)!=1 or not 0<failures[0]<len(records)-1:
+        return None
+    i=failures[0]
+    event=records[i]
+    err=event["error"]
+    later=records[i+1]
+    before=event.get("input") or {}
+    after=later.get("input") or {}
+    stamp=records[0].get("instructions_sha256")
+    if (not stamp or not (records[0].get("output") or {}).get("program")
+            or not event.get("instructions_sha256") or event["instructions_sha256"]==stamp
+            or later.get("instructions_sha256")!=stamp or not after.get("last_tool_feedback")
+            or after.get("question_photos") or not before.get("question_photos")
+            or not (later.get("output") or {}).get("program")
+            or not all(q.get("output") and not q.get("error") for n,q in enumerate(records) if n!=i)
+            or not all(key in err for key in ("type","status","code"))
+            or err.get("type")!="TransportError" or err.get("status") is not None
+            or err.get("code")!="timeout" or event.get("output")
+            or set(event.get("service_phase_seconds") or {})!={"open"}
+            or event.get("effective_timeout_seconds")!=timeout
+            or not 0<event.get("dispatched_monotonic_seconds",0)<event.get("return_monotonic_seconds",0)
+                      <=later.get("dispatched_monotonic_seconds",0)
+            or not abs(event["return_monotonic_seconds"]-event["dispatched_monotonic_seconds"]-timeout)<1.):
+        return None
+    if any(not isinstance(x,dict) or not x.get("view") or (
+            grade.get("evidence",{}).get(x["view"],{}).get("call",0)<=i+1)
+            for x in before["question_photos"]):
+        return None
+    return i+1
 
 
 def local_limit(outcome,records,send_count,limit):
@@ -122,6 +169,7 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
     rows=[]
     used=0
     recovered=[]
+    replanned=[]
     disconnects=[]
     exhausted=[]
     positions=[]
@@ -154,6 +202,11 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                     or len(calls)!=g["sends"] or "attempt-ledger" in g["failures"]):
                 if g["strict"] or "attempt-ledger" in g["failures"] or g["restricted_s"]!=cfg["deadline"]:
                     raise RuntimeError("No continuation with unresolved attempt or grade")
+                incident=completed_replan(outcome,g,calls,cfg["per_request"])
+                if incident is not None:
+                    positions.append(used-len(calls)+incident)
+                    replanned.append(name)
+                    continue
                 if ("ModelAttemptLimitExceeded" in g["failures"]
                         and local_limit(outcome,calls,g["sends"],cfg["per_arm"])):
                     exhausted.append(name)
@@ -169,7 +222,7 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
             write_json(directory/"summary.json",dict(used=sum(r["sends"] for r in rows),cap=cfg["max_sends"],
                        planned=len(cfg["order"]),sealed=len(rows),rows=rows,
                        prior_timeouts_retained=recovered,prior_disconnects_retained=disconnects,
-                       prior_local_limits_retained=exhausted))
+                       prior_local_limits_retained=exhausted,failed_with_later_replan=replanned))
         summarize()
         key=review_key(digest(manifest),seals,new)
         print("sealed",len(rows),"used",used,"timeouts retained",recovered,"next",new,flush=True)
@@ -177,12 +230,14 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
             print("terminal disconnects retained",disconnects,flush=True)
         if exhausted:
             print("local per-arm caps retained",exhausted,flush=True)
-        if new and (len(positions)>1 or disconnects or exhausted):
+        if replanned:
+            print("strict failure with a later completed replan",replanned,flush=True)
+        if new and (len(positions)>1 or disconnects or exhausted or replanned):
             print("previous dispatch positions",positions,"review key",key,flush=True)
         if not issue or not new:
             return
         ok=admissible(positions,review,key) if positions else bool(exhausted)
-        if (not ok or exhausted and review!=key or used+cfg["per_arm"]>cfg["max_sends"]):
+        if (not ok or (exhausted or replanned) and review!=key or used+cfg["per_arm"]>cfg["max_sends"]):
             raise ValueError("Unreviewed seals, adjacent outages or exhausted budget")
         health=None
         if disconnects:
@@ -192,10 +247,12 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                 health=verify_link()
         elif reviewed_disconnect:
             raise ValueError("Unexpected connection review")
+        if replanned and positions and positions[-1]==used and not health:
+            health=verify_link()
         ep=directory/new
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(manifest),parent=os.getpid(),
-              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects+exhausted,reviewed_prefix=key,link_check=health))
+              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects+exhausted+replanned,reviewed_prefix=key,link_check=health))
         with (ep/"worker.log").open("x") as stream:
             result=subprocess.run([sys.executable,"-m","scripts.flexed_v8_row","worker",cfg["id"][4:],
                 "--config",str(path),"--method",new],env={**os.environ,"FLEXED_V8_PARENT":str(os.getpid())},

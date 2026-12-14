@@ -787,7 +787,7 @@ def timing_and_adoption(ep,cfg,g):
                 setup_s=sum(sum(q.get("preparation_seconds",{}).values()) for q in calls))
 
 
-def inspect(groups):
+def inspect(groups,*,all_passed=False):
     rows=[]
     for group in groups:
         path=BASE/group
@@ -799,7 +799,7 @@ def inspect(groups):
             audit(ep,cfg)
             g=read(ep/"grade.json")
             result=dict(group=group,arm=name,passed=g["strict"],co_reads=evidence(ep,g),timings=timing_and_adoption(ep,cfg,g),**materials(ep,g))
-            if g["strict"] and (name=="flexed" or any(v.get("exposure_count")==3 for v in result["timings"]["combined"])):
+            if g["strict"] and (all_passed or name=="flexed" or any(v.get("exposure_count")==3 for v in result["timings"]["combined"])):
                 result["challenges"]=controls(ep,cfg)
                 audit(ep,cfg)
             rows.append(result)
@@ -809,9 +809,10 @@ def inspect(groups):
 def main():
     ap=ArgumentParser()
     ap.add_argument("groups",nargs="+")
+    ap.add_argument("--all-passed",action="store_true",help="Challenge every strictly completed arm, including reference methods")
     ap.add_argument("--out",type=Path,required=True)
     args=ap.parse_args()
-    result=inspect(args.groups)
+    result=inspect(args.groups,all_passed=args.all_passed)
     write(args.out,dict(scope="Post-seal checks only. No new robot executions, no new sends.",
                          rows=result,program=digest(Path(__file__))))
     print("Copies rejected",sum(len(r.get("challenges",{})) for r in result))

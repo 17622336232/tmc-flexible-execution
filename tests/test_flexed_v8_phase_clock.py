@@ -74,3 +74,96 @@ class PhaseClock(TestCase):
             split(dict(row,service_phase_seconds={"open":.1,"accepted":1.}),[])
         row["service_phase_seconds"].pop("first_text")
         self.assertEqual(split(row,[])["post_s"],0.)
+
+
+class ConnectionClock(TestCase):
+    """Run the real stdlib request path on a fake socket, never the network."""
+    def local(self,stall=None):
+        from time import monotonic
+        from threading import Event
+        from socket import timeout
+        import ssl
+        with patch.object(sys,"path",[str(Path("bridge").resolve()),*sys.path]):
+            from uav_bridge import responses_transport as link
+        control=dict(cancelled=Event(),simulation_clock={})
+        written=[]
+        handshake=[]
+        class Socket:
+            closed=False
+            def setsockopt(self,*args):
+                pass
+            def settimeout(self,*args):
+                pass
+            def close(self):
+                self.closed=True
+            def sendall(self,data):
+                if stall=="upload":
+                    raise timeout()
+                written.append(data)
+            def makefile(self,*args,**kwargs):
+                if stall=="response":
+                    raise timeout()
+                return BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        connected=Socket()
+        def dial(*args,**kw):
+            if stall=="connect":
+                raise timeout()
+            if stall=="cancel-tcp":
+                control["cancelled"].set()
+            return connected
+        def wrap(context,sock,**kw):
+            if stall=="handshake":
+                raise timeout()
+            if stall=="cancel-tls":
+                control["cancelled"].set()
+            handshake.append((context.verify_mode,context.check_hostname,kw.get("server_hostname")))
+            return sock
+        handler=link._timed_https_handler(control,monotonic()+2.)
+        opener=link.urllib.request.build_opener(link.urllib.request.ProxyHandler({}),handler,link._NoRedirect())
+        req=link.urllib.request.Request(link._ENDPOINT,data=b"unit-example",method="POST")
+        with patch.object(link.socket,"create_connection",dial),patch.object(ssl.SSLContext,"wrap_socket",wrap):
+            if stall:
+                with self.assertRaises((timeout,link.TransportError,link.urllib.error.URLError)):
+                    opener.open(req,timeout=1)
+            else:
+                with opener.open(req,timeout=1) as response:
+                    self.assertEqual(response.read(),b"{}")
+                self.assertEqual(handshake,[(ssl.CERT_REQUIRED,True,"api.openai.com")])
+                self.assertEqual(b"".join(written).count(b"unit-example"),1)
+        if stall in ("cancel-tcp","cancel-tls"):
+            self.assertTrue(connected.closed)
+            self.assertFalse(written)
+        marks=control["simulation_clock"]
+        self.assertTrue(all(type(v) is float for v in marks.values()))
+        self.assertEqual(list(marks.values()),sorted(marks.values()))
+        return list(marks)
+
+    def test_local_probes_never_change_security_or_retry(self):
+        stages=["connecting","tcp","tls","submitted"]
+        self.assertEqual(self.local(),stages)
+        for i,k in enumerate(("connect","handshake","upload","response"),1):
+            self.assertEqual(self.local(k),stages[:i])
+        for name in ("cancel-tcp","cancel-tls"):
+            self.local(name)
+
+    def test_report_local_write_but_never_infer_old_connection_stages(self):
+        from scripts.flexed_v8_service_phases import connection,split
+        r=dict(logical_job_attempt=1,dispatched_monotonic_seconds=50.,return_monotonic_seconds=95.,
+               image_sha256=[],error={"code":"timeout"},service_phase_seconds={"open":.05})
+        self.assertIsNone(split(r,[])["connection"])
+        mark=dict(connecting=.1,tcp=.3,tls=.6,submitted=1.2)
+        rr=dict(r,connection_phase_seconds=mark)
+        c=split(rr,[])["connection"]
+        self.assertEqual(c["last"],"submitted")
+        self.assertFalse(c["received_headers"])
+        self.assertAlmostEqual(c["after_write_s"],43.8)
+        for bad in (dict(tcp=.2),dict(mark,connecting=.02),dict(mark,submitted=46.),
+                    dict(mark,tls=.2),dict(mark,tls=float("nan")),dict(mark,more=2.)):
+            with self.assertRaises(ValueError):
+                connection(dict(rr,connection_phase_seconds=bad),45.)
+        for bad in ({},{"connecting":.1},dict(mark,submitted=1.6)):
+            with self.assertRaises(ValueError):
+                connection(dict(rr,connection_phase_seconds=bad,service_phase_seconds={"open":.05,"headers":1.5}),45.)
+        c=connection(dict(rr,service_phase_seconds={"open":.05,"headers":1.5}),45.)
+        self.assertTrue(c["received_headers"])
+        self.assertAlmostEqual(c["after_write_s"],.3)

@@ -18,6 +18,28 @@ from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 ORDER=("open","headers","event","first_text","accepted")
 
 
+CONNECTION=("connecting","tcp","tls","submitted")
+
+
+def connection(record,duration):
+    """Validate a local HTTPS prefix. Old receipts cannot identify a stage."""
+    if "connection_phase_seconds" not in record:
+        return None
+    marks=record["connection_phase_seconds"]
+    service=record["service_phase_seconds"]
+    if (not isinstance(marks,dict) or set(marks)!=set(CONNECTION[:len(marks)])
+        or any(type(v) not in (float,int) or not isfinite(v) or v<0 or v>duration for v in marks.values())
+        or (marks and "open" not in service)
+        or ("headers" in service and "submitted" not in marks)):
+        raise ValueError("Incomplete or invalid connection prefix")
+    times=[service.get("open",0.)]+[marks[k] for k in CONNECTION if k in marks]+[service.get("headers",duration)]
+    if times!=sorted(times):
+        raise ValueError("Out-of-order connection")
+    return dict(marks=marks,last=CONNECTION[len(marks)-1] if marks else "before-connect",
+                after_write_s=times[-1]-marks["submitted"] if "submitted" in marks else None,
+                received_headers="headers" in service)
+
+
 def split(record,body):
     a,b=(record[k+"_monotonic_seconds"] for k in ("dispatched","return"))
     phases=record["service_phase_seconds"]
@@ -47,6 +69,7 @@ def split(record,body):
         raise ValueError("Preparation time")
     return dict(attempt=record["logical_job_attempt"],images=len(record["image_sha256"]),
             terminal=marks[-1] if marks else "before-open",complete=ok,streamed="first_text" in phases,
+            connection=connection(record,b-a),
             failure=(record.get("error") or {}).get("code"),setup_s=prep,phases=phases,
             service_s=b-a,pre_s=ready-a,post_s=b-ready,early_body_s=early,late_body_s=late,
             blocked_pre_s=ready-a-early,blocked_post_s=b-ready-late)
@@ -81,7 +104,8 @@ def study(folder):
     return dict(group=folder.name,registry=digest(reg),code=digest(Path(__file__)),rows=rows,
         scope="Post-seal relative local timestamps. Before first streamed text includes any setup after dispatch. "
               "No text delta means no measured opportunity for streamed control. "
-              "A timeout before headers does not localize networking vs upstream queueing. "
+              "Submission is a local write, not proof the service received the request. "
+              "Historical missing connection clocks cannot distinguish a setup failure from upstream waiting. "
               "Overlap includes failed actions and is not adoption or a causal effect.")
 
 

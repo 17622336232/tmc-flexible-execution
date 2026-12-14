@@ -87,6 +87,9 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
             return super().request(prompt,data,images)
     tape=Conditional(ep,cfg)
     opt=dict(cfg["policy"])
+    if ep.name=="early-group" and method=="early-group":
+        method="without-history"
+        opt["earliest_group"]=True
     if variant=="fixed-separate":
         opt["fixed_separate"]=True
     if hold_s:
@@ -180,7 +183,7 @@ def study(ep,*,fixed=False):
     reg=read(ep.parent/"registration.json")
     cfg=reg["config"]
     history=Path(cfg["history"])
-    if (digest(history)!=reg["files"][str(history)] or ep.name!="flexed"
+    if (digest(history)!=reg["files"][str(history)] or ep.name not in ("flexed","early-group","without-history")
             or not cfg["policy"].get("flexible_width")):
         raise ValueError("Wrong trial type")
     original=audit(ep,cfg)
@@ -266,7 +269,7 @@ def study(ep,*,fixed=False):
         if ({"hold-front","hold-number"}<=set(losses) and
                 abs(expected-losses["hold-front"]-losses["hold-number"])>1.e-5):
             raise ValueError("Inconsistent partial ablations")
-    return dict(group=ep.parent.name,completed=True,rows=results,booked=placements,
+    return dict(group=ep.parent.name,arm=ep.name,completed=True,rows=results,booked=placements,
                 partition=dict(stationary=stay,moving=flight,after_departure=other),
                 original_s=original["elapsed_s"],seal=digest(ep/"digests.json"))
 
@@ -275,9 +278,10 @@ if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
     p.add_argument("groups",nargs="+")
     p.add_argument("--fixed-controls",action="store_true")
+    p.add_argument("--arm",choices=("flexed","early-group","without-history"),default="flexed")
     p.add_argument("--out",type=Path,required=True)
     a=p.parse_args()
-    output=[study(BASE/k/"flexed",fixed=a.fixed_controls) for k in a.groups]
+    output=[study(BASE/k/a.arm,fixed=a.fixed_controls) for k in a.groups]
     write(a.out,dict(program=digest(Path(__file__)),groups=output,
            scope=("Exact nonclock request, answer, movement, early work, evidence and report only. "
                   "First divergence ends support. No alternate wall clock or new model outcome." if a.fixed_controls else
