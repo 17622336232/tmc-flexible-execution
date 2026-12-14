@@ -74,7 +74,9 @@ def record(root,cfg,blobs):
         item["spare"]=any(e["event"]=="camera_end" and e["name"] in reserves and
                 e["sha256"]==item["hh"] and abs(e["t"]-start-item["at"])<.00051 for e in archive)
     phase_marks={}
-    for z in lines(root/"private/robot/model_calls.jsonl"):
+    approvals=[]
+    normalized=lines(root/"private/robot/model_calls.jsonl")
+    for z in normalized:
         if "service_phase_seconds" in z:
             phase_marks[z["logical_job_attempt"]]=dict(first=z["service_phase_seconds"].get("first_text"),
                   headers=z["service_phase_seconds"].get("headers"),failed=bool(z.get("error")))
@@ -176,7 +178,35 @@ def record(root,cfg,blobs):
         else:
             continue
         checkpoints.append(dict(at=v["t"]-start,step=v["step"],text=desc))
-    return dict(name=name,key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
+    for receipt in timeline:
+        if receipt["event"]!="receipt":
+            continue
+        due=receipt["remaining"]
+        if len(due)!=2 or not all(k.startswith("D") for k in due):
+            continue
+        step=receipt["call"]
+        controller=normalized[step-1].get("output") or {}
+        cmd=controller.get("action") or {}
+        goal=cmd.get("goal")
+        if cmd.get("type")!="move" or goal not in due:
+            continue
+        decision=next((v for v in timeline if v["event"] in ("released-order","landed-order") and
+                       v.get("step")==step),None)
+        dest=next((key for a,z,t,key in b if t=="move" and a>=receipt["t"] and key.startswith("D")),None)
+        if cmd.get("immediate") is True:
+            desc="要求立即执行，保留命令"
+        elif decision:
+            chosen=decision.get("selected")
+            desc=("已授权改序" if chosen and chosen!=goal else "比较后保留建议")
+            if decision.get("nearest")==chosen:
+                desc+="，与就近相同"
+        elif g["method"]=="without-released-order":
+            desc="本趟关闭读号重排"
+        else:
+            desc="没有新的顺序决定"
+        approvals.append(dict(time=receipt["t"]-start,call=step,asked=goal,executed=dest,text=desc,
+               bound=bool(g["strict"] and dest in g["evidence"] and g["evidence"][dest]["call"]>step)))
+    return dict(name=name,key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],approvals=approvals,
                 other=summary["other_s"],home_s=go_home,order_updates=len(revised),
                 reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
@@ -240,7 +270,8 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 .track span{display:block;height:100%}.duration{background:var(--sky)}.waiting{background:#d99a3b}.no{color:var(--sand);font-weight:600}.yes{color:var(--teal);font-weight:600}
 .legend span:before{content:"";background:var(--c);display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
 .hgroup{margin-bottom:8px}.memo{margin-top:8px;color:var(--muted);font-size:13px}
-#choices{gap:7px}#choices button{font-size:13px;color:var(--ink);background:#f4f7f8;padding:4px 10px}
+#handoff{background:#f5f8f9;border-left:3px solid var(--teal);margin:9px 0;padding:7px 12px;font-size:14px}
+#handoff:empty{display:none}#choices{gap:7px}#choices button{font-size:13px;color:var(--ink);background:#f4f7f8;padding:4px 10px}
 #choices button.attached{background:var(--tint);color:#066058}#choices:empty{display:none}
 #summary{font-size:14px}.numbers{gap:17px;color:var(--muted);font-size:13px}.numbers b{font-size:19px;color:var(--ink);margin-right:5px}
 #route{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:9px 0 15px;font-size:13px}
@@ -277,7 +308,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <label>与　<select id="right" aria-label="比较方法"></select></label></div>
 <p class="memo" id="contrast"></p></section>
 <section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
-<p class="memo" id="receipt"></p><div id="route"></div><div id="choices" class="strip"></div>
+<p class="memo" id="receipt"></p><div id="handoff"></div><div id="route"></div><div id="choices" class="strip"></div>
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
 <div class="ruler" id="ruler"></div>
 <div class="controls"><button type="button" id="play">回放 ×4</button><input id="scrub" type="range" min="0" step=".01" aria-label="回合内时间"><output id="stamp"></output></div>
@@ -306,7 +337,7 @@ function chooseGroup(i){
   by('summary').textContent=page.runs.filter(x=>x.pass_ok).length+' / '+page.runs.length+' 项完整交付，合计 '+page.runs.reduce((s,r)=>s+r.calls,0)+' 次派发';
   by('cap').textContent='本组失败按 '+page.limit+' 秒计。固定每问 6 秒只重算已有路线的时钟，不代表重新实验。'+
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
-  for(const [id,key] of [['left','flexed'],['right','without-history']]){
+  for(const [id,key] of [['left','flexed'],['right',page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
     select.replaceChildren(...page.runs.map(v=>new Option(v.name,v.key)));
     select.value=(page.runs.find(v=>v.key===key)||page.runs[id==='left'?0:page.runs.length-1]).key;
@@ -321,7 +352,7 @@ function compare(){
   const [a,b]=['left','right'].map(id=>page.runs.find(v=>v.key===by(id).value));
   const delta=x=>(x>=0?'多用 ':'少用 ')+f(Math.abs(x))+' 秒';
   const route=r=>r.route.filter(v=>v.startsWith('D')).map(v=>v.slice(1)).join(' → ')||'无';
-  const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。';
+  const intro=a.name+' 和 '+b.name+' 的近拍顺序分别为 '+route(a)+' 和 '+route(b)+'。'+(a!==b&&a.pass_ok&&b.pass_ok&&route(a)===route(b)?'两者读号顺序一致，时间差不能归因于读号重排。':'');
   by('contrast').textContent=intro+(a===b?'请选两种方法。':!a.pass_ok||!b.pass_ok?
      '存在未完成任务，实际停止时间不能用来比较完成速度。':
      a.name+' 整项'+delta(a.seconds-b.seconds)+'。飞行和拍照'+delta(a.body-b.body)+'，单独等待'+delta(a.wait-b.wait)+'，其他开销'+delta(a.other-b.other)+'。返航飞行已计入动作，两者分别用了 '+f(a.home_s)+' 和 '+f(b.home_s)+' 秒。把每问都按 6 秒算，沿原路线估算'+delta(a.sim-b.sim)+'。该估算不改变动作和判读。');
@@ -347,6 +378,9 @@ function choose(x){
        '推迟近拍 '+x.changed+' 次，另做现场复核 '+x.reconsidered+' 次。':''):'';
   const cover=x.reserves?' 另拍了 '+x.reserves+' 张备用照，报告采用 '+x.reserve_used+' 张。':'';
   by('receipt').textContent=face+extra+cover+(x.order_updates?' 获准重排编号 '+x.order_updates+' 次。':'')+' 实耗包含飞行、拍摄、单独等待及其他开销。';
+  by('handoff').textContent=x.approvals.map(q=>
+    f(q.time)+' 秒，两项近拍都已获准。GPT 建议先去第 '+q.asked.slice(1)+' 台。'+q.text+'。'+
+    (q.executed?'实际先到第 '+q.executed.slice(1)+' 台'+(q.bound?'，近照进入了最终报告。':'，未确认最终采用。'):'未完成近拍。')).join(' ');
   const marks=[];
   function jump(step,text,kind){
     const span=x.model.find(z=>z[3]===step);if(!span)return;
