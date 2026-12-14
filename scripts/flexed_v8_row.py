@@ -86,11 +86,15 @@ class Flight:
         self.event("move_end",key=key,actual=reached)
         return reached
 
-    def move(self,key,*,single=False):
+    def move(self,key,*,single=False,waypoint=None):
         if self.blocked:
             raise RuntimeError("Native stop not resolved")
         if monotonic()>=self.until:
             raise TimeoutError("Mission time exhausted")
+        if waypoint is not None:
+            if (not single or not key.startswith("S") or self.visited.get(key)!=waypoint):
+                raise ValueError("Unverified intermediate location")
+            self.platform.check_goal(waypoint)
         if key=="H":
             self.trail.return_home(flat(pose(self.platform)),self.platform.check_goal,
                                    lambda i,g:self.leg("H" if i==0 else "home-leg-"+str(i),g),self.event)
@@ -106,9 +110,12 @@ class Flight:
                 if not single:
                     via_observed(flat(pose(self.platform)),self.goals[key],self.visited,
                                  self.platform.check_goal,self.leg,self.event)
-                observed=self.leg(key,self.goals[key])
-                if key.startswith("S"):
-                    self.visited[key]=observed
+                if waypoint is not None:
+                    self.leg("via-"+key,waypoint)
+                else:
+                    observed=self.leg(key,self.goals[key])
+                    if key.startswith("S"):
+                        self.visited[key]=observed
             finally:
                 stop.set()
                 sampler.join()
@@ -172,7 +179,7 @@ def probe(folder, cfg, path):
     simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
 
 
-METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge"}
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early","without-merge","without-transit"}
 
 
 def registration(path,cfg):

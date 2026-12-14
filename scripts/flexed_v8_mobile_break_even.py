@@ -143,6 +143,36 @@ def same_route(folder,merged,ordinary,donors,prior):
         assumption="Only for common zero setup. Keep the real single-read flight, all conditional follow-ups and every later event cost. A changed future answer is never scored.")
 
 
+def placement(comparisons):
+    """Compare two distinct pair placements on a common, approved trajectory."""
+    candidates={q["pair_method"]:q["same_route"] for q in comparisons if q["reference"]=="without-merge"
+                and q["same_route"] and q["same_route"]["available"]}
+    if not {"flexed","without-history"}<=set(candidates):
+        return dict(available=False)
+    new,fixed=candidates["flexed"],candidates["without-history"]
+    if new["pair"]==fixed["pair"]:
+        return dict(available=False,reason="same placement")
+    if set(new["by_clock"])!=set(fixed["by_clock"]):
+        raise ValueError("Unmatched reference intervals")
+    rows=[]
+    for name,c in new["by_clock"].items():
+        ref=fixed["by_clock"][name]
+        if len(c["earlier_pair_scenarios"])!=len(ref["earlier_pair_scenarios"]):
+            raise ValueError("Incompatible calibration")
+        delta=[a-b for a,b in zip(c["earlier_pair_scenarios"],ref["earlier_pair_scenarios"])]
+        rows.append(dict(donor=name,same_pair_time_s=delta,
+                         observed_pair_time_s=c["measured"]["saved_s"]-ref["measured"]["saved_s"]))
+    values=[s for q in rows for s in q["same_pair_time_s"]]
+    actual=[q["observed_pair_time_s"] for q in rows]
+    def summary(v):
+        return dict(mean=sum(v)/len(v),minimum=min(v),maximum=max(v),
+                    signs=[sum(x>.001 for x in v),sum(abs(x)<=.001 for x in v),sum(x<-.001 for x in v)])
+    return dict(available=True,selected=new["pair"],fixed=fixed["pair"],
+                both_admitted_without_clock_change=new["raw_eligible"] and fixed["raw_eligible"],
+                rows=rows,equal_s=summary(values),individual_s=summary(actual),
+                scope="One physical reference, conditional on the rest of the inspection being unchanged. Positive favors FlexED.")
+
+
 def results(folder,*,require_complete=True):
     cfg=read(folder/"registration.json")["config"]
     path=Path(cfg["history"])
@@ -191,7 +221,8 @@ def results(folder,*,require_complete=True):
                extra_failure_limit=bounds([v for q in grid.values() for v in q["break_even_extra_failure"]]),
                same_singles_delta_s=bounds([q["same_singles_observed_pair_delta_s"] for q in grid.values()])))
     return dict(group=folder.name,registration=digest(folder/"registration.json"),excluded=excluded,
-                photo_pair_times=fixed,individual_donors=sorted(complete),comparisons=comparisons)
+                photo_pair_times=fixed,individual_donors=sorted(complete),comparisons=comparisons,
+                placement=placement(comparisons))
 
 
 def main():
@@ -203,6 +234,8 @@ def main():
     write(args.out,dict(program=digest(Path(__file__)),rows=rows,
         scope="Conditional on success and fixed actions, with initial setup removed from both. All other incidental co-reads keep their measured time. Positive deltas favor the trace with co-reads. Differences combine changes in travel, grouping and adoption. No new trial or success. The grid is not an independent sample."))
     for group in rows:
+        if group["placement"]["available"]:
+            print("Placement",group["placement"]["equal_s"],group["placement"]["individual_s"])
         for r in group["comparisons"]:
             print(group["group"],r["pair_method"],r["fields"],r["reference"],r["scenarios"],
                   *([round(x,3) for x in r[key]] for key in ("threshold_s","same_singles_delta_s","historical_delta_s","extra_failure_limit")))

@@ -111,7 +111,7 @@ def reconstruct(ep):
     return None
 
 
-def decision_before_first_packet(ep):
+def decision_before_first_packet(ep,*,state_only=False):
     """Reconstruct a formerly admitted pair without reading its response."""
     from research.flexed_v8.pair_schedule import select
     reg=read(ep.parent/"registration.json")
@@ -181,6 +181,8 @@ def decision_before_first_packet(ep):
             3,cfg["motion_budget"]-motion,verified_finish=intent.on_finish)
     if s.work()!=choice["pending"]:
         raise ValueError("Outstanding requirements changed")
+    if state_only:
+        return s,costs,policy,intent
     was=select(s,costs,policy,ep.name,can_redirect=intent.on_owed)
     proposed=select(s,costs,dict(policy,packet_routing=True),ep.name,can_redirect=intent.on_owed)
     return dict(step=step,earlier_calls=step-1,current=s.at,redirect=intent.on_owed,

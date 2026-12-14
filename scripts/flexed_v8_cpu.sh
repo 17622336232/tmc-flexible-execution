@@ -15,6 +15,9 @@ export ROS_MASTER_URI=http://127.0.0.1:11962 GAZEBO_MASTER_URI=http://127.0.0.1:
 if [[ "${args[0]}" == "row" ]]; then
     exec python3 -m scripts.flexed_v8_row "${args[@]:1}"
 fi
+if [[ "${args[0]}" == "transit" ]]; then
+    exec python3 -m scripts.flexed_v8_mobile_transit "${args[@]:1}"
+fi
 if [[ "${args[0]}" == "transfer" ]]; then
     exec python3 -m scripts.flexed_v8_transfer "${args[@]:1}"
 fi

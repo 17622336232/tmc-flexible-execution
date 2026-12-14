@@ -96,11 +96,18 @@ def estimate(s,costs,opt):
             or len({r["case"] for r in static})!=len(static)):
         return dict(reason="unsupported-pair")
     ordinary=defaultdict(list)
+    excluded=0
     for r in service:
         if r["role"]!="S" or r["n"]!=s.images:
             continue
         if r["status"]!="complete":
             return dict(reason="uncertain-single")
+        # The native control prompt still contributes to the failure
+        # veto above. Do not use its longer normal reply time to predict
+        # a single reading by the enhanced controller.
+        if opt.get("comparable_reader") and r["block"].endswith("/original"):
+            excluded+=1
+            continue
         ordinary[r["block"]].append(r["duration"])
     if len(ordinary)<max(2,opt["min_rows"]):
         return dict(reason="no-role-clocks")
@@ -149,6 +156,7 @@ def estimate(s,costs,opt):
     return dict(reason="matched",gain_s=gross*(1-outage)-overhead,
                 group_floor=min(single_prices),pair_upper=max(paired),legs=[t1,t2],
                 joint_support=len(static),distinct_sources=len(visible),blocks=len(ordinary),
+                ordinary_support=sum(map(len,ordinary.values())),different_reader=excluded,
                 probability_shared_outage=outage,risk_delta=change,
                 assumption="Same outage shock. Recoverable omissions budgeted separately.")
 
@@ -219,6 +227,15 @@ def select(s,costs,opt,method,*,recovery=None,can_redirect=False):
             choice.update(selected="combine",why="fixed-legal")
         elif method=="flexed":
             value=estimate(s,costs,opt)
+            if opt.get("comparable_reader"):
+                mixed=estimate(s,costs,dict(opt,comparable_reader=False))
+                choice["mixed_support"]=mixed
+                if mixed["reason"]!="matched":
+                    value=dict(reason="unsupported-mixed")
+                elif value["reason"]=="matched":
+                    value=dict(value,matched_gain_s=value["gain_s"],
+                              gain_s=min(value["gain_s"],mixed["gain_s"]),
+                              risk_delta=max(value["risk_delta"],mixed["risk_delta"]))
             choice["value"]=value
             if value["reason"]=="matched":
                 if value["gain_s"]>opt["margin"] and value["risk_delta"]<=0:

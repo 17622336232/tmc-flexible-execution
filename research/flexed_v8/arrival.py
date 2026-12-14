@@ -37,40 +37,38 @@ def reconcile(backend,goal,error,epoch):
 def unobserved(error):
     return (getattr(error,"code",None)=="goal_unobserved" and
             (getattr(error,"evidence",None) or {}).get("map_query_reason")=="not_known_free")
+def first_observed(current,target,visited,query):
+    """Return the first step of the original route, or None for a direct leg."""
+    def distance(a,b):
+        return dist([a[k] for k in "xyz"],[b[k] for k in "xyz"])
+    try:
+        query(target)
+        return None
+    except ValueError as exc:
+        if not unobserved(exc):
+            raise
+        for k,p in sorted(visited.items(),key=lambda item:distance(item[1],target)):
+            if not k.startswith("S") or distance(p,target)+.5>=distance(current,target):
+                continue
+            try:
+                query(p)
+            except ValueError as sub:
+                if not unobserved(sub):
+                    raise
+                continue
+            return k,p
+        raise
 
 
 def via_observed(current,target,visited,query,move,emit):
-    """Return toward a published service pose along verified survey stops.
-
-    For ordinary actions only. No new destination, no close-ups on the way,
-    no motion without native map clearance. A speculative move must have
-    direct admission instead of committing to multiple segments.
-    """
-    def distance(a,b):
-        return dist([a[k] for k in "xyz"],[b[k] for k in "xyz"])
+    """Follow the same previously observed, individually rechecked stops."""
     remaining=dict(visited)
     for _ in range(len(remaining)+1):
-        try:
-            query(target)
+        step=first_observed(current,target,remaining,query)
+        if step is None:
             return
-        except ValueError as exc:
-            if not unobserved(exc):
-                raise
-            chosen=None
-            for k,p in sorted(remaining.items(),key=lambda item:distance(item[1],target)):
-                if not k.startswith("S") or distance(p,target)+.5>=distance(current,target):
-                    continue
-                try:
-                    query(p)
-                except ValueError as sub:
-                    if not unobserved(sub):
-                        raise
-                    continue
-                chosen=k
-                break
-            if not chosen:
-                raise
-            waypoint=remaining.pop(chosen)
-            emit("observed-via",site=chosen,goal=target,waypoint=waypoint)
-            current=move("via-"+chosen,waypoint)
+        chosen,waypoint=step
+        remaining.pop(chosen)
+        emit("observed-via",site=chosen,goal=target,waypoint=waypoint)
+        current=move("via-"+chosen,waypoint)
     raise RuntimeError("No remaining admitted waypoint")

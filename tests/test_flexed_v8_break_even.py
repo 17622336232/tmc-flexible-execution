@@ -74,3 +74,16 @@ class ReferenceBinding(TestCase):
             self.assertEqual(binding(report,ledger,views),(report,[]))
         ledger.conflict.add("S1")
         self.assertFalse(binding(original,ledger,views)[1])
+class Timelines(TestCase):
+    def test_waiting_credit_requires_actual_prior_approval(self):
+        from scripts.flexed_v8_mobile_factorial import execute
+        body=dict(next=4.,third=4.,repeat=5.,detour=5.,fourth=4.,fifth=4.,near=4.,
+                  inbound=9.,short=6.,long=13.)
+        clocks={k:5. for k in ("S2","S3","S4","S5","S6","D5","D2")}
+        vals=[execute(k,body,clocks,6.,6.,.04,0.) for k in ("single","pair","immediate")]
+        self.assertEqual([v["calls_left"] for v in vals],[7,6,5])
+        self.assertEqual({v["fields"] for v in vals},{7})
+        self.assertEqual(vals[-1]["visits"],["S3","S4","D2","S4","S5","S6","D5","H"])
+        self.assertAlmostEqual(vals[0]["seconds"]-vals[1]["seconds"],-.04)
+        with self.assertRaises(ValueError):
+            execute("illegal",body,clocks,6.,6.,.04,0.)

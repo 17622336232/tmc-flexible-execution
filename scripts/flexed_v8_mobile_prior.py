@@ -46,7 +46,7 @@ def prior(groups,calibrations):
                 h["sources"][str(file)]=digest(file)
             # Use only observations on ordinary controller turns for a
             # forecast of its own next response. No site index enters the sample.
-            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge"):
+            if method not in ("original","common","prefetch","without-history","without-defer","flexed","without-merge","without-transit"):
                 continue
             seen_keys=set()
             for call in receipts:
@@ -206,6 +206,58 @@ def include_returned_packets(h,groups):
     return h
 
 
+def pending_details(folder):
+    """Past timing and action class only. Never consult hidden field values."""
+    robot=folder/"private/robot"
+    seals=read(folder/"digests.json")
+    calls=robot/"model_calls.jsonl"
+    journal=robot/"scheduler.jsonl"
+    if digest(calls)!=seals["private/robot/model_calls.jsonl"]:
+        raise ValueError("Changed earlier calls")
+    jobs=lines(calls)
+    if not journal.exists() and len(jobs)==1 and jobs[0].get("error"):
+        return []
+    if digest(journal)!=seals["private/robot/scheduler.jsonl"]:
+        raise ValueError("Changed earlier observations")
+    receipts={e["call"]:e for e in lines(journal) if e["event"]=="receipt"}
+    result=[]
+    for i,q in enumerate(jobs,1):
+        previous=receipts.get(i-1,{})
+        todo=previous.get("remaining",[])
+        origin=q["input"]["geometry"]["station"]
+        if (not previous.get("offer") or origin not in todo or len(todo)!=2
+                or len(set(todo))!=2 or not all(k.startswith("D") for k in todo)):
+            continue
+        target=next(k for k in todo if k!=origin)
+        action=(q.get("output") or {}).get("action") or {}
+        continued=(action.get("type")=="move" and action.get("goal")==target
+                and origin in receipts.get(i,{}).get("accepted",[])
+                and receipts[i]["remaining"]==[target] and receipts[i].get("offer"))
+        error=q.get("error")
+        if error and error["code"]!="timeout":
+            raise ValueError("Unexpected transport status")
+        result.append(dict(group=folder.parent.name,block=folder.name,call=i,
+                duration=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"],
+                status="timeout" if error else "continues" if continued else "restore"))
+    return result
+
+
+def include_detail_history(h,groups):
+    samples=[]
+    for group in groups:
+        root=BASE/group
+        cfg=read(root/"registration.json")["config"]
+        for arm in cfg["order"]:
+            if arm in ("original","srdrone","typefly") or not (root/arm).exists():
+                continue
+            samples.extend(pending_details(root/arm))
+    if len({(r["group"],r["block"],r["call"]) for r in samples})!=len(samples):
+        raise ValueError("Repeated detail sample")
+    h["two_released"]=samples
+    print("Two released details",Counter(r["status"] for r in samples))
+    return h
+
+
 if __name__=="__main__":
     parser=ArgumentParser()
     parser.add_argument("groups",nargs="+")
@@ -213,6 +265,7 @@ if __name__=="__main__":
     parser.add_argument("--paired-root",type=Path)
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--online-packets",action="store_true")
+    parser.add_argument("--detail-history",action="store_true")
     args=parser.parse_args()
     data=prior(args.groups,args.calibration)
     if args.paired_root:
@@ -222,6 +275,8 @@ if __name__=="__main__":
             parser.error("Include the fixed calibration as well")
         data=include_returned_packets(data,args.groups)
         print("Paired timing observations",len(data["adjacent_surveys"]))
+    if args.detail_history:
+        data=include_detail_history(data,args.groups)
     write(args.out,data)
     print("Clocks",len(data["legs"]),len(data["photos"]),len(data["failures"]))
     print(Counter((r["role"],r["n"],r["status"]) for r in data["mobile"]))

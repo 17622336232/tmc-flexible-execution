@@ -111,3 +111,26 @@ class PacketControl(unittest.TestCase):
                 route,events=self.trial(site,stop)
                 self.assertEqual(route[4],"D"+site[1:])
                 self.assertFalse(any(r.get("reason")=="newly-released-packet" for r in events))
+class MatchedReadTests(unittest.TestCase):
+    def test_real_faster_reader_must_not_regret_using_the_original_clock(self):
+        slow=[dict(v,block="artificial-%d/original"%i,duration=12.) for i,v in enumerate(MOBILE)]
+        matched=[dict(v,duration=4.3) for v in MOBILE]
+        opt=dict(OPT,comparable_reader=True)
+        timings=Costs(POSES,dict(HISTORY,mobile=matched+slow))
+        guarded=select(HERE,timings,opt,"flexed",can_redirect=True)
+        self.assertEqual(guarded["selected"],"single")
+        self.assertEqual(guarded["value"]["different_reader"],16)
+        self.assertGreater(guarded["mixed_support"]["gain_s"],guarded["value"]["matched_gain_s"])
+        long=Costs(POSES,dict(HISTORY,mobile=[dict(v,duration=9.) for v in matched]+slow))
+        self.assertEqual(select(HERE,long,opt,"flexed",can_redirect=True)["selected"],"combine")
+        slow[0]["status"]="timeout"
+        self.assertEqual(select(HERE,long,opt,"flexed",can_redirect=True)["selected"],"single")
+
+    def test_chronological_predictions_only_include_completed_previous_groups(self):
+        from scripts.flexed_v8_mobile_reader import rolling
+        data=[dict(status="complete",block="g01/"+str(k),n=3,role="S",duration=4.)for k in range(4)]
+        data.extend(dict(status="complete",block="g02/"+str(k),n=3,role="S",duration=24.)for k in range(6))
+        data.append(dict(status="timeout",block="g03/a",n=3,role="S",duration=45.))
+        r=rolling(data,4)
+        self.assertEqual([x["same"] for x in r["rows"]],[4.]*6)
+        self.assertEqual(len(r["failed"]),1)

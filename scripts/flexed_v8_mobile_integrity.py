@@ -201,6 +201,45 @@ def materials(ep,g):
     return dict(held_new_shells=joint,old_detail_interruptions=debts)
 
 
+def verify_transits(journal,timings,body,g,receipts):
+    """Use measured motion only. No exposure or result credited to passage."""
+    starts={e["step"]:e for e in journal if e["event"]=="transit-start"}
+    choices={e["step"]:e for e in journal if e["event"]=="transit-choice"}
+    cancelled={e["step"] for e in journal if e["event"]=="transit-cancelled"}
+    resumed={e["step"]:e for e in journal if e["event"]=="transit-continued"}
+    reverted={e["step"]:e for e in journal if e["event"]=="transit-restore"}
+    result=[]
+    for i,start in starts.items():
+        if i in cancelled:
+            continue
+        pick=choices[i]
+        at,via,goal=[start[k] for k in ("at","via","target")]
+        t,z=timings[i]
+        prev=receipts[i-1]
+        if (pick["selected"]!="transit" or not pick["proof"]["ok"]
+                or prev["t"]>t or pick["t"]<t-.002 or pick["t"]>start["t"]
+                or {at,goal}!=set(prev["remaining"]) or not at.startswith("D")
+                or not goal.startswith("D") or via not in prev["offer"]
+                or not any(q[3]==via and q[2]=="photo" and q[1]<=t for q in body)):
+            raise ValueError("Transit without already cleared obligations")
+        step=next((q for q in body if q[0]>=start["t"]),None)
+        if not step and not g["strict"]:
+            continue
+        if not step or step[2:]!=("move","via-"+via) or step[0]<t:
+            raise ValueError("No physical transfer matching the decision")
+        completed=g["evidence"].get(at,{})
+        delivered=g["evidence"].get(goal,{})
+        transfer=bool(g["strict"] and i in resumed and i not in reverted and completed.get("call")==i
+                 and delivered.get("call",0)>i and delivered.get("camera",0)>max(z,step[1])
+                 and resumed[i]["target"]==goal and completed["source"]==resumed[i]["source"])
+        if transfer and any(q[2]=="photo" and q[0]>=start["t"] and q[0]<delivered["camera"]
+                            and q[3]!=goal for q in body):
+            raise ValueError("Unexpected intermediate photograph")
+        result.append(dict(call=i,at=at,via=via,goal=goal,started_in_wait=step[0]<z,delivered=transfer,
+               reverted=i in reverted,overlap_s=max(0.,min(z,step[1])-step[0])))
+    return result
+
+
 def timing_and_adoption(ep,cfg,g):
     """Measure the dispatch-to-motion interval, not only the selector call.
 
@@ -217,7 +256,7 @@ def timing_and_adoption(ep,cfg,g):
     survey={e["step"]:e for e in journal if e["event"]=="survey-choice"}
     preparations={e["step"]:e for e in journal if e["event"]=="collect-before-send"}
     scores={e["step"]:e for e in journal if e["event"]=="selection"}
-    compute=[e["compute_s"] for e in journal if e["event"] in ("survey-choice","selection","arrival-choice")]
+    compute=[e["compute_s"] for e in journal if e["event"] in ("survey-choice","selection","arrival-choice","transit-choice")]
     adopted={g["evidence"][e["key"]]["exposure"] for e in g["adopted"]}
     travel=[]
     for step,a in sorted(actions.items()):
@@ -280,7 +319,11 @@ def timing_and_adoption(ep,cfg,g):
                both_delivered=len(cited)==2 and g["strict"],seconds=z-t,first_from_advance=photos[0]["exposure"] in adopted,
                second_in_preparation=photos[1]["received"]<=t,time_before_send_s=t-picked["t"],
                forecast=picked.get("value",{}).get("gain_s"),status=(q.get("error") or {}).get("code","complete")))
-    return dict(advances=travel,combined=paired,
+    transits=verify_transits(journal,timings,body,g,receipts)
+    credited=sum(q["overlap_s"] for q in transits if q["delivered"])
+    if credited+sum(q["real_overlap_s"] for q in travel)>g["overlap_s"]+.001:
+        raise ValueError("Credited two actions during a single segment")
+    return dict(advances=travel,combined=paired,transits=transits,transit_overlap_s=credited,
                 permissions=sum(q.get("on_owed",False) for q in journal if q["event"]=="work-update"),
                 arrival_reviews=sum(q["event"]=="arrival-choice" for q in journal),
                 usable_overlaps=sum(q["real_overlap_s"] for q in travel if q["delivered"] and g["strict"]),

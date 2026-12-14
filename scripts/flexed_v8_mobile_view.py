@@ -15,11 +15,11 @@ from scripts.flexed_v8_mobile_analysis import audit,clock_data,BASE
 
 NAMES={"original":"原版 GPT","common":"关闭调度的 GPT","typefly":"TypeFly","srdrone":"SRDrone",
        "prefetch":"强预取","without-history":"固定延后","without-defer":"关闭延后",
-       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","flexed":"FlexED"}
+       "without-early":"关闭提前行动","without-merge":"FlexED 逐问","without-transit":"关闭分段提前","flexed":"FlexED"}
 GROUPS={"row-dev01":"第 1 组 · 首次中断","row-dev02":"第 2 组 · 3 台","row-dev03":"第 3 组 · 3 台",
         "row-dev04":"第 4 组 · 6 台","row-dev05":"第 5 组 · 6 台","row-dev06":"第 6 组 · 6 台",
         "row-dev07":"第 7 组 · 6 台","row-dev08":"第 8 组 · 6 台","row-dev09":"第 9 组 · 6 台",
-        "row-dev10":"第 10 组 · 6 台"}
+        "row-dev10":"第 10 组 · 6 台","row-dev11":"第 11 组 · 6 台"}
 
 
 def record(root,cfg,blobs):
@@ -100,9 +100,24 @@ def record(root,cfg,blobs):
     missing=[k[8:] for k in g["failures"] if k.startswith("missing:")]
     summary_loss=bool(missing and all(k in accepted for k in missing) and g["return_home"])
     unsupported=any(v.startswith("unsupported:") for v in g["failures"])
-    bundled=sum(1 for v in timeline if v["event"]=="paired-input")
+    requested={v["step"] for v in timeline if v["event"]=="paired-input"}
+    credited={}
+    for field,proof in g["evidence"].items():
+        credited.setdefault(proof["call"],[]).append(field)
+    joint=[]
+    for i,fields in sorted(credited.items()):
+        if len(fields)>1:
+            joint.append(dict(step=i,fields=fields,issued=i in requested))
+    switches=[]
+    for v in timeline:
+        if v["event"]=="survey-choice" and v.get("value",{}).get("gain_s") is not None:
+            switches.append(dict(step=v["step"],site=v["at"],target=v["target"],
+                gain=v["value"]["gain_s"],choice=v["selected"],reason=v["why"]))
+        if v["event"]=="transit-continued":
+            comments[v["step"]]="先途经 "+v["via"]+"，得到回执后继续前往 "+v["target"]
+    bundled=len(requested)
     return dict(name=NAMES[g["method"]],key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],
-                combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),
+                combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
                 observed=len(accepted),granted=authority,reconsidered=reconsidered,changed=changed,
                 permission=cfg["policy"].get("reconsider_owed",False),
                 comments=comments,advance_count=g["advances"],
@@ -162,6 +177,8 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 .track span{display:block;height:100%}.duration{background:var(--sky)}.waiting{background:#d99a3b}.no{color:var(--sand);font-weight:600}.yes{color:var(--teal);font-weight:600}
 .legend span:before{content:"";background:var(--c);display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
 .hgroup{margin-bottom:8px}.memo{margin-top:8px;color:var(--muted);font-size:13px}
+#choices{gap:7px}#choices button{font-size:13px;color:var(--ink);background:#f4f7f8;padding:4px 10px}
+#choices button.attached{background:var(--tint);color:#066058}#choices:empty{display:none}
 #summary{font-size:14px}.numbers{gap:17px;color:var(--muted);font-size:13px}.numbers b{font-size:19px;color:var(--ink);margin-right:5px}
 #route{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:9px 0 15px;font-size:13px}
 .step{display:inline-block;background:#edf2f4;border-radius:6px;padding:3px 8px}.detail{background:#fbead8;color:#874221}
@@ -194,7 +211,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <div class="scroll"><table><thead><tr><th>选择方法</th><th>验收</th><th>实际秒数</th><th>时间分配</th><th>等待秒数</th><th>请求次数</th><th>受限秒数</th><th>每问 6 秒估算</th></tr></thead><tbody id="results"></tbody></table></div>
 <p class="memo" id="cap"></p></section>
 <section class="panel"><div class="hgroup"><h2 id="selected"></h2><div class="numbers" id="numbers"></div></div>
-<p class="memo" id="receipt"></p><div id="route"></div>
+<p class="memo" id="receipt"></p><div id="route"></div><div id="choices" class="strip"></div>
 <div class="lanes" id="lanes"><div class="lane" id="models"></div><div class="lane" id="body"></div><div class="pos"></div></div>
 <div class="ruler" id="ruler"></div>
 <div class="controls"><button type="button" id="play">回放 ×4</button><input id="scrub" type="range" min="0" step=".01" aria-label="回合内时间"><output id="stamp"></output></div>
@@ -239,12 +256,27 @@ function choose(x){
   by('numbers').innerHTML='<span><b>'+x.delivered+' / '+x.required+'</b>已交付字段</span><span><b>'+f(x.shared)+'</b>秒边等边做</span><span><b>'+x.advanced+'</b>张提前行动后采用</span>';
   const face='收到了 '+x.observed+' 项有对应照片的判断，报告中有 '+x.delivered+' 项通过核对。'+
     (x.back?'已回到起点和原朝向。':'未通过返航核验。')+
-    (x.pair_option&&['flexed','without-history','without-merge'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
-  const extra=['flexed','without-history','without-merge'].includes(x.key)?
+    (x.pair_option&&['flexed','without-history','without-merge','without-transit'].includes(x.key)?'先拍再合问 '+x.combined+' 次。':'');
+  const extra=['flexed','without-history','without-merge','without-transit'].includes(x.key)?
     '本地比较合计 '+f(x.compute)+' 毫秒。'+(x.permission?
        (x.granted?'GPT 允许调整旧回访。':'GPT 未给调整旧回访的授权。')+
        '重新比较 '+x.reconsidered+' 次，实际调整 '+x.changed+' 次。':''):'';
   by('receipt').textContent=face+extra;
+  const marks=[];
+  function jump(step,text,kind){
+    const span=x.model.find(z=>z[3]===step);if(!span)return;
+    const b=document.createElement('button');b.textContent=text;b.className=kind;
+    b.title='查看第 '+step+' 次请求';b.onclick=()=>{stop();seek((span[0]+span[1])/2);};marks.push(b);
+  }
+  for(const q of x.switches){
+    let action=q.choice==='combine'?'合问':'逐问';
+    let reason=q.reason==='return-risk'?'，另有折返风险':'';
+    jump(q.step,q.site+' 与 '+q.target+' · 估计可省 '+f(q.gain)+' 秒'+reason+' → '+action,'choice');
+  }
+  for(const q of x.joint){
+    jump(q.step,'第 '+q.step+' 问 · '+(q.issued?'主动合问':'模型同答')+' '+q.fields.join('、'),'attached');
+  }
+  by('choices').replaceChildren(...marks);
   by('route').replaceChildren(...['H',...x.route].map((k,i)=>{
     const badge=document.createElement('span');badge.className='step'+(k.startsWith('D')?' detail':'');
     badge.textContent=i===0?'出发':k==='H'?'回到起点':label(k);return badge;

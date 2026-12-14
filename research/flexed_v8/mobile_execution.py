@@ -184,9 +184,9 @@ class Loop:
         self.robot=robot
         self.root=root
         self.method=method
-        self.policy_method="flexed" if method=="without-merge" else method
+        self.policy_method="flexed" if method in ("without-merge","without-transit") else method
         self.options=settings["policy"]
-        self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history"))
+        self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit"))
         self.model=None
         self.pair=None
         self.standby=None
@@ -251,7 +251,7 @@ class Loop:
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
             return
-        choice=pair_select(state,self.robot.costs,self.options,self.method,recovery=pending,
+        choice=pair_select(state,self.robot.costs,self.options,self.policy_method,recovery=pending,
                           can_redirect=self.robot.intent.on_owed)
         self.robot.log("survey-choice",step=self.step+1,first=one["exposure"],
                        method=self.method,pending=state.work(),**choice)
@@ -341,6 +341,75 @@ class Loop:
                 and choice["proof"]["seconds"]<=self.robot.execution_deadline_monotonic-monotonic()
                 and available==model.request_budget.limit-model.calls)
 
+    def consider_transit(self,state,target,signal,task):
+        """Start only the route segment the ordinary action already needs."""
+        if (not self.options.get("split_transit") or self.method in ("without-transit","without-early","common")
+                or task.done() or not self.robot.fresh() or not state.at.startswith("D")):
+            return None
+        from dataclasses import replace
+        from .transit import ready,select as choose
+        from .arrival import first_observed
+        robot=self.robot
+        flight=robot.flight
+        if (not ready(state,target) or not self.ledger.permits(target)
+                or any(v["key"]==target for v in flight.frames.values())):
+            return None
+        origin=robot.snapshot()["position"]
+        begin=monotonic()
+        try:
+            step=first_observed(origin,flight.goals[target],flight.visited,flight.platform.check_goal)
+        except (ValueError,RuntimeError):
+            return None
+        if not step or task.done():
+            return None
+        name,pose=step
+        now=monotonic()
+        known=replace(state,age=now-signal.sent_at,remaining=robot.execution_deadline_monotonic-now,
+                      motion_left=robot.motion_limit-flight.motion)
+        decision=choose(known,target,name,robot.costs,self.options,self.policy_method)
+        decision["compute_s"]=monotonic()-begin
+        if monotonic()-signal.sent_at>self.options["compute_ms"]/1000.:
+            decision.update(selected="wait",why="calculation-limit")
+        robot.log("transit-choice",step=self.step,**decision)
+        if (decision["selected"]!="transit" or task.done() or robot.active()!=known.at
+                or not robot.fresh() or known.order!=self.ledger.offer or known.facts!=self.ledger.facts
+                or self.ledger.conflict or self.ledger.violations or not self.ledger.permits(target)
+                or not self.ledger.permits(known.at) or flight.visited.get(name)!=pose
+                or decision["proof"]["seconds"]>robot.execution_deadline_monotonic-monotonic()
+                or decision["proof"]["motion"]>robot.motion_limit-flight.motion
+                or self.model.request_budget.limit-self.model.calls!=known.sends or task.done()):
+            return None
+        robot.log("transit-start",step=self.step,at=known.at,via=name,target=target,sent=signal.sent_at)
+        if task.done():
+            robot.log("transit-cancelled",step=self.step)
+            return None
+        launched=monotonic()
+        flight.move(name,single=True,waypoint=pose)
+        robot.costs.update(known.at,name,monotonic()-launched)
+        if not robot.fresh() or robot.active()!=name:
+            raise RuntimeError("No verified intermediate arrival")
+        robot.log("transit-end",step=self.step,via=name,target=target)
+        return (known.at,name,target)
+
+    def after_transit(self,step_taken,reply,current_image):
+        """A completed read plus the matching instruction commits the rest."""
+        origin,via,target=step_taken
+        action=reply.get("action") if isinstance(reply,dict) else None
+        goal=self.robot.resolve(action.get("goal")) if isinstance(action,dict) and action.get("type")=="move" else None
+        if (self.robot.active()==via and self.robot.fresh() and goal==target and self.ledger.permits(target)
+                and origin in self.ledger.facts and target not in self.ledger.facts
+                and self.ledger.rows[origin]["evidence_image_id"]==current_image
+                and not self.ledger.conflict and not self.ledger.violations):
+            self.robot.log("transit-continued",step=self.step,via=via,target=target,source=current_image)
+            return
+        # Keep the original observation semantics when the new answer
+        # requests a recheck, is incomplete or changes the intended action.
+        if (self.robot.active()!=via or not self.robot.fresh() or not self.ledger.permits(origin)
+                or self.ledger.conflict or self.ledger.violations):
+            raise RuntimeError("Cannot safely restore the earlier service position")
+        self.robot.log("transit-restore",step=self.step,via=via,target=target,origin=origin)
+        self.robot.move(origin)
+
     def decide(self,model,data,images,*,execute,trace,step,image_sha256):
         self.step=step
         paired=None
@@ -352,6 +421,7 @@ class Loop:
         facts=self.ledger.facts
         signal=Dispatch()
         early=None
+        transit=None
         # The current evidence is frozen before making any motion decision.
         eligible=(self.method!="common" and offer and at!="H" and not self.ledger.conflict
                   and not self.ledger.violations and self.robot.fresh()
@@ -396,9 +466,13 @@ class Loop:
                                     early=selection
                                 except (ValueError,RuntimeError,TimeoutError) as exc:
                                     self.robot.log("advance-failed",step=step,error=type(exc).__name__)
+                            elif not paired and not f.done():
+                                transit=self.consider_transit(state,k,signal,f)
                     reply=f.result()
             finally:
                 model.dispatch_signal=None
+        if transit:
+            self.after_transit(transit,reply,data["current_image_id"])
         if paired:
             done=[k for k in paired[:2] if k in self.ledger.facts]
             self.robot.log("paired-receipt",step=step,accepted=done,
