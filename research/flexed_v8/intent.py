@@ -39,6 +39,7 @@ class Intention:
     order: Tuple[str,...] = ()
     on_record: bool = False
     on_finish: bool = False
+    on_owed: bool = False
 
     def update(self,sites,reply,known,conflict):
         if conflict or not isinstance(reply,dict):
@@ -57,7 +58,8 @@ class Intention:
         final=work.get("on_finish")
         return Intention(order,
              self.on_record if "on_record" not in work else local=="local_detail",
-             self.on_finish if "on_finish" not in work else final=="return_verified")
+             self.on_finish if "on_finish" not in work else final=="return_verified",
+             self.on_owed if "on_owed" not in work else work["on_owed"]=="on_return")
 
 
 def local_action(intent,prior,at,reply,ledger,source):

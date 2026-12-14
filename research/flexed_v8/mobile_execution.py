@@ -155,7 +155,7 @@ class RowRobot:
                 self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict)
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
-                         local=self.intent.on_record,finish=self.intent.on_finish)
+                         local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed)
             source=shown.get(data.get("current_image_id"))
             if source and source["key"] in added:
                 self.costs.feedback.append((source["key"],now-t))
@@ -198,6 +198,12 @@ class Loop:
 "on_finish":"return_verified"（所有授权证据齐全且你已决定返航或仅记录最后一项时，允许到位自动提交已核实记录）。
 无需时可省略，变更时将相应字段写为 cancel。再次给出 sweep 可以只列剩余正面工位，不能漏掉任何未查工位。
 """)
+        if self.options.get("reconsider_owed"):
+            self.system+=("""
+若允许将早已确认裂纹、但仍欠读号的回访调整到返程，可在首次 work 内附 "on_owed":"on_return"。
+仅在已经取得另一项必查正面实拍时，才可调整你后续建议的这类回访。未完成的编号始终欠查，
+必须在飞回 H 前逐一近拍读号。如果必须立即回访，在 work 中将 on_owed 改为 cancel。可省略未变的 work。
+""")
         self.held=None
         self.releases=[]
         self.step=0
@@ -230,6 +236,28 @@ class Loop:
         self.releases.append(dict(image_id=name,position=obs["position"],yaw=obs["yaw"],
                              capture_ros=obs["ros_stamp"],data=obs["data"]))
         self.robot.log("defer-exposure",exposure=obs["exposure"],name=name,site=obs["key"])
+
+    def reconsider(self,model,prior,facts,at,goal,reply,n):
+        """Only the next inference on a real held survey may be committed here."""
+        if not self.options.get("reconsider_owed") or self.method not in ("flexed","without-history"):
+            return False
+        from .recourse import eligible,decide
+        current=self.robot.active()
+        intent=self.robot.intent
+        if not (self.robot.fresh() and eligible(prior,intent,facts,self.ledger,goal,at,self.held,reply)
+                and current==self.held[0]["key"]):
+            return False
+        available=model.request_budget.limit-model.calls
+        state=State(intent.order,self.ledger.facts,current,0.,
+                    self.robot.execution_deadline_monotonic-monotonic(),available,n,
+                    self.robot.motion_limit-self.robot.flight.motion,verified_finish=intent.on_finish)
+        choice=decide(state,goal,self.robot.costs,self.options,self.method)
+        self.robot.log("arrival-choice",step=self.step,method=self.method,
+                       exposure=self.held[0]["exposure"],pending=state.work(),**choice)
+        return (choice["selected"]=="later" and self.robot.fresh() and self.robot.active()==current
+                and self.ledger.facts==state.facts and intent==self.robot.intent
+                and choice["proof"]["seconds"]<=self.robot.execution_deadline_monotonic-monotonic()
+                and available==model.request_budget.limit-model.calls)
 
     def decide(self,model,data,images,*,execute,trace,step,image_sha256):
         self.step=step
@@ -305,6 +333,12 @@ class Loop:
                 fb=dict(ok=False,note="Deferred pending close-up "+goal+" still required. Inspect the arrived site first.",
                         **self.robot.snapshot())
                 self.robot.log("postponed",step=step,site=goal,now=now)
+            elif self.reconsider(model,prior,facts,at,goal,reply,len(images)):
+                fb=dict(ok=False,note="仍欠 "+goal+" 近拍读号，依照你的授权暂留至返程，未执行这次折返。"
+                        "请先判读当前实拍，所有近拍必须在回 H 之前完成。",
+                        pending=[r.name for r in self.ledger.outstanding],**self.robot.snapshot())
+                self.robot.log("postponed",step=step,site=goal,now=now,reason="older-released-detail",
+                               exposure=self.held[0]["exposure"])
             else:
                 # Do not turn a request for a new view into a false result.
                 self.archive()
