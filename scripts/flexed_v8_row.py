@@ -1,0 +1,385 @@
+"""Moving cabinet row. Local ROS and CPU renderer only. Never attach to a vehicle."""
+import argparse
+import fcntl
+import os
+import re
+import sys
+import subprocess
+from math import pi
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic, sleep
+import traceback
+
+from experiments.task_attack.runtime import append_json, write_json, NativeNavigationError
+from research.flexed_v8.history import digest
+from research.flexed_v8.referee import read, lines
+from scripts.flexed_v8_cpu import check, command, pose
+from scripts.flexed_v8_online import BASE, client, write, CODES
+
+
+def settings(seed, count):
+    return dict(family="cracks", seed=seed, equipment_count=count, source_profile="independent")
+
+
+def stops(count):
+    # Public nominal service bays, not inferred from the hidden scene or asset list.
+    return {k+str(i+1): dict(x=2.*(i-(count-1)/2), y=y, z=z, yaw=pi/2)
+            for i in range(count) for k,y,z in (("S",-.42,1.2),("D",.55,1.05))}
+
+
+def flat(p):
+    return {**p["position"],"yaw":p["yaw"]}
+
+
+class Flight:
+    def __init__(self, backend, root, count, deadline):
+        self.platform=backend
+        self.root=root
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.epoch=backend.evidence_scene_epoch()
+        if not self.epoch:
+            raise RuntimeError("No static epoch available")
+        self.start=flat(pose(backend))
+        self.goals={**stops(count),"H":self.start}
+        self.until=deadline
+        backend.execution_deadline_monotonic=deadline
+        from research.flexible_scheduling.observed_return import ObservedTrail
+        self.trail=ObservedTrail(self.start)
+        self.active="H"
+        self.frames={}
+        self.geometry={}
+        self.motion=0.
+        self.blocked=False
+        self.event("start",goals=self.goals,epoch=self.epoch,until=deadline)
+
+    def event(self, event, **info):
+        append_json(self.root/"flight.jsonl",dict(event=event,t=monotonic(),**info))
+
+    def leg(self,key,goal):
+        begin=monotonic()
+        self.event("move_start",key=key,goal=goal,origin=flat(pose(self.platform)))
+        try:
+            try:
+                reached=flat(self.platform.move(goal))
+            except NativeNavigationError as failure:
+                from research.flexed_v8.arrival import reconcile
+                self.event("native_stop",key=key,reason=str(failure)[:180],actual=flat(pose(self.platform)))
+                try:
+                    state=reconcile(self.platform,goal,failure,self.epoch)
+                except Exception:
+                    self.blocked=True
+                    raise
+                reached=flat(state)
+                self.event("measured_hover",key=key,actual=reached,ready=state["planning_ready"],
+                    pending=state["planning_request_pending"],flight_mode=state["flight_mode"])
+            from experiments.flexible_execution.adapters.native_views import close_pose
+            if not close_pose(reached,goal):
+                raise RuntimeError("Did not reach the registered pose")
+        except Exception as exc:
+            self.event("move_failure",key=key,reason=str(exc)[:260],code=getattr(exc,"code",None),
+                       evidence=getattr(exc,"evidence",None),actual=flat(pose(self.platform)))
+            raise
+        finally:
+            self.motion+=monotonic()-begin
+        self.event("move_end",key=key,actual=reached)
+        return reached
+
+    def move(self,key):
+        if self.blocked:
+            raise RuntimeError("Native stop not resolved")
+        if monotonic()>=self.until:
+            raise TimeoutError("Mission time exhausted")
+        if key=="H":
+            self.trail.return_home(flat(pose(self.platform)),self.platform.check_goal,
+                                   lambda i,g:self.leg("H" if i==0 else "home-leg-"+str(i),g),self.event)
+        else:
+            stop=Event()
+            def record():
+                while not stop.wait(.15):
+                    self.trail.record(flat(pose(self.platform)))
+            sampler=Thread(target=record)
+            sampler.start()
+            try:
+                self.leg(key,self.goals[key])
+            finally:
+                stop.set()
+                sampler.join()
+                self.event("sample_path",points=self.trail.points,saturated=self.trail.saturated)
+        self.active=key
+
+    def photograph(self):
+        from experiments.flexible_execution.adapters.native_views import close_pose
+        start=monotonic()
+        if self.blocked:
+            raise RuntimeError("Native stop not resolved")
+        self.event("camera_start",key=self.active)
+        after=self.platform.ros.Time.now().to_sec()
+        while True:
+            obs,geometry=self.platform.observe()
+            if obs["ros_stamp"]>after:
+                break
+            if monotonic()>min(start+5,self.until):
+                raise TimeoutError("No fresh synchronized photo")
+            sleep(.025)
+        if not close_pose(flat(obs),self.goals[self.active]) or self.platform.evidence_scene_epoch()!=self.epoch:
+            raise RuntimeError("Unstable viewpoint or scene changed")
+        name="onboard_%04d"%(len(self.frames)+1)
+        photo=self.root/(name+".jpg")
+        photo.write_bytes(obs.pop("data"))
+        meta=dict(obs,image_id=name,sha256=digest(photo),key=self.active,after=after,camera_begin=start,
+                  epoch=self.epoch,received=monotonic())
+        write_json(photo.with_suffix(".json"),meta)
+        self.frames[name]=meta
+        self.geometry[name]=geometry
+        self.event("camera_end",key=self.active,name=name,sha256=meta["sha256"],actual=flat(obs))
+        return name
+
+
+def probe(folder, cfg, path):
+    from experiments.task_attack_integrity.run import main as simulate
+    def work(backend,unused,robot,event,timeout):
+        t=monotonic()
+        out=dict(start=t,sends=0,route=path,complete=False)
+        try:
+            flight=Flight(backend,robot,cfg["equipment_count"],t+timeout)
+            for key in path:
+                flight.move(key)
+                if key!="H":
+                    flight.photograph()
+            out["complete"]=bool(path and path[-1]=="H")
+        except Exception as e:
+            out["failure"]=dict(type=type(e).__name__,message=str(e)[:260],trace=traceback.format_exc())
+        out["seconds"]=monotonic()-t
+        write_json(folder/"probe.json",out)
+        return dict(outcome="incomplete",records=[],summary="Camera calibration only."),dict(
+            calls=0,model_wall_seconds=0.,decisions=0,episode_wall_seconds=out["seconds"])
+    simulate(command(folder,cfg,180),agent_runner=work,archive_external_rgb=False,clean_robot_effort="camera-only")
+
+
+METHODS={"original","common","flexed","typefly","srdrone","prefetch","without-defer","without-history","without-early"}
+
+
+def registration(path,cfg):
+    from research.flexed_v8.reference import verified
+    from experiments.flexible_execution.adapters.original_controller import upstream
+    from experiments.task_attack import MODEL
+    if (cfg["model"]!=MODEL or MODEL!="gpt-6.1-terra" or cfg["effort"]!="medium"
+            or cfg["study"]!="development" or cfg["count"] not in (3,4,5,6)
+            or not re.fullmatch(r"row-dev[0-9]{2}",cfg["id"])
+            or not 0<cfg["deadline"]<=720 or not 0<cfg["per_request"]<=60
+            or not 0<cfg["per_arm"]<=14 or not 0<cfg["motion_budget"]<=240
+            or cfg["max_sends"]!=cfg["per_arm"]*len(cfg["order"])
+            or len(set(cfg["order"]))!=len(cfg["order"]) or not 1<=len(cfg["order"])<=8
+            or any(k not in METHODS for k in cfg["order"])):
+        raise ValueError("Unsupported plan-only development block")
+    upstream()
+    for name in ("SRDrone","minispec"):
+        verified(name)
+    package=[path,Path(__file__),Path(cfg["history"])]
+    package+=[Path(f) for f in ("scripts/flexed_v8_cpu.sh","scripts/flexed_v8_cpu.py",
+        "scripts/flexed_v8_online.py","scripts/flexed_v8_report.py","scripts/flexed_v8_row_history.py",
+        "experiments/task_attack_integrity/run.py","experiments/task_attack/runtime.py",
+        "experiments/task_attack/scene.py","experiments/task_attack_recessed/scene.py",
+        "experiments/task_attack/model.py","experiments/task_attack/agent.py",
+        "bridge/uav_bridge/responses_transport.py","research/flexible_scheduling/observed_return.py",
+        "experiments/flexible_execution/adapters/original_controller.py")]
+    package+=sorted(Path("research/flexed_v8").glob("*.py"))
+    return dict(config=cfg,files={str(p):digest(p) for p in package},
+                settings=settings(cfg["seed"],cfg["count"]),goals=stops(cfg["count"]),
+                operation="CPU simulation only. Existing subscription. One reserved attempt per call.",
+                protocol="Launch and takeoff excluded. Start at hover, end at report after mandatory home. On failure charge deadline.")
+
+
+def controller_run(folder,reg,method):
+    from experiments.task_attack_integrity.run import main as simulate
+    from scripts.continuing_navigation_assay import geometry_hash
+    from experiments.flexible_execution.timeline import Timeline
+    from research.flexed_v8.mobile_execution import RowRobot, run
+    cfg=reg["config"]
+    sim=folder/"simulation"
+    robot=folder/"private/robot"
+    robot.mkdir(parents=True,exist_ok=False)
+    history=read(cfg["history"])
+    outcome=dict(method=method)
+    def controller(backend,ignored_task,ignored_directory,event,timeout):
+        # The paired world checksum never enters the controller payload.
+        outcome["world_ok"]=geometry_hash(sim)==reg["world"]
+        if not outcome["world_ok"]:
+            raise ValueError("Different world in matched experiment")
+        started=monotonic()
+        outcome["started"]=started
+        flight=Flight(backend,folder/"private/flight",cfg["count"],started+timeout)
+        public=RowRobot(flight,history,cfg,robot)
+        def record(kind,**fields):
+            append_json(robot/"events.jsonl",dict(kind=kind,t=monotonic(),**fields))
+        model=None
+        try:
+            model=client(robot,cfg)
+            report,stats=run(public,cfg["instruction"],robot,record,timeout,model=model,
+                trace=Timeline(robot/"timeline.jsonl"),method=method,settings=cfg,started=started)
+            outcome.update(report=report,stats=stats)
+        except Exception as exc:
+            outcome["error"]=dict(type=type(exc).__name__,code=getattr(exc,"code",None),
+                status=getattr(exc,"status",None),
+                trace=[(Path(t.filename).name,t.lineno) for t in traceback.extract_tb(exc.__traceback__)[-8:]])
+        finally:
+            outcome["elapsed"]=monotonic()-started
+            outcome["terminal"]=public.snapshot()
+            if model and model.external_error:
+                outcome["external"]=model.external_error.code
+            write(folder/"result.json",outcome)
+        # Legacy inventory evaluation does not define this moving task.
+        return dict(outcome="incomplete",records=[],summary="See the independent row referee"),dict(
+            calls=model.calls if model else 0,model_wall_seconds=model.wall_seconds if model else 0.,
+            decisions=model.calls if model else 0,episode_wall_seconds=outcome["elapsed"])
+    simulate(command(sim,reg["settings"],cfg["deadline"]),agent_runner=controller,
+             archive_external_rgb=False,clean_robot_effort="medium")
+    if not (folder/"result.json").exists():
+        raise RuntimeError("No mission record. Check simulation launch. Never automatically repeat.")
+    seal(folder,cfg)
+
+
+def seal(folder,cfg):
+    from research.flexed_v8.mobile_referee import geometry,score
+    if not (folder/"result.json").exists():
+        raise RuntimeError("Unclosed attempt")
+    if not (folder/"masks.json").exists():
+        write(folder/"masks.json",geometry(folder/"simulation",folder/"private/robot"))
+    if not (folder/"grade.json").exists():
+        write(folder/"grade.json",score(folder,cfg))
+    package=[folder/f for f in ("result.json","masks.json","grade.json","start.json",
+                                "simulation/private/truth.json","simulation/result.json")]
+    package+=[p for p in sorted((folder/"private").rglob("*")) if p.is_file() and p.suffix in (".json",".jsonl",".jpg")]
+    checks={str(p.relative_to(folder)):digest(p) for p in package}
+    if not (folder/"digests.json").exists():
+        write(folder/"digests.json",checks)
+    if checks!=read(folder/"digests.json") or score(folder,cfg)!=read(folder/"grade.json"):
+        raise ValueError("Attempt changed after sealing")
+
+
+def batch(directory,path,reg,n):
+    cfg=reg["config"]
+    rows=[]
+    used=0
+    issued=0
+    for method in cfg["order"]:
+        ep=directory/method
+        existing=ep.exists()
+        if not existing:
+            if issued>=n or used+cfg["per_arm"]>cfg["max_sends"]:
+                break
+            ep.mkdir()
+            write(ep/"start.json",dict(registration=digest(directory/"registration.json"),parent=os.getpid()))
+            print("begin",method,flush=True)
+            with (ep/"worker.log").open("x") as stream:
+                out=subprocess.run([sys.executable,"-m","scripts.flexed_v8_row","worker",cfg["id"][4:],
+                    "--config",str(path),"--method",method],env={**os.environ,"FLEXED_V8_PARENT":str(os.getpid())},
+                    stdout=stream,stderr=subprocess.STDOUT,start_new_session=True,timeout=cfg["deadline"]+210)
+            if out.returncode:
+                raise RuntimeError("Worker failed. Preserve logs and inspect, no repeated dispatch.")
+            issued+=1
+        if not (ep/"grade.json").exists():
+            raise RuntimeError("Unsettled attempt. Review the existing arm without sending.")
+        seal(ep,cfg)
+        row=read(ep/"grade.json")
+        used+=row["sends"]
+        rows.append(row)
+        print(method,row["strict"],row["failures"],row["sends"],row["elapsed_s"],flush=True)
+        write_json(directory/"summary.json",dict(used=used,cap=cfg["max_sends"],planned=len(cfg["order"]),
+                   sealed=len(rows),rows=rows))
+        result=read(ep/"result.json")
+        if result.get("external") or set(row["failures"])&CODES:
+            break
+        if result.get("error"):
+            # Stop the issuing invocation for inspection. A later explicit
+            # resume may go past a sealed *physical* interruption only.
+            physical=any(e["event"]=="move_failure" for e in lines(ep/"private/flight/flight.jsonl"))
+            if not (existing and physical and row["sends"] and not result["error"].get("code")):
+                break
+
+
+def commands(args,directory):
+    from scripts.continuing_navigation_assay import geometry_hash
+    path=args.config or Path("config/flexed_v8_mobile_"+args.group[-2:]+".json")
+    cfg=read(path)
+    if cfg["id"]!=directory.name:
+        raise ValueError("Registration id mismatch")
+    manifest=directory/"registration.json"
+    if args.mode=="status":
+        for method in cfg["order"]:
+            ep=directory/method
+            state="sealed" if (ep/"grade.json").is_file() else "started" if ep.exists() else "new"
+            print(method,state,len(lines(ep/"private/robot/sends.jsonl")))
+        return
+    if args.mode=="worker":
+        if os.environ.get("FLEXED_V8_PARENT")!=str(os.getppid()) or args.method not in cfg["order"]:
+            raise ValueError("No registered parent")
+        reg=read(manifest)
+        ep=directory/args.method
+        start=read(ep/"start.json")
+        if (start["parent"]!=os.getppid() or start["registration"]!=digest(manifest)
+                or {k:v for k,v in reg.items() if k!="world"}!=registration(path,cfg)):
+            raise ValueError("Frozen worker mismatch")
+        controller_run(ep,reg,args.method)
+        return
+    with (BASE/"service.lock").open("a") as guard:
+        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if args.mode=="register":
+            from experiments.task_attack_integrity.scene import build_scene
+            reg=registration(path,cfg)
+            directory.mkdir(parents=True,exist_ok=False)
+            ep=directory/"registered-world"
+            build_scene(ep,cfg["seed"],"cracks",count=cfg["count"],source_profile="independent")
+            reg["world"]=geometry_hash(ep)
+            write(manifest,reg)
+            print(cfg["id"],cfg["order"],"plan-only upper bound",cfg["max_sends"],digest(manifest))
+            return
+        reg=read(manifest)
+        if args.mode=="review":
+            for method in cfg["order"]:
+                ep=directory/method
+                if (ep/"result.json").is_file():
+                    seal(ep,cfg)
+                    print(method,read(ep/"grade.json")["strict"])
+            return
+        if {k:v for k,v in reg.items() if k!="world"}!=registration(path,cfg):
+            raise ValueError("Changed implementation after registration")
+        batch(directory,path,reg,args.arms)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("mode",choices=["probe","register","run","worker","status","review"])
+    parser.add_argument("--config",type=Path)
+    parser.add_argument("--method",choices=sorted(METHODS))
+    parser.add_argument("--arms",type=int,default=1,choices=range(1,9))
+    parser.add_argument("group")
+    parser.add_argument("--count",type=int,default=3,choices=(3,4,5,6))
+    parser.add_argument("--path",default="S1 D1 S2 D2 S3 D3 H")
+    args=parser.parse_args()
+    if not args.group.replace("-","").isalnum():
+        parser.error("Bad identifier")
+    check()
+    directory=BASE/("row-"+args.group)
+    if args.mode!="probe":
+        return commands(args,directory)
+    with (BASE/"service.lock").open("a") as guard:
+        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if args.mode=="probe":
+            directory.mkdir(parents=True,exist_ok=False)
+            cfg=settings(610801,args.count)
+            path=args.path.split()
+            write_json(directory/"registration.json",dict(settings=cfg,route=path,goals=stops(args.count),
+                       source=digest(Path(__file__)),sends=0,mode="unscored calibration"))
+            ep=directory/"simulation"
+            probe(ep,cfg,path)
+            if (ep/"probe.json").is_file():
+                out=read(ep/"probe.json")
+                print(out["complete"],out["seconds"],out.get("failure"))
+            else:
+                print(read(ep/"result.json").get("error"))
+
+
+if __name__=="__main__":
+    main()

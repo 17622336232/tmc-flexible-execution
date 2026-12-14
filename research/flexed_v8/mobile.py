@@ -1,0 +1,407 @@
+"""V8 conditional schedules for a row of published service bays.
+
+The proposal comes from an ordinary controller response. Only the physical
+service vocabulary, never the simulated list of faults or identities, enters
+this module. The runtime enforces acquisition permissions independently.
+"""
+from dataclasses import dataclass
+from itertools import product
+from math import dist, isfinite, inf
+from statistics import median
+from time import perf_counter
+from types import SimpleNamespace
+
+from .experience import Sample, Price, survival, windows, choose
+from .proof import Load, Segment, Limits, certify
+
+
+def detail(site):
+    return "D"+site[1:]
+
+
+def shell(site):
+    return "S"+site[1:]
+
+
+def field(site):
+    return "cracked" if site.startswith("S") else "asset_id"
+
+
+def proposal(work, sites):
+    """Only accept a closed list from a real reply that covers the published scope."""
+    if not isinstance(work,dict) or work.get("detail_if")!="cracked" or work.get("finish")!="H":
+        return ()
+    sweep=work.get("sweep")
+    if (not isinstance(sweep,list) or len(sweep)!=len(sites) or
+            not all(type(k) is str for k in sweep) or set(sweep)!=set(sites)):
+        return ()
+    return tuple(sweep)
+
+
+def fields_in(row, sites):
+    if not isinstance(row,dict) or row.get("object_id") not in sites:
+        return []
+    facts=row.get("facts")
+    if not isinstance(facts,dict):
+        return []
+    k=row["object_id"]
+    out=[]
+    for name,v in facts.items():
+        if name=="cracked" and type(v) is bool:
+            out.append((k,v))
+        if name=="asset_id" and isinstance(v,str) and v.strip():
+            out.append((detail(k),v))
+    return out
+
+
+def claims(reply):
+    if not isinstance(reply,dict):
+        return []
+    report=reply.get("report")
+    sources=[reply.get("records")]
+    if isinstance(report,dict):
+        sources.append(report.get("records"))
+    return [r for records in sources if isinstance(records,list) for r in records if isinstance(r,dict)]
+
+
+class Ledger:
+    """Live permission and evidence state. No receipt can authorize its own inputs."""
+    def __init__(self,sites,epoch):
+        self.sites=tuple(sites)
+        self.epoch=epoch
+        self.rows={}
+        self.released={}
+        self.conflict=set()
+        self.violations=[]
+        self.offer=()
+
+    @property
+    def facts(self):
+        return {k:r["facts"][field(k)] for k,r in self.rows.items() if k not in self.conflict}
+
+    @property
+    def outstanding(self):
+        return self.remaining(self.facts)
+
+    def remaining(self,state):
+        missing=[]
+        for k in self.offer or self.sites:
+            if k not in state:
+                missing.append(k)
+            elif state[k] is True and detail(k) not in state:
+                missing.append(detail(k))
+        return [SimpleNamespace(name=k) for k in missing]
+
+    finish="H"
+
+    def permits(self,k):
+        if k=="H":
+            return not self.outstanding and not self.conflict
+        if k in self.sites:
+            return True
+        return bool(isinstance(k,str) and k.startswith("D") and
+                    shell(k) in self.sites and self.facts.get(shell(k)) is True)
+
+    def accept(self,reply,shown,received):
+        """shown maps only image ids attached to this request to measured metadata."""
+        work=reply.get("work") if isinstance(reply,dict) else None
+        if work is not None:
+            self.offer=proposal(work,self.sites)
+        old=self.facts
+        accepted=[]
+        for row in claims(reply):
+            src=row.get("evidence_image_id")
+            if not isinstance(src,str):
+                continue
+            for k,v in fields_in(row,self.sites):
+                meta=shown.get(src)
+                if k.startswith("D") and old.get(shell(k)) is not True:
+                    self.violations.append(["early-read",k,src])
+                    continue
+                if (not meta or meta.get("epoch")!=self.epoch or meta.get("key")!=k or
+                        not meta.get("sha256") or not 0<=meta.get("received",-1)<=received):
+                    continue
+                if k.startswith("D") and meta["received"]<self.released.get(shell(k),inf):
+                    self.violations.append(["unreleased-source",k,src])
+                    continue
+                if k in self.rows and self.rows[k]["facts"][field(k)]!=v:
+                    self.conflict.add(k)
+                    continue
+                if k in self.conflict:
+                    continue
+                self.rows[k]=dict(object_id=shell(k),facts={field(k):v},evidence_image_id=src)
+                if k.startswith("S") and v is True:
+                    self.released.setdefault(k,received)
+                accepted.append(k)
+        return accepted
+
+
+def distance(a,b):
+    return dist([a[k] for k in "xyz"],[b[k] for k in "xyz"])
+
+
+@dataclass(frozen=True)
+class State:
+    order: tuple
+    facts: dict
+    at: str
+    age: float
+    remaining: float
+    # Excludes a request already in the air.
+    sends: int
+    images: int
+    # The mobile experiment has no measured battery. Bound time in motion.
+    motion_left: float
+    shutter: bool = True
+
+    def work(self):
+        surveys=[k for k in self.order if k not in self.facts]
+        owed=[detail(k) for k in reversed(self.order) if self.facts.get(k) is True and detail(k) not in self.facts]
+        return surveys+owed
+
+
+class Costs:
+    """Interpolate neighboring measured legs and keep measured home legs separate."""
+    def __init__(self,goals,history):
+        self.goals=goals
+        self.legs=[(r["meters"],r["seconds"]) for r in history["legs"] if not r["returning"]]
+        self.home=[(r["meters"],r["seconds"]) for r in history["legs"] if r["returning"]]
+        self.shots=list(history["photos"])
+        self.feedback=[]
+        self.prior=history
+        self.cache={}
+
+    def update(self,a,b,seconds,photo=None):
+        if a!=b and seconds>0:
+            (self.home if b=="H" else self.legs).append((distance(self.goals[a],self.goals[b]),seconds))
+            self.cache.clear()
+        if photo and photo>0:
+            self.shots.append(photo)
+
+    def travel(self,a,b):
+        if a==b:
+            return 0.
+        if (a,b) not in self.cache:
+            meters=distance(self.goals[a],self.goals[b])
+            support=self.home if b=="H" else self.legs
+            # Median intercept after a unit-slope local distance correction.
+            near=sorted(support,key=lambda pair:abs(meters-pair[0]))[:3]
+            self.cache[a,b]=max(0.,median(t+meters-d for d,t in near))
+        return self.cache[a,b]
+
+    def estimate(self,k,images):
+        rows=[r["duration"] for r in self.prior["service"] if r["ok"] and r["n"]==images]
+        if not rows:
+            rows=[r["duration"] for r in self.prior["service"] if r["ok"]]
+        live=[t for source,t in self.feedback if source.startswith(k[0])]
+        return median(rows) if not live else (median(rows)*3+sum(live))/(3+len(live))
+
+
+def certificate(s, next_site, costs, options):
+    """A common, deliberately conservative recourse schedule.
+
+    After the irrevocable step, service any triggered work and return to
+    its parent anchor before leaving the segment. Unreadable pictures get a
+    reserved recapture and read. A service outage or repeated unreadability
+    remains a failure, never a promised successful reply.
+    """
+    remaining=s.work()
+    if (not s.order or s.at not in remaining or next_site not in remaining or
+            next_site==s.at or next_site=="H" or min(s.motion_left,s.sends,s.remaining)<0):
+        return dict(ok=False,why="not-released")
+    if not s.shutter:
+        return dict(ok=False,why="source-unavailable")
+    # A D slot can only appear through a returned positive in State.work().
+    if next_site.startswith("D") and s.facts.get(shell(next_site)) is not True:
+        return dict(ok=False,why="no-receipt")
+    ask=options["service_bound"]
+    photo=options["photo_bound"]
+    verify=options["check_bound"]
+    motion=options["move_bound"]
+    ret=options["home_bound"]
+    # A validated response may be used after the larger of travel and service.
+    first=max(max(0.,ask-s.age),motion+photo)+verify
+    prefix=Load(first,motion,0,exit=next_site)
+    segments=[]
+    location=next_site
+    domains={}
+    visible={}
+    # A fixed affordable *fallback*, not the forecast of the greedy trajectory.
+    # Come back from an early visit to inspect the prior bay if needed.
+    for k in [s.at,next_site]+[j for j in remaining if j not in (s.at,next_site)]:
+        if k!=s.at:
+            move=0. if k==location else motion
+            exposure=0. if k==next_site else photo
+            segments.append(Segment("read-"+k,(),{():Load(move+exposure+ask+verify,move,1,exit=k)},
+                                    entry=location,exit=k))
+            location=k
+        if k.startswith("S"):
+            domains[k]=(False,True)
+            # Causal by sequence. Its scene-independent lower release is zero.
+            visible[k]=0.
+            segments.append(Segment("if-positive-"+k,(k,),{
+                (False,):Load(0.,exit=location),
+                (True,):Load(2*motion+photo+ask+2*verify,2*motion,1,exit=location)},
+                entry=location,exit=location))
+    # Reserve a single global retry, including travel out and back, and a
+    # controller round after the final return. Remaining uncertainty is charged
+    # as a mission failure, not silently pruned as a low-probability fault.
+    segments.append(Segment("recover",(),{():Load(2*motion+photo+ask+verify,2*motion,1,exit=location)},
+                            entry=location,exit=location))
+    segments.append(Segment("home-and-report",(),{():Load(ret+photo+ask+verify,ret,1,exit="H")},
+                            entry=location,exit="H"))
+    result=certify(tuple(segments),domains,visible,Limits(s.remaining,energy=s.motion_left,
+                   sends=s.sends,origin=next_site,destination="H"),prefix=prefix,depth=2)
+    return dict(ok=result.admitted,why=result.reason,
+                seconds=result.bound if isfinite(result.bound) else None,
+                sends=sum(max(load.sends for load in seg.cases.values()) for seg in segments),
+                motion=motion+sum(max(load.energy for load in seg.cases.values()) for seg in segments),
+                steps=[q.name for q in segments],open=list(domains))
+
+
+def histories(s,costs,options):
+    """No future latency. Use medium continuations, and separate max-era trigger sensitivity.
+
+    Archived equipment positives were judged with a different effort. Neither
+    their seconds nor their outcomes are paired with room latencies as if they
+    were observed together. Stress positive/latency dependence in both directions.
+    """
+    past=costs.prior
+    matched=[r for r in past["service"] if r["n"]==s.images and r["phase"]=="continuation"]
+    if not matched or any(not r["ok"] for r in matched):
+        return {}
+    rows=[Sample(r["key"],r["block"],r["duration"],()) for r in matched]
+    alive,unknown=survival(rows,s.age)
+    if unknown or len(alive)<options["min_rows"]:
+        return {}
+    triggers=past["triggers"]
+    positive=triggers["positive"]
+    total=sum(triggers.values())
+    if not total or not positive or not triggers["negative"]:
+        return {}
+    lo=positive/total
+    hi=1-triggers["negative"]/total
+    # Older missed replies expand a probability interval. The duration rank
+    # used in sensitivity is a scenario, not a label for the current request.
+    live=[(t,v) for k,t,v in past.get("row_returns",[]) if k==s.at[0] and t>s.age]
+    groups=windows(alive,n=options["resamples"],minimum=options["min_rows"])
+    estimates={}
+    for group,samples in groups.items():
+        if not s.at.startswith("S"):
+            estimates[group]=samples
+            continue
+        for name,prob in (("low",lo),("high",hi)):
+            estimates[group+"-"+name]=[
+                Sample(r.key+str(fault),r.block,r.duration,(fault,),weight=w)
+                for r in samples for fault,w in ((True,prob),(False,1-prob)) if w>0]
+    if s.at.startswith("S"):
+        for label,direction in (("slow-positive",True),("fast-positive",False)):
+            ordered=sorted(alive,key=lambda r:r.duration,reverse=direction)
+            estimates[label]=[Sample(r.key+label,r.block,r.duration,(i<hi*len(ordered),))
+                              for i,r in enumerate(ordered)]
+    if len(live)>=options["min_rows"]:
+        estimates["mobile-observed"]=[Sample("row"+str(i),"row",t,(v,)) for i,(t,v) in enumerate(live)]
+    return estimates
+
+
+def future(s,costs,target,mode,duration,positive,future_faults=()):
+    """Cost to delivery. All later reads are sequential in this local comparison.
+
+    The next cabinet is obligatory. If the pending gate turns positive, recover
+    now (backtrack) or serve the released close-up on the inbound sweep (defer).
+    All later surveys, outstanding details and the home leg are charged.
+    """
+    photo=median(costs.shots)
+    wait=max(0.,duration-s.age)
+    todo=[k for k in s.work() if k!=s.at]
+    debt=detail(s.at) if s.at.startswith("S") and positive else None
+    late=mode=="defer"
+    at=s.at
+    t=wait
+    motion=0.
+    prepared=None
+    if mode!="wait":
+        move=costs.travel(at,target)
+        motion+=move
+        t=max(wait,move+photo)
+        prepared=target
+        at=target
+    route=[]
+    if debt and not late:
+        route.append(debt)
+    for k in todo:
+        route.append(k)
+        if k in future_faults:
+            route.append(detail(k))
+    if debt and late:
+        route.append(debt)
+    for k in route:
+        step=costs.travel(at,k)
+        motion+=step
+        t+=step+(0 if k==prepared else photo)+costs.estimate(k,s.images)
+        at=k
+    t+=costs.travel(at,"H")+photo+costs.estimate("H",s.images)
+    motion+=costs.travel(at,"H")
+    return t,motion,route
+
+
+def select(s,costs,options,method="flexed"):
+    start=perf_counter()
+    answer={"selected":"wait","why":"no-next-job","at":s.at,"age":s.age,
+            "pending":s.work(),"unpaid_seconds":s.remaining}
+    def finish():
+        answer["compute_s"]=perf_counter()-start
+        if answer["compute_s"]>options["compute_ms"]/1000:
+            answer.update(selected="wait",why="calculation-limit")
+        return answer
+    targets=[k for k in s.work() if k!=s.at]
+    if not targets or s.at not in s.work() or method in ("common","without-early"):
+        return finish()
+    target=targets[0]
+    proof=certificate(s,target,costs,options)
+    answer.update(target=target,proof=proof)
+    if not proof["ok"]:
+        answer["why"]="joint-"+proof["why"]
+        return finish()
+    if method in ("prefetch","without-history"):
+        answer.update(selected="backtrack" if method=="prefetch" else "defer",why="fixed-legal")
+        return finish()
+    groups=histories(s,costs,options)
+    modes=["backtrack"]
+    if s.at.startswith("S") and method!="without-defer":
+        modes.append("defer")
+    # Later unknown checks take both bounding routes. These are not known outcomes.
+    tail=tuple(k for k in targets if k.startswith("S"))
+    deltas={}
+    base={}
+    def price(mode,r):
+        positive=bool(r.outcome and r.outcome[0])
+        key=mode,positive
+        if key not in deltas:
+            # Compare the two policies on each *same* later realization. Keep
+            # the worst conditional excess, not separate optimistic futures.
+            dt=[]
+            anchors=[]
+            for truth in product((False,True),repeat=len(tail)):
+                active=tuple(k for k,v in zip(tail,truth) if v)
+                a=future(s,costs,target,"wait",s.age,positive,active)
+                b=future(s,costs,target,mode,s.age,positive,active)
+                anchors.append(a[0])
+                dt.append((b[0]-a[0],max(a[0],b[0]),max(a[1],b[1])))
+            base[positive]=max(anchors)
+            deltas[key]=max(v[0] for v in dt),max(v[1] for v in dt),max(v[2] for v in dt)
+        diff,slow,motion=deltas[key]
+        remaining=r.duration-s.age
+        if motion>s.motion_left or slow+remaining>s.remaining:
+            return Price.unknown(s.remaining)
+        # Normalize to the paired wait continuation. Its omitted common suffix
+        # cancels only under the explicitly checked time and motion limits.
+        overlap=0 if mode=="wait" else min(remaining,costs.travel(s.at,target)+median(costs.shots))
+        t=base[positive]+remaining+diff-overlap
+        outage=costs.prior["entry_outage"]
+        amount=(1-outage)*t+outage*s.remaining
+        return Price(amount,amount,outage,outage)
+    result=choose("wait",modes,groups,price,margin=options["margin"],max_risk=0.,
+                  overhead=options["compute_ms"]/1000)
+    answer.update(result)
+    return finish()

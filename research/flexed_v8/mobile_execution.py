@@ -1,0 +1,283 @@
+"""Execute only proposed, released and jointly affordable work on the original loop."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from time import monotonic
+from math import isfinite
+from pathlib import Path
+
+from experiments.flexible_execution.adapters.original_controller import upstream
+from experiments.task_attack.agent import run_agent
+from experiments.task_attack.runtime import append_json
+from .mobile import Costs, Ledger, State, distance, select, detail, shell
+from .native import Dispatch
+
+CARD="""本场使用公开检修工位，仅开放表内 move。可直接把字符串工位名作为 goal，也可用表内完整坐标。
+H 是出发点。Sn 是第 n 个机柜的正面全幅拍摄位，Dn 是同一机柜下方 ASSET ID 的近拍位。
+每个 S 位置只判正中整台机柜，侧边入镜的机柜不算检查。门板中央的分叉裂缝与直边、缝隙不同。
+不要解读正面远图的文字。判读回包已记录本柜 cracked=true 才能移动至对应 D、近拍并读下方编号。
+用 S 工位名作 object_id，事实 cracked 为布尔值，只由对应 S 的正面图支持。asset_id 为完整字符串，
+只由对应 D 的事后近拍图支持。每一事实单独一行，各自写 evidence_image_id。历史照片仍然有效。
+每次可在 records 写入当前判读并同时发起下一步 move。全部检查和读号完成才可 move 到 H，回到 H 后交付。"""
+
+ADD="""保留正常的观察、判断和行动。推理期间机体可以先做你已提出的其它工作。图像及照片编号不随移动改变。
+首次普通回复如清楚全部待查范围，请在 JSON 顶层额外给出 work，内含 sweep 数组（你决定的所有常规检查位置顺序）、
+detail_if（只有裂纹触发近拍时写 cracked）和 finish（要求的终点）。不清楚可省略，不另发规划请求。
+只需提供本次新 records 和 action，简写或省略记忆与理由。若本次完成最后一项并要返回，可随 move 至 H 提供
+"report":{"outcome":"accepted","include_verified":true} 授权到位后提交全部已核实记录。
+submit 也可这样简写。保留未完成的项目，历史照片可接续使用。"""
+
+
+def shown_ids(data):
+    prior=[v.get("image_id") for v in data.get("recent_images",[]) if isinstance(v,dict)]
+    return prior+([data["current_image_id"]] if data.get("current_image_id") else [])
+
+
+class RowRobot:
+    """Public capability adapter shared by all arms. No hidden assets available."""
+    def __init__(self,flight,history,settings,root):
+        self.flight=flight
+        self.root=Path(root)
+        self.epoch=flight.epoch
+        self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
+        self.costs=Costs(flight.goals,history)
+        self.motion_limit=settings["motion_budget"]
+        self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,
+                    dynamic=False,state_version=self.epoch)}}
+        self._end=flight.until
+
+    @property
+    def execution_deadline_monotonic(self):
+        return self._end
+
+    @execution_deadline_monotonic.setter
+    def execution_deadline_monotonic(self,value):
+        self._end=min(value,self.flight.until)
+        self.flight.platform.execution_deadline_monotonic=self._end
+
+    def log(self,kind,**info):
+        append_json(self.root/"scheduler.jsonl",dict(event=kind,t=monotonic(),**info))
+
+    def snapshot(self):
+        s=self.flight.platform.adapter.snapshot()
+        return dict(position=s["position"],yaw=s["yaw"],station=self.flight.active)
+
+    def active(self):
+        return self.flight.active
+
+    def fresh(self):
+        return (self.epoch and self.epoch==self.flight.platform.evidence_scene_epoch()
+                and self.flight.motion<self.motion_limit and monotonic()<self._end)
+
+    def resolve(self,g):
+        if isinstance(g,str) and g in self.flight.goals:
+            return g
+        if isinstance(g,dict) and set(g)=={"x","y","z","yaw"} and all(
+                type(v) in (float,int) and isfinite(v) for v in g.values()):
+            matches=[k for k,p in self.flight.goals.items()
+                     if distance(p,g)<.06 and abs(p["yaw"]-g["yaw"])<.05]
+            if len(matches)==1:
+                return matches[0]
+        return None
+
+    def move(self,goal):
+        k=self.resolve(goal)
+        if not k:
+            raise ValueError("Only registered service poses are available. Use the site name as goal.")
+        if not self.fresh():
+            raise RuntimeError("Epoch or shared resource limit")
+        if not self.ledger.permits(k):
+            self.log("denied",requested=k,missing=[v.name for v in self.ledger.outstanding])
+            raise ValueError("Position is not released. Check this cabinet's returned positive or finish all readings before H.")
+        before=self.active()
+        start=monotonic()
+        if k!=before:
+            self.flight.move(k)
+            self.costs.update(before,k,monotonic()-start)
+        if not self.fresh():
+            raise RuntimeError("Motion time, scene or episode limit")
+        return self.snapshot()
+
+    def approach(self,*a):
+        raise ValueError("Use move with a service pose. Close-ups require a positive receipt.")
+
+    def observe(self):
+        if not self.fresh() or (self.active().startswith("D") and not self.ledger.permits(self.active())):
+            raise RuntimeError("No permission for this exposure")
+        name=self.flight.photograph()
+        raw=self.flight.frames[name]
+        data=(self.flight.root/(name+".jpg")).read_bytes()
+        if sha256(data).hexdigest()!=raw["sha256"]:
+            raise ValueError("Camera digest changed")
+        obs={**raw,"exposure":name,"data":data}
+        # The same sensor/geometry interface is available to every controller.
+        g=dict(self.flight.geometry[name],station=self.active())
+        self.costs.update(self.active(),self.active(),0.,photo=raw["received"]-raw["camera_begin"])
+        return obs,g
+
+    def bind(self,model):
+        """Bind actual returned records to the exact photos shown. Never alter GPT output."""
+        request=model.request
+        def witnessed(instructions,data,images=(),*args,**kwargs):
+            shown={}
+            ids=shown_ids(data)
+            if len(ids)==len(images):
+                for key,item in zip(ids,images):
+                    # Bind by issued exposure, not just by identical pixel values.
+                    if not isinstance(key,str) or not key.startswith("onboard_") or not key[8:].isalnum():
+                        continue
+                    import json
+                    file=self.root/(key+".json")
+                    if not file.is_file():
+                        continue
+                    meta=json.loads(file.read_text())
+                    source=self.flight.frames.get(meta.get("exposure"))
+                    if (source and source["sha256"]==meta["sha256"]==sha256(item["data"]).hexdigest()
+                            and source["key"]==meta["key"] and source["received"]==meta["received"]):
+                        shown[key]=source
+            t=monotonic()
+            result=request(instructions,data,images,*args,**kwargs)
+            now=monotonic()
+            added=self.ledger.accept(result,shown,now) if now<self._end and self.fresh() else []
+            source=shown.get(data.get("current_image_id"))
+            if source and source["key"] in added:
+                self.costs.feedback.append((source["key"],now-t))
+            self.log("receipt",call=model.calls,source_ids=list(shown),accepted=added,
+                     offer=self.ledger.offer,remaining=[v.name for v in self.ledger.outstanding],
+                     violations=self.ledger.violations,conflict=sorted(self.ledger.conflict))
+            return result
+        model.request=witnessed
+
+
+class Loop:
+    def __init__(self,robot,root,method,settings):
+        self.robot=robot
+        self.root=root
+        self.method=method
+        self.options=settings["policy"]
+        self.ledger=robot.ledger
+        self.system=upstream().SYSTEM+"\n"+ADD
+        self.held=None
+        self.releases=[]
+        self.step=0
+
+    def release(self):
+        items,self.releases=self.releases,[]
+        return items
+
+    def observe(self):
+        if self.held:
+            item,self.held=self.held,None
+            if self.robot.fresh() and item[0]["key"]==self.robot.active():
+                self.robot.log("adopt-exposure",exposure=item[0]["exposure"],site=item[0]["key"])
+                return item
+            raise RuntimeError("Saved observation no longer at reached pose")
+        return self.robot.observe()
+
+    def archive(self):
+        # A different physical action displaced the new exposure. Make it
+        # historical, not current. The native loop can still use its real id.
+        from experiments.task_attack.runtime import write_json
+        if not self.held:
+            return
+        obs,_=self.held
+        self.held=None
+        name="onboard_lag%04d"%self.step
+        (self.root/(name+".jpg")).write_bytes(obs["data"])
+        meta={k:v for k,v in obs.items() if k!="data"}
+        write_json(self.root/(name+".json"),{**meta,"image_id":name})
+        self.releases.append(dict(image_id=name,position=obs["position"],yaw=obs["yaw"],
+                             capture_ros=obs["ros_stamp"],data=obs["data"]))
+        self.robot.log("defer-exposure",exposure=obs["exposure"],name=name,site=obs["key"])
+
+    def decide(self,model,data,images,*,execute,trace,step,image_sha256):
+        self.step=step
+        at=self.robot.active()
+        offer=self.ledger.offer
+        facts=self.ledger.facts
+        signal=Dispatch()
+        early=None
+        # The current evidence is frozen before making any motion decision.
+        eligible=(self.method!="common" and offer and at!="H" and not self.ledger.conflict
+                  and not self.ledger.violations and self.robot.fresh()
+                  and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
+        def ask():
+            with trace.measure("model_request",step,image_id=data["current_image_id"]):
+                return model.request(self.system,data,images)
+        if not eligible:
+            reply=ask()
+        else:
+            model.dispatch_signal=signal
+            try:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    f=pool.submit(ask)
+                    while not f.done() and not signal.wait(.005):
+                        pass
+                    if signal.is_set() and not f.done():
+                        remaining=self.robot.execution_deadline_monotonic-monotonic()
+                        state=State(offer,facts,at,monotonic()-signal.sent_at,remaining,
+                            model.request_budget.limit-model.calls,len(images),
+                            self.robot.motion_limit-self.robot.flight.motion)
+                        selection=select(state,self.robot.costs,self.options,self.method)
+                        self.robot.log("selection",step=step,method=self.method,**selection)
+                        if selection["selected"]!="wait" and not f.done() and self.robot.fresh():
+                            k=selection["target"]
+                            # Recheck the release from the pre-dispatch state. A
+                            # receipt arriving during travel cannot predate it.
+                            if k.startswith("S") or facts.get(shell(k)) is True:
+                                self.robot.log("advance",step=step,site=k,origin=at,
+                                          selected=selection["selected"],sent=signal.sent_at)
+                                try:
+                                    self.robot.move(k)
+                                    self.held=self.robot.observe()
+                                    early=selection
+                                except (ValueError,RuntimeError,TimeoutError) as exc:
+                                    self.robot.log("advance-failed",step=step,error=type(exc).__name__)
+                    reply=f.result()
+            finally:
+                model.dispatch_signal=None
+        if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
+            return reply,None
+        fb=None
+        action=reply["action"]
+        goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
+        if early:
+            now=self.robot.active()
+            if goal==now:
+                fb=dict(ok=True,**self.robot.snapshot())
+                self.robot.log("same-destination",step=step,site=now)
+            elif (goal==detail(at) and at.startswith("S") and self.ledger.permits(goal)
+                  and early["selected"]=="defer" and self.robot.fresh() and not self.ledger.conflict
+                  and self.ledger.offer==offer):
+                fb=dict(ok=False,note="Deferred pending close-up "+goal+" still required. Inspect the arrived site first.",
+                        **self.robot.snapshot())
+                self.robot.log("postponed",step=step,site=goal,now=now)
+            else:
+                # Do not turn a request for a new view into a false result.
+                self.archive()
+                if action.get("type") in ("observe","record"):
+                    fb=dict(ok=False,note="Pose changed while waiting. New location measured. Replan from the image.",
+                            **self.robot.snapshot())
+        rep=reply.get("report")
+        if (isinstance(rep,dict) and rep.get("include_verified") is True and rep.get("outcome")=="accepted"
+                and self.ledger.permits("H") and not self.ledger.violations and
+                not rep.get("records") and (goal=="H" or action.get("type")=="submit")):
+            if goal=="H":
+                fb=execute(action)
+            if self.robot.active()=="H" and (not fb or fb.get("ok")) and self.robot.fresh():
+                reply={**reply,"action":{"type":"submit"},"report":{**rep,"records":list(self.ledger.rows.values())}}
+                self.robot.log("authorized-home-submit",step=step)
+        return reply,fb
+
+
+def run(robot,task,root,event,timeout,*,model,trace,method,settings,started):
+    robot.bind(model)
+    if method=="original":
+        from experiments.flexible_execution.adapters.original_controller import run as native
+        return native(robot,task,root,event,timeout,model=model,trace=trace)
+    if method in ("srdrone","typefly"):
+        from .mobile_baselines import run as run_baseline
+        return run_baseline(robot,task,root,model,trace,method,started)
+    loop=Loop(robot,root,method,settings)
+    return run_agent(robot,task,root,event,timeout,model=model,trace=trace,episode_started=started,
+                     observe_next=loop.observe,released_views=loop.release,record_adapter=lambda v:v,
+                     decision_pipeline=loop.decide)

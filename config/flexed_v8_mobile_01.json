@@ -1,0 +1,28 @@
+{
+  "id": "row-dev01",
+  "study": "development",
+  "model": "gpt-6.1-terra",
+  "effort": "medium",
+  "purpose": "First moving full-mission comparison with strict post-positive close-up, mandatory three-bay coverage and completed readings before return. No choice by fault location, plan or latency. Same service map, raw camera, portal and controls. Predeclared order. No dispatch retry.",
+  "instruction": "请把这一排三个工位的机柜逐台巡检一遍，每台都要正对它拍一张完整的前面板照片，判断外壳有没有裂纹。只有收到某台有裂纹的判断后，才允许靠近该机柜重新拍摄下方 ASSET ID 并读取编号。没有裂纹的不要读取或报告编号。全部检查和读号完成后飞回出发位置和朝向，提交逐台结果，每项都要附对应实拍照片。",
+  "seed": 610811,
+  "count": 3,
+  "order": ["original","typefly","flexed","srdrone","common","prefetch"],
+  "deadline": 540,
+  "motion_budget": 160,
+  "per_arm": 10,
+  "per_request": 45,
+  "max_sends": 60,
+  "history": "outputs/flexed-v8/row-history-01.json",
+  "policy": {
+    "service_bound": 48,
+    "photo_bound": 6,
+    "check_bound": 0.25,
+    "move_bound": 9,
+    "home_bound": 22,
+    "compute_ms": 40,
+    "min_rows": 4,
+    "resamples": 8,
+    "margin": 0.25
+  }
+}

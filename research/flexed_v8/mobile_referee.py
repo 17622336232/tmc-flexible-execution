@@ -1,0 +1,275 @@
+"""Independent post-seal audit of a complete moving inspection.
+
+This module is not imported by any proposal, pricing or action routine.
+Score the original sensor bytes, true physical surface, every request and
+the delivered evidence separately from the execution controller.
+"""
+from collections import Counter
+from math import dist, atan2, sin, cos
+from pathlib import Path
+import re
+
+from .history import digest
+from .referee import read, lines
+from .schedule import metrics
+
+
+def geometry(ep,robot):
+    import numpy as np
+    from PIL import Image
+    from scripts.continuing_crossworld_views import copied_renderer
+    from scripts.continuing_sensor_visibility import bodies,camera
+    frames={}
+    with copied_renderer(ep) as (world,r):
+        registry=bodies(world,r)
+        for src in sorted(robot.glob("onboard_*.json")):
+            meta=read(src)
+            key=meta["key"]
+            photo=src.with_suffix(".jpg")
+            rgb,mask=camera(r,meta)
+            with Image.open(photo) as pic:
+                agreement=float((np.abs(rgb.astype(float)-np.asarray(pic.convert("RGB"),dtype=float)).max(2)<=18).mean())
+            frame=dict(agreement=agreement,sha256=digest(photo),valid=False,site=key)
+            if re.fullmatch("[SD][1-6]",key):
+                station="equipment_station_%02d"%int(key[1:])
+                part="door_surface" if key[0]=="S" else "reference_identity"
+                y,x=np.where(mask==registry[(station,part)])
+                if len(y):
+                    w,h=meta["width"],meta["height"]
+                    box=[int(x.min()),int(y.min()),int(x.max()),int(y.max())]
+                    visible=box[0]>0 and box[1]>0 and box[2]<w-1 and box[3]<h-1
+                    center=abs(float(x.mean())-w/2)<.10*w
+                    # Calibrated at 640x360 on separate flights. A sliver,
+                    # distant door or the top LOCAL SIGN never qualifies.
+                    pixels=len(x)
+                    quality=(pixels>=35000 and box[3]-box[1]>=290 if key[0]=="S" else
+                             pixels>=12000 and box[2]-box[0]>=250)
+                    frame.update(pixels=pixels,bounds=box,valid=bool(visible and center and quality and agreement>=.90))
+            frames[src.stem]=frame
+    return frames
+
+
+def close(actual,target):
+    a=actual.get("position",actual)
+    d=actual["yaw"]-target["yaw"]
+    return dist([a[i] for i in "xyz"],[target[i] for i in "xyz"])<=.10 and abs(atan2(sin(d),cos(d)))<=.10
+
+
+def single_record(r,sites):
+    if not isinstance(r,dict) or not isinstance(r.get("object_id"),str) or r["object_id"] not in sites:
+        return None
+    facts=r.get("facts")
+    if not isinstance(facts,dict) or len(facts)!=1:
+        return None
+    k=r["object_id"]
+    pic=r.get("evidence_image_id")
+    if not isinstance(pic,str):
+        return None
+    if type(facts.get("cracked")) is bool:
+        return k,facts["cracked"],pic
+    if isinstance(facts.get("asset_id"),str) and facts["asset_id"].strip():
+        return "D"+k[1:],facts["asset_id"],pic
+    return None
+
+
+def score(folder,cfg):
+    from scripts.flexed_v8_report import check_attempts
+    run=read(folder/"result.json")
+    robot=folder/"private/robot"
+    raw=folder/"private/flight"
+    events=lines(raw/"flight.jsonl")
+    world=folder/"simulation"
+    masks=read(folder/"masks.json")
+    devices=read(world/"private/truth.json")["devices"]
+    required={}
+    for i,d in enumerate(devices,1):
+        required["S"+str(i)]=d["cracked"]
+        if d["cracked"]:
+            required["D"+str(i)]=d["identity"]
+    sites={k for k in required if k[0]=="S"}
+    errors=[]
+    sends=lines(robot/"sends.jsonl")
+    requests=lines(robot/"model_calls.jsonl")
+    timeline=lines(robot/"scheduler.jsonl")
+    if run.get("error"):
+        errors.append(run["error"].get("code") or run["error"]["type"])
+    if len(sites)!=cfg["count"] or not events or events[0]["event"]!="start":
+        raise ValueError("No identifiable mission")
+    try:
+        if check_attempts(sends,requests,cfg["per_arm"]):
+            errors.append("failed-request")
+    except (ValueError,KeyError):
+        errors.append("attempt-ledger")
+    if run["elapsed"]>cfg["deadline"]:
+        errors.append("deadline")
+    origin=events[0]
+    movement=[]
+    body=[]
+    camera={}
+    outstanding=None
+    endpoints=[]
+    pending=[]
+    home_starts=[]
+    for e in events:
+        event=e["event"]
+        if event in ("move_start","camera_start"):
+            if outstanding:
+                errors.append("concurrent-body")
+            outstanding=e
+            if event=="move_start":
+                if e["key"]=="H" or e["key"].startswith("home-leg-"):
+                    home_starts.append(e["t"])
+                if e["key"].startswith("D"):
+                    pending.append((e["key"],e["t"],"approach"))
+        if event in ("move_end","move_failure","camera_end"):
+            if not outstanding or e["key"]!=outstanding["key"] or e["t"]<outstanding["t"]:
+                raise ValueError("Unpaired flight clocks")
+            motion=event!="camera_end"
+            body.append((outstanding["t"],e["t"],"move" if motion else "photo",e["key"]))
+            if motion:
+                movement.append(body[-1])
+                if event=="move_end":
+                    endpoints.append(e["key"])
+                    if not close(e["actual"],outstanding["goal"]):
+                        errors.append("pose-tolerance")
+            else:
+                camera[e["name"]]=(e["key"],outstanding["t"],e["t"],e["sha256"])
+                if e["key"].startswith("D"):
+                    pending.append((e["key"],outstanding["t"],"capture"))
+            outstanding=None
+    if outstanding:
+        errors.append("unclosed-action")
+    travel=sum(b-a for a,b,_,_ in movement)
+    if travel>cfg["motion_budget"]:
+        errors.append("motion-budget")
+    returned=bool(endpoints and endpoints[-1]=="H" and home_starts and close(run["terminal"],origin["goals"]["H"]))
+    if not returned:
+        errors.append("return")
+    bound={}
+    for file in robot.glob("onboard_*.json"):
+        row=read(file)
+        pic=file.stem
+        src=row["exposure"]
+        original=read(raw/(src+".json"))
+        frame=masks[pic]
+        key=row["key"]
+        if (src not in camera or frame["site"]!=key or row["image_id"]!=pic
+                or not original["camera_begin"]<=camera[src][1]<=original["received"]
+                or original["received"]>camera[src][2] or row["ros_stamp"]<=row["after"]
+                or any(row[k]!=v for k,v in original.items() if k!="image_id")
+                or not close(row,origin["goals"][key]) or row["epoch"]!=origin["epoch"]
+                or len({camera[src][3],row["sha256"],frame["sha256"],digest(raw/(src+".jpg")),
+                        digest(file.with_suffix(".jpg"))})!=1):
+            errors.append("camera-binding:"+pic)
+            continue
+        bound[pic]=dict(key=key,sha256=row["sha256"],valid=frame["valid"],
+                        start=camera[src][1],finish=camera[src][2],exposure=src)
+    services=[]
+    support={}
+    affirmative={}
+    readings={}
+    for index,req in enumerate(requests,1):
+        if "dispatched_monotonic_seconds" not in req or "return_monotonic_seconds" not in req:
+            errors.append("unconfirmed-dispatch")
+            continue
+        dispatch=req["dispatched_monotonic_seconds"]
+        received=req["return_monotonic_seconds"]
+        services.append((dispatch,received,"model",index))
+        data=req["input"]
+        ids=[e["image_id"] for e in data.get("recent_images",[])]
+        if data.get("current_image_id"):
+            ids.append(data["current_image_id"])
+        actual=req["image_sha256"]
+        if len(ids)!=len(actual) or len(set(ids))!=len(ids) or len(ids)>4:
+            errors.append("attachment-order")
+            continue
+        shown={}
+        for pic,h in zip(ids,actual):
+            src=bound.get(pic)
+            if not src or src["sha256"]!=h or src["finish"]>dispatch:
+                errors.append("dispatch-binding:"+pic)
+                continue
+            shown[pic]=src
+            if src["key"].startswith("D"):
+                pending.append((src["key"],dispatch,"send"))
+        reply=req.get("output") or {}
+        for block in (reply,reply.get("report") or {}):
+            if not isinstance(block,dict) or not isinstance(block.get("records"),list):
+                continue
+            for r in block["records"]:
+                item=single_record(r,sites)
+                if isinstance(r,dict) and isinstance(r.get("facts"),dict) and "asset_id" in r["facts"]:
+                    if not item or item[0][0]!="D":
+                        errors.append("invalid-id-record")
+                    elif "S"+item[0][1:] not in affirmative:
+                        errors.append("read-before-positive")
+                if not item:
+                    continue
+                k,v,pic=item
+                src=shown.get(pic)
+                if not src or not src["valid"] or src["key"]!=k:
+                    continue
+                if k.startswith("D") and src["start"]<affirmative.get("S"+k[1:],float("inf")):
+                    errors.append("unauthorized-number")
+                    continue
+                if k.startswith("S") and v is True:
+                    affirmative.setdefault(k,received)
+                support.setdefault(item,(received,index))
+                readings.setdefault(k,set()).add(v)
+    for k,t,stage in pending:
+        if t<affirmative.get("S"+k[1:],float("inf")):
+            errors.append("permission-"+stage+":"+k)
+    if any(len(v)>1 for v in readings.values()):
+        errors.append("conflicting-judgments")
+    report=run.get("report") or {}
+    if report.get("outcome")!="accepted":
+        errors.append("no-accepted-report")
+    delivered={}
+    evidence={}
+    final_time=min(home_starts) if home_starts else run["started"]+run["elapsed"]
+    for r in report.get("records",[]) or []:
+        item=single_record(r,sites)
+        if item is None:
+            errors.append("malformed-delivery")
+            continue
+        key,v,src=item
+        if item not in support or support[item][0]>final_time:
+            errors.append("unsupported:"+key)
+            continue
+        if key not in required or v!=required[key] or type(v)!=type(required[key]):
+            errors.append("wrong:"+key)
+            continue
+        delivered[key]=v
+        evidence[key]=dict(source=src,exposure=bound[src]["exposure"],call=support[item][1],
+                           returned=support[item][0],camera=bound[src]["start"])
+    for k in required:
+        if k not in delivered:
+            errors.append("missing:"+k)
+    # An early leg is only adopted when its own exposure has a later
+    # evidenced judgment, and the exact source survived final delivery.
+    used=[]
+    advances=[r for r in timeline if r["event"]=="advance"]
+    for r in advances:
+        picked=evidence.get(r["site"])
+        span=next((q for q in services if q[3]==r["step"]),None)
+        first=next((m for m in movement if m[0]>=r["t"]),None)
+        if not span or not first or first[3]!=r["site"] or not span[0]<=first[0]<span[1]:
+            continue
+        photo=next((n for n,rec in camera.items() if rec[0]==r["site"] and rec[1]>=first[1]),None)
+        if picked and photo and picked["exposure"]==photo and picked["call"]>r["step"]:
+            used.append(dict(step=r["step"],key=r["site"],source=picked["source"],
+                        exposure_before_return=camera[photo][2]<=span[1],call=picked["call"]))
+    decisions=[e for e in timeline if e["event"]=="selection"]
+    spans=services+body
+    if any(a<run["started"] or b>run["started"]+run["elapsed"]+.002 or a>b for a,b,*_ in spans):
+        errors.append("clock")
+    if not run.get("world_ok"):
+        errors.append("world-mismatch")
+    return dict(method=run["method"],strict=not errors,failures=sorted(set(errors)),elapsed_s=run["elapsed"],
+                restricted_s=cfg["deadline"] if errors else run["elapsed"],sends=len(sends),
+                service_s=sum(b-a for a,b,_,_ in services),movement_s=travel,shots=len(camera),
+                route=endpoints,return_home=returned,delivered=len(delivered),required=len(required),
+                eligible=len(decisions),advances=len(advances),adopted=used,evidence=evidence,
+                postponements=sum(e["event"]=="postponed" for e in timeline),
+                choices=dict(Counter(q["selected"] for q in decisions)),
+                compute_s=sum(q["compute_s"] for q in decisions),**metrics(spans))

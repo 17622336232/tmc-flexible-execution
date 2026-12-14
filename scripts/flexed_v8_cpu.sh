@@ -12,6 +12,9 @@ cd "$home_root"
 export PYTHONPATH="$home_root/bridge:$home_root:${PYTHONPATH:-}"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VLA_MODE=gazebo ROS_IP=127.0.0.1
 export ROS_MASTER_URI=http://127.0.0.1:11962 GAZEBO_MASTER_URI=http://127.0.0.1:11963
+if [[ "${args[0]}" == "row" ]]; then
+    exec python3 -m scripts.flexed_v8_row "${args[@]:1}"
+fi
 if [[ "${args[0]}" == "transfer" ]]; then
     exec python3 -m scripts.flexed_v8_transfer "${args[@]:1}"
 fi
