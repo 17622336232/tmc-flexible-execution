@@ -70,7 +70,7 @@ def capacity(s,goal,opt):
     if not charges:
         return dict(ok=False,why="no-held-source")
     seconds,motion,sends=map(max,zip(*charges))
-    reason=("time" if seconds>s.remaining else "motion" if motion>s.motion_left else
+    reason=("time" if seconds>=s.remaining else "motion" if motion>=s.motion_left else
             "requests" if sends>s.sends else "covered")
     return dict(ok=reason=="covered",why=reason,branches=len(charges),seconds=seconds,
                 motion=motion,sends=sends)
@@ -86,7 +86,7 @@ def timing(costs,n,minimum,exclude=None):
         k=r["role"]
         if k not in times or r["n"]!=n or r["block"]==exclude:
             continue
-        if r["status"]=="timeout":
+        if r["status"] in ("timeout","network_error"):
             failed[k]+=1
         elif r["status"]=="complete":
             times[k].append(r["duration"])

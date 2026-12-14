@@ -312,7 +312,7 @@ def histories(s,costs,options):
     # used in sensitivity is a scenario, not a label for the current request.
     live=[(t,v) for k,t,v in past.get("row_returns",[]) if k==s.at[0] and t>s.age]
     rows_here=[r for r in past.get("mobile",[]) if r["role"]==s.at[0] and r["duration"]>s.age]
-    if any(r["status"] not in ("complete","timeout") for r in rows_here):
+    if any(r["status"] not in ("complete","timeout","network_error") for r in rows_here):
         return {}
     # The first mobile scene confounds image count with position. Keep
     # the observed joint reply/clock as an additional role-level stress
@@ -429,10 +429,10 @@ def future(s,costs,target,mode,duration,positive,future_faults=(),options=None,*
     return t,motion,route
 
 
-def select(s,costs,options,method="flexed"):
+def select(s,costs,options,method="flexed",*,can_defer=True):
     start=perf_counter()
     answer={"selected":"wait","why":"no-next-job","at":s.at,"age":s.age,
-            "pending":s.work(),"unpaid_seconds":s.remaining}
+            "pending":s.work(),"unpaid_seconds":s.remaining,"can_defer":bool(can_defer)}
     def finish():
         answer["compute_s"]=perf_counter()-start
         if answer["compute_s"]>options["compute_ms"]/1000:
@@ -448,7 +448,8 @@ def select(s,costs,options,method="flexed"):
         answer["why"]="joint-"+proof["why"]
         return finish()
     if method in ("prefetch","without-history"):
-        answer.update(selected="backtrack" if method=="prefetch" else "defer",why="fixed-legal")
+        answer.update(selected="defer" if method=="without-history" and can_defer and s.at.startswith("S") else "backtrack",
+                      why="fixed-legal")
         return finish()
     groups=histories(s,costs,options)
     # Every candidate at this dispatch sees the same measured shutter
@@ -456,7 +457,7 @@ def select(s,costs,options,method="flexed"):
     photo=median(costs.shots)
     initial_physical=costs.travel(s.at,target)+photo
     modes=["backtrack"]
-    if s.at.startswith("S") and method!="without-defer":
+    if can_defer and s.at.startswith("S") and method!="without-defer":
         modes.append("defer")
     # Later unknown checks take both bounding routes. These are not known outcomes.
     tail=tuple(k for k in targets if k.startswith("S"))
@@ -466,7 +467,7 @@ def select(s,costs,options,method="flexed"):
            and v["n"]==s.images and v["duration"]>s.age]
     # Timing out *this same already sent job* fails both policies. A timeout
     # is not a cheap usable reply, nor does it reveal any missing outcome.
-    outage=max(costs.prior["entry_outage"],sum(v["status"]=="timeout" for v in local)/max(1,len(local)))
+    outage=max(costs.prior["entry_outage"],sum(v["status"] in ("timeout","network_error") for v in local)/max(1,len(local)))
     answer.update(mobile_timing_support=len(local),shared_failure_stress=outage)
     def price(mode,r):
         positive=bool(r.outcome and r.outcome[0])
@@ -486,7 +487,7 @@ def select(s,costs,options,method="flexed"):
             deltas[key]=max(v[0] for v in dt),max(v[1] for v in dt),max(v[2] for v in dt)
         diff,slow,motion=deltas[key]
         remaining=r.duration-s.age
-        if motion>s.motion_left or slow+remaining>s.remaining:
+        if motion>=s.motion_left or slow+remaining>=s.remaining:
             return Price.unknown(s.remaining)
         # Normalize to the paired wait continuation. Its omitted common suffix
         # cancels only under the explicitly checked time and motion limits.

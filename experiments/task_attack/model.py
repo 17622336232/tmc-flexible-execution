@@ -39,6 +39,7 @@ class ModelClient:
         self.experiment = experiment
         self.dispatch_signal = None
         self.preview_queue = None
+        self.last_experiment_clock = None
         if experiment is not None:
             if (experiment != "flexed-v8-simulation" or role != "robot" or MODEL != "gpt-6.1-terra"
                     or effort != "medium" or credential_store is None or request_budget is None or not log):
@@ -164,6 +165,9 @@ class ModelClient:
             record['wall_seconds'] = time.monotonic()-start
             if 'dispatched_monotonic_seconds' in record:
                 record['return_monotonic_seconds']=time.monotonic()
+                if self.experiment:
+                    self.last_experiment_clock = (self.calls, record['dispatched_monotonic_seconds'],
+                                                  record['return_monotonic_seconds'])
             self.wall_seconds += record['wall_seconds']
             if self.log:
                 self.log.parent.mkdir(parents=True,exist_ok=True)

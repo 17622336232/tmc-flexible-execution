@@ -43,8 +43,8 @@ def capacity(s,target,via,opt):
         return dict(seconds=t,motion=(1+legs)*m+h,sends=3)
     routes={"continue":cost(False),"undo":cost(True)}
     high={k:max(v[k] for v in routes.values()) for k in ("seconds","motion","sends")}
-    why=("requests" if high["sends"]>s.sends else "motion" if high["motion"]>s.motion_left
-         else "time" if high["seconds"]>s.remaining else "covered")
+    why=("requests" if high["sends"]>s.sends else "motion" if high["motion"]>=s.motion_left
+         else "time" if high["seconds"]>=s.remaining else "covered")
     return dict(ok=why=="covered",why=why,branches=routes,**high)
 
 
@@ -57,7 +57,7 @@ def savings(samples,age,forward,undo,fee,minimum):
     """
     if (not all(isfinite(v) and v>=0 for v in (age,forward,undo,fee)) or min(forward,undo)<=0
             or any(not isfinite(r["duration"]) or r["duration"]<=0 or
-                   r["status"] not in ("continues","restore","timeout") for r in samples)):
+                   r["status"] not in ("continues","restore","timeout","network_error") for r in samples)):
         return dict(reason="invalid-support")
     alive=[v for v in samples if v["duration"]>age]
     groups=sorted({v["group"] for v in alive})
@@ -70,7 +70,7 @@ def savings(samples,age,forward,undo,fee,minimum):
             return dict(reason="low-support",alive=len(alive),groups=len(groups))
         values=[]
         for row in subset:
-            if row["status"]=="timeout":
+            if row["status"] in ("timeout","network_error"):
                 values.append(0.)
             elif row["status"]=="continues":
                 values.append(min(forward,max(0.,row["duration"]-age-fee))-fee)
@@ -80,7 +80,8 @@ def savings(samples,age,forward,undo,fee,minimum):
         # additional success. This is a sensitivity bound, not a CI.
         prices.append(mean(values+[-forward-undo-fee]))
     return dict(reason="matched",gain=min(prices),untrimmed=prices[0],groups=len(groups),alive=len(alive),
-                assumed_extra_reversal=True,timed_out=sum(q["status"]=="timeout" for q in alive))
+                assumed_extra_reversal=True,timed_out=sum(q["status"]=="timeout" for q in alive),
+                disconnected=sum(q["status"]=="network_error" for q in alive))
 
 
 def select(s,target,via,costs,opt,method):

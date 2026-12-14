@@ -50,7 +50,14 @@ def prior(groups,calibrations):
                 continue
             seen_keys=set()
             for call in receipts:
-                if call.get("error") and call["error"].get("code")!="timeout":
+                code=(call.get("error") or {}).get("code")
+                if code=="network_error":
+                    from scripts.flexed_v8_mobile_resume import terminal_disconnect
+                    record=f/"result.json"
+                    if (digest(record)!=read(f/"digests.json")["result.json"]
+                            or not terminal_disconnect(read(record),receipts,len(sends),cfg["per_request"])):
+                        raise ValueError("Unconfirmed network interruption")
+                elif call.get("error") and code!="timeout":
                     raise ValueError("Unresolved service error in mobile history")
                 num=call["logical_job_attempt"]
                 token=(group,method,num)
@@ -58,7 +65,7 @@ def prior(groups,calibrations):
                     raise ValueError("Duplicate observation")
                 seen.add(token)
                 data=call["input"]
-                if data.get("pending_surveys"):
+                if data.get("pending_surveys") or data.get("pending_recheck"):
                     # A paired duration is not a new independent single-image reading.
                     continue
                 key=data["geometry"]["station"]
@@ -87,7 +94,7 @@ def prior(groups,calibrations):
                         outcome=True
                 mobile.append(dict(block=group+"/"+method,role=key[0],n=len(call["image_sha256"]),
                               duration=duration,outcome=outcome,
-                              status="timeout" if call.get("error") else "complete" if outcome is not None else "incomplete"))
+                              status=code if code else "complete" if outcome is not None else "incomplete"))
     legs,photos,failures=flight_history(clock_files)
     h["sources"].update({str(p):digest(p) for p in clock_files})
     h["legs"].extend(legs)
@@ -234,11 +241,11 @@ def pending_details(folder):
                 and origin in receipts.get(i,{}).get("accepted",[])
                 and receipts[i]["remaining"]==[target] and receipts[i].get("offer"))
         error=q.get("error")
-        if error and error["code"]!="timeout":
+        if error and error["code"] not in ("timeout","network_error"):
             raise ValueError("Unexpected transport status")
         result.append(dict(group=folder.parent.name,block=folder.name,call=i,
                 duration=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"],
-                status="timeout" if error else "continues" if continued else "restore"))
+                status=error["code"] if error else "continues" if continued else "restore"))
     return result
 
 

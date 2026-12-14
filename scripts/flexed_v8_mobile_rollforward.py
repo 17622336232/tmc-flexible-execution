@@ -99,7 +99,8 @@ def prefix_replay():
                 raise ValueError("Invalid historical source")
             accepted=ledger.accept(output,attached,receipt["t"])
             if loc in accepted:
-                costs.feedback.append((loc,call["wall_seconds"]))
+                costs.feedback.append((loc,call["return_monotonic_seconds"]-call["dispatched_monotonic_seconds"]
+                                       if cfg["policy"].get("dispatch_clock") else call["wall_seconds"]))
             spec=spec.update(sites,output,ledger.facts,ledger.conflict)
     raise ValueError("The original missing proposal no longer reproduced")
 

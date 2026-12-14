@@ -29,7 +29,7 @@ def explicit(state,opt,bits):
         if k.startswith("D") and known.get("S"+k[1:]) is not True:
             raise AssertionError("Future result used for movement")
         if not already:
-            for _ in range(max(1,abs(int(position[1:])-int(k[1:])))):
+            for _ in range(max(1,abs(int(position[1:])-int(k[1:]))+int(k.startswith('D')))):
                 clock+=move+v
                 travel+=move
             position=k
@@ -75,10 +75,13 @@ def boundaries(opt):
                     for gap in (-1,0,1):
                         limits=list(top)
                         limits[i]+=gap
+                        for j2 in (0,1):
+                            if j2!=i:
+                                limits[j2]+=.001
                         trial=replace(u,remaining=limits[0],motion_left=limits[1],sends=limits[2])
                         result=capacity(trial,asked,opt)["ok"]
                         def accepts(b):
-                            return all(x<=y for x,y in zip(b,limits))
+                            return b[0]<limits[0] and b[1]<limits[1] and b[2]<=limits[2]
                         allowed=all(map(accepts,rows.values()))
                         individually=all(accepts(x) for b,x in rows.items() if sum(b)<=1)
                         bad+=result and not allowed
@@ -138,7 +141,8 @@ def prefix(ep,opt):
             ledger.offer=spec.order
             at=data["geometry"]["station"]
             if at in accepted:
-                costs.feedback.append((at,current["wall_seconds"]))
+                costs.feedback.append((at,current["return_monotonic_seconds"]-current["dispatched_monotonic_seconds"]
+                                       if cfg["policy"].get("dispatch_clock") else current["wall_seconds"]))
             goal=(output.get("action") or {}).get("goal")
             if (not isinstance(goal,str) or not goal.startswith("D") or not old.get("S"+goal[1:]) or goal in old
                     or i not in pending or not pending[i]["site"].startswith("S")):

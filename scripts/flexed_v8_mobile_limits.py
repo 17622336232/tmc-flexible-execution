@@ -24,14 +24,22 @@ def enumerate_recoursed(state,target,opts,labels):
     now=travel=0.
     leg=0
     requests=0
+    recovery=2
     facts=dict(state.facts)
     current=state.at
     queue=[target]+[k for k in state.order if k not in (target,current) and k not in facts]
-    def transit(k,first=False):
-        nonlocal travel,leg
+    def transit(k,first=False,*,may_advance=True):
+        nonlocal travel,leg,recovery
         if k[0]=="D" and facts.get(shell(k)) is not True:
             raise ValueError("Movement before a positive release")
-        leg=1 if first else max(1,abs(int(current[1:])-int(k[1:])))
+        leg=1
+        if not first:
+            # Traverse aligned fronts, then enter the close-up position.
+            across=len(range(min(int(current[1:]),int(k[1:])),max(int(current[1:]),int(k[1:]))))
+            leg=max(1,across+int(k[0]=="D"))
+        if may_advance and (leg==1 or (current[0]+k[0]=="DD" and leg==2)):
+            across=abs(int(current[1:])-int(k[1:]))
+            recovery=max(recovery,max(1,across+int(current[0]=="D"))+max(1,across+int(k[0]=="D")))
         travel+=m*leg
         return (m+v)*leg+p
     def readout(k):
@@ -60,7 +68,7 @@ def enumerate_recoursed(state,target,opts,labels):
              if facts[k] and detail(k) not in facts]
     if missing:
         nxt=missing.pop(0)
-        now+=transit(nxt)
+        now+=transit(nxt,may_advance=False)
         current=nxt
         while True:
             pending=now+a
@@ -71,16 +79,16 @@ def enumerate_recoursed(state,target,opts,labels):
                 break
             nxt=missing.pop(0)
             movement=transit(nxt)
-            end=(now if leg==1 else pending)+movement
+            end=(now if leg in (1,2) else pending)+movement
             now=max(end,pending)+v
             readout(current)
             current=nxt
     if any(k not in facts or (facts[k] and detail(k) not in facts) for k in state.order):
         raise ValueError("Unfinished claim at home")
     # Insert one permitted recovery and then a final submission at H.
-    now+=m+p+a+m+p+4*v
-    now+=h+(0 if state.verified_finish else p+a)+2*v
-    return now,travel+h+2*m,requests+2-int(state.verified_finish)
+    now+=recovery*(m+v)+2*p+a+2*v
+    now+=h+p+a+2*v
+    return now,travel+h+recovery*m,requests+2
 
 
 def limits(options,verified_finish=False):
@@ -109,10 +117,12 @@ def limits(options,verified_finish=False):
                     for change in (-1,0,1):
                         values=list(top)
                         values[j]+=change
-                        values[0]+=1e-7
+                        for other in (0,1):
+                            if j!=other:
+                                values[other]+=.001
                         u=replace(s,remaining=values[0],motion_left=values[1],sends=values[2])
                         admitted=capacity(u,target,options)["ok"]
-                        ok=lambda row:all(x<=y for x,y in zip(row,values))
+                        ok=lambda row:row[0]<values[0] and row[1]<values[1] and row[2]<=values[2]
                         joint=all(map(ok,loads.values()))
                         solo=all(ok(row) for bits,row in loads.items() if sum(bits)<=1)
                         if len(examples)<3 and solo and not joint:

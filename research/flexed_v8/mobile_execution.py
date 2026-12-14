@@ -42,6 +42,7 @@ class RowRobot:
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
         self.intent=Intention()
         self.update_work=settings['policy'].get('reconcile_updates',False)
+        self.dispatch_clock=settings['policy'].get('dispatch_clock',False)
         self.costs=Costs(flight.goals,history)
         self.motion_limit=settings["motion_budget"]
         self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,
@@ -157,9 +158,18 @@ class RowRobot:
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed)
             source=shown.get(data.get("current_image_id"))
-            if source and source["key"] in added and not data.get("pending_surveys"):
-                self.costs.feedback.append((source["key"],now-t))
-            self.log("receipt",call=model.calls,source_ids=list(shown),accepted=added,
+            seconds=None
+            if (source and source["key"] in added and not data.get("pending_surveys")
+                    and not data.get("pending_recheck")):
+                if not self.dispatch_clock:
+                    seconds=now-t
+                else:
+                    clock=getattr(model,"last_experiment_clock",None)
+                    if clock and clock[0]==model.calls and t<=clock[1]<clock[2]<=now:
+                        seconds=clock[2]-clock[1]
+                if seconds is not None:
+                    self.costs.feedback.append((source["key"],seconds))
+            self.log("receipt",call=model.calls,source_ids=list(shown),accepted=added,feedback_s=seconds,
                      offer=self.ledger.offer,remaining=[v.name for v in self.ledger.outstanding],
                      violations=self.ledger.violations,conflict=sorted(self.ledger.conflict))
             return result
@@ -191,6 +201,11 @@ class Loop:
         self.pair=None
         self.standby=None
         self.cover=None
+        self.recovery_due=None
+        self.protected=0
+        self.retained=[]
+        self.ask_held=None
+        self.represent=None
         self.ledger=robot.ledger
         self.system=upstream().SYSTEM+"\n"+ADD
         if self.options.get("unique_closeup"):
@@ -212,7 +227,7 @@ class Loop:
 """)
         if self.options.get("packet_routing"):
             self.system+=("""
-同次判读两个正面时，先前明确给出的 on_owed 授权也适用于这次新确认的任一裂纹。
+无论判读一个或两个正面，先前明确给出的 on_owed 授权也适用于这次新确认的任一裂纹。
 如果没有这个授权，按你的近拍移动指令执行。如必须立即近拍，可在 action 中写 immediate 为 true。
 """)
         if self.options.get("pair_survey"):
@@ -229,6 +244,18 @@ class Loop:
         self.pair=None
         self.cover=None
         pending,self.standby=self.standby,None
+        self.ask_held=None
+        if self.retained:
+            self.release_retained()
+        # A normal GPT move can also reach the first source. Use the one
+        # observation this iteration would take, with the same true pose.
+        if (self.combine and self.model and not self.held and not self.releases and self.ledger.offer
+                and not self.recovery_due and self.robot.active() in self.ledger.offer
+                and self.robot.active() not in self.ledger.facts and self.robot.fresh()
+                and self.step and not self.ledger.conflict and not self.ledger.violations):
+            self.held=self.robot.observe()
+            self.robot.log("normal-arrival",step=self.step+1,site=self.robot.active(),
+                           exposure=self.held[0]["exposure"])
         if (self.combine and self.model and not self.releases and self.held and self.ledger.offer
                 and self.robot.fresh() and not self.ledger.conflict and not self.ledger.violations):
             self.consider_survey(pending)
@@ -251,14 +278,30 @@ class Loop:
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
             return
+        precheck=0.
+        if pending and pending.get("committed") and not pending["unanswered"]:
+            from .survey_reserve import reserve
+            start=monotonic()
+            one_by_one=reserve(state,self.options,committed=True,separate=True)
+            precheck=monotonic()-start
+            self.robot.log("renew-suffix",step=self.step+1,separate=one_by_one,
+                           included_in_choice_s=precheck,obligations=state.work())
+            if (one_by_one["ok"] and one_by_one["seconds"]<self.robot.execution_deadline_monotonic-monotonic()
+                    and one_by_one["motion"]<self.robot.motion_limit-self.robot.flight.motion):
+                # Only an equally complete witness can retire a prior booking.
+                pending=None
         choice=pair_select(state,self.robot.costs,self.options,self.policy_method,recovery=pending,
                           can_redirect=self.robot.intent.on_owed)
+        choice["compute_s"]+=precheck
+        if choice["compute_s"]>self.options["compute_ms"]/1000.:
+            choice.update(selected="single",why="calculation-limit")
         self.robot.log("survey-choice",step=self.step+1,first=one["exposure"],
                        method=self.method,pending=state.work(),**choice)
         if (choice["selected"]!="combine" or not self.robot.single_leg(choice["target"])
                 or not self.robot.fresh() or state.facts!=self.ledger.facts or state.order!=self.ledger.offer
                 or state.sends!=self.model.request_budget.limit-self.model.calls
-                or choice["proof"]["seconds"]>self.robot.execution_deadline_monotonic-monotonic()):
+                or choice["proof"]["seconds"]>=self.robot.execution_deadline_monotonic-monotonic()
+                or choice["proof"]["motion"]>=self.robot.motion_limit-self.robot.flight.motion):
             return
         # Archive the first source before moving. The native loop registers
         # it as actual history and issues the second frame as current.
@@ -272,6 +315,8 @@ class Loop:
                    (here,choice["target"],choice["next_site"]))
         if choice["proof"].get("mode")=="survey-fallback":
             self.cover=choice["proof"]
+            if self.cover.get("protect_before_departure"):
+                self.protected=self.cover["recover_fields"]-len(self.cover.get("unanswered",[]))
 
     def paired_input(self,data,images):
         from .survey_pair import bundle
@@ -291,10 +336,31 @@ class Loop:
                        exposures=[first["exposure"],new["exposure"]])
         return amended,chosen,expected
 
+    def release_retained(self):
+        one,geometry=self.retained.pop(0)
+        key=one["key"]
+        if (not self.robot.fresh() or not self.held or not self.ledger.offer or not self.ledger.permits(key)
+                or self.ledger.conflict or self.ledger.violations or key in self.ledger.facts
+                or key!=self.recovery_due or self.robot.epoch!=one["epoch"] or not key.startswith("D")
+                or self.robot.scene["catalog"]["scene_conditions"]["dynamic"] is not False
+                or one["camera_begin"]<self.ledger.released[shell(key)]
+                or one["sha256"]!=sha256(one["data"]).hexdigest()):
+            raise ValueError("Unusable retained evidence")
+        current=self.held
+        self.held=one,geometry
+        self.archive()
+        self.held=current
+        self.ask_held=dict(station=key,image_id=self.releases[-1]["image_id"])
+        self.robot.log("release-retained",step=self.step+1,site=key,exposure=one["exposure"],
+                       image_id=self.ask_held["image_id"])
+
     def observe(self):
+        self.represent=None
         if self.held:
             item,self.held=self.held,None
             if self.robot.fresh() and item[0]["key"]==self.robot.active():
+                if self.ask_held:
+                    self.represent=item
                 self.robot.log("adopt-exposure",exposure=item[0]["exposure"],site=item[0]["key"])
                 return item
             raise RuntimeError("Saved observation no longer at reached pose")
@@ -338,7 +404,7 @@ class Loop:
                        from_packet=bool(permitted),**choice)
         return (choice["selected"]=="later" and self.robot.fresh() and self.robot.active()==current
                 and self.ledger.facts==state.facts and intent==self.robot.intent
-                and choice["proof"]["seconds"]<=self.robot.execution_deadline_monotonic-monotonic()
+                and choice["proof"]["seconds"]<self.robot.execution_deadline_monotonic-monotonic()
                 and available==model.request_budget.limit-model.calls)
 
     def consider_transit(self,state,target,signal,task):
@@ -375,8 +441,8 @@ class Loop:
                 or not robot.fresh() or known.order!=self.ledger.offer or known.facts!=self.ledger.facts
                 or self.ledger.conflict or self.ledger.violations or not self.ledger.permits(target)
                 or not self.ledger.permits(known.at) or flight.visited.get(name)!=pose
-                or decision["proof"]["seconds"]>robot.execution_deadline_monotonic-monotonic()
-                or decision["proof"]["motion"]>robot.motion_limit-flight.motion
+                or decision["proof"]["seconds"]>=robot.execution_deadline_monotonic-monotonic()
+                or decision["proof"]["motion"]>=robot.motion_limit-flight.motion
                 or self.model.request_budget.limit-self.model.calls!=known.sends or task.done()):
             return None
         robot.log("transit-start",step=self.step,at=known.at,via=name,target=target,sent=signal.sent_at)
@@ -409,6 +475,89 @@ class Loop:
             raise RuntimeError("Cannot safely restore the earlier service position")
         self.robot.log("transit-restore",step=self.step,via=via,target=target,origin=origin)
         self.robot.move(origin)
+        if self.robot.active()!=origin or not self.robot.fresh():
+            raise RuntimeError("No verified recovery at the service pose")
+        if origin not in self.ledger.facts:
+            # Never speculate twice on a missing read. Let the original
+            # agent see the restored pose before it can choose a new route.
+            self.recovery_due=origin
+        if isinstance(action,dict) and action.get("type")=="move":
+            pending=[r.name for r in self.ledger.outstanding]
+            self.robot.log("transit-recheck",step=self.step,at=origin,requested=goal,
+                           pending=pending,missing=origin not in self.ledger.facts)
+            return dict(ok=False,note="已恢复到原拍摄位置，原移动未执行。请根据当前实拍和仍欠的项目更新下一步。",
+                        pending=pending,**self.robot.snapshot())
+
+    def adjacent_detail(self,s,target,selection,task,signal):
+        """Serve only the already admitted adjacent target through its actual front."""
+        from .arrival import first_observed
+        robot=self.robot
+        flight=robot.flight
+        proof=selection["proof"]
+        via=shell(target)
+        if (via not in getattr(flight,"visited",{}) or task.done() or not robot.fresh() or
+                proof.get("retry_legs",0)<4 or self.ledger.facts!=s.facts or self.ledger.offer!=s.order
+                or not self.ledger.permits(target) or not self.ledger.permits(s.at)):
+            return None
+        try:
+            step=first_observed(robot.snapshot()["position"],flight.goals[target],flight.visited,
+                                flight.platform.check_goal)
+        except (ValueError,RuntimeError):
+            return None
+        if (not step or step[0]!=via or self.ledger.facts!=s.facts or self.ledger.offer!=s.order
+                or self.ledger.violations or self.ledger.conflict or robot.active()!=s.at or not robot.fresh()
+                or proof["seconds"]>=robot.execution_deadline_monotonic-monotonic()
+                or proof["motion"]>=robot.motion_limit-flight.motion
+                or self.model.request_budget.limit-self.model.calls!=s.sends or task.done()):
+            return None
+        robot.log("adjacent-first",step=self.step,site=target,via=via,origin=s.at,sent=signal.sent_at)
+        if task.done():
+            return None
+        start=monotonic()
+        flight.move(via,single=True,waypoint=step[1])
+        robot.costs.update(s.at,via,monotonic()-start)
+        if robot.active()!=via or not robot.fresh():
+            raise RuntimeError("Unconfirmed adjacent front")
+        if (task.done() or self.ledger.facts!=s.facts or self.ledger.offer!=s.order or
+                not robot.single_leg(target) or self.ledger.violations or self.ledger.conflict or task.done()):
+            return "partial"
+        robot.log("advance",step=self.step,site=target,origin=s.at,via=via,
+                  selected=selection["selected"],sent=signal.sent_at)
+        robot.move(target,single=True)
+        self.held=robot.observe()
+        return "arrived"
+
+    def before_departure(self,state,target,task):
+        """Only spend extra shutters on a suffix with no ordinary return margin."""
+        if not self.protected or not state.at.startswith("D"):
+            return []
+        from .survey_reserve import protection
+        start=monotonic()
+        decision=protection(state,self.options,self.protected)
+        duration=monotonic()-start
+        self.robot.log("return-protection",step=self.step,compute_s=duration,**decision)
+        if duration>self.options["compute_ms"]/1000.:
+            return None
+        if decision["mode"]=="ordinary":
+            return []
+        if (decision["mode"]!="retain" or decision["target"]!=target or
+                self.robot.scene["catalog"]["scene_conditions"]["dynamic"] is not False):
+            return None
+        saved=[]
+        for _ in range(self.protected):
+            if (task.done() or self.robot.active()!=state.at or not self.robot.fresh()
+                    or self.ledger.facts!=state.facts or self.ledger.offer!=state.order
+                    or not self.ledger.permits(state.at) or self.ledger.violations or self.ledger.conflict):
+                return None
+            item=self.robot.observe()
+            frame=item[0]
+            if (frame["key"]!=state.at or frame["epoch"]!=self.robot.epoch
+                    or frame["camera_begin"]<self.ledger.released[shell(state.at)]
+                    or (saved and saved[-1][0]["received"]>=frame["camera_begin"])):
+                return None
+            saved.append(item)
+            self.robot.log("retain-before-departure",step=self.step,site=state.at,exposure=frame["exposure"])
+        return saved
 
     def decide(self,model,data,images,*,execute,trace,step,image_sha256):
         self.step=step
@@ -422,13 +571,24 @@ class Loop:
         signal=Dispatch()
         early=None
         transit=None
+        saved=[]
+        prompt=self.pair_prompt if paired else self.system
+        if self.ask_held:
+            if self.ask_held["image_id"] not in shown_ids(data)[:-1] or paired:
+                raise ValueError("Retained original must be attached as history")
+            data=dict(data,pending_recheck=self.ask_held)
+            prompt+=("\n上一项编号漏答，pending_recheck 中是离开前在已获准近拍位重新实拍的历史照片。"
+                     "请使用它的图号单独补读该编号。末图是当前位置，保持未完成的工作。"
+                     "还需在当前位置继续时选择 record。无法确认时不要填值。")
         # The current evidence is frozen before making any motion decision.
-        eligible=(self.method!="common" and offer and at!="H" and not self.ledger.conflict
+        if self.recovery_due in self.ledger.facts:
+            self.recovery_due=None
+        eligible=(self.method!="common" and not self.recovery_due and offer and at!="H" and not self.ledger.conflict
                   and not self.ledger.violations and self.robot.fresh()
                   and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
         def ask():
             with trace.measure("model_request",step,image_id=data["current_image_id"]):
-                return model.request(self.pair_prompt if paired else self.system,data,images)
+                return model.request(prompt,data,images)
         if not eligible:
             reply=ask()
         else:
@@ -447,9 +607,12 @@ class Loop:
                         if paired:
                             from .pair_schedule import overlap
                             debt=tuple((self.cover or {}).get("unanswered",()))
-                            selection=overlap(state,paired,self.options,unanswered=debt)
+                            selection=overlap(state,paired,self.options,unanswered=debt,
+                                              committed=bool((self.cover or {}).get("committed")))
                         else:
-                            selection=select(state,self.robot.costs,self.options,self.policy_method)
+                            permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
+                            selection=select(state,self.robot.costs,self.options,self.policy_method,
+                                             can_defer=permission)
                         self.robot.log("selection",step=step,method=self.method,
                                        preauthorized_finish=state.verified_finish,**selection)
                         if selection["selected"]!="wait" and not f.done() and self.robot.fresh():
@@ -458,23 +621,86 @@ class Loop:
                             # receipt arriving during travel cannot predate it.
                             if ((k.startswith("S") or facts.get(shell(k)) is True)
                                     and self.robot.single_leg(k) and not f.done()):
-                                self.robot.log("advance",step=step,site=k,origin=at,
-                                          selected=selection["selected"],sent=signal.sent_at)
-                                try:
-                                    self.robot.move(k,single=True)
-                                    self.held=self.robot.observe()
-                                    early=selection
-                                except (ValueError,RuntimeError,TimeoutError) as exc:
-                                    self.robot.log("advance-failed",step=step,error=type(exc).__name__)
+                                saved=self.before_departure(state,k,f)
+                                proof=selection.get("proof",{})
+                                # Recheck the release, resources and order just before
+                                # committing. A fast return still follows normal processing.
+                                if (saved is not None and self.robot.fresh() and self.ledger.permits(k)
+                                        and self.ledger.offer==offer and self.ledger.facts==facts
+                                        and not self.ledger.conflict and not self.ledger.violations
+                                        and model.request_budget.limit-model.calls==state.sends
+                                        and (proof.get("motion") or 0)<self.robot.motion_limit-self.robot.flight.motion
+                                        and (proof.get("seconds") or 0)<self.robot.execution_deadline_monotonic-monotonic()
+                                        and not f.done()):
+                                    self.robot.log("advance",step=step,site=k,origin=at,
+                                              selected=selection["selected"],sent=signal.sent_at)
+                                    try:
+                                        self.robot.move(k,single=True)
+                                        self.held=self.robot.observe()
+                                        early=selection
+                                    except (ValueError,RuntimeError,TimeoutError) as exc:
+                                        self.robot.log("advance-failed",step=step,error=type(exc).__name__)
+                            elif (not paired and not f.done() and at.startswith("D") and k.startswith("D")
+                                  and abs(int(at[1:])-int(k[1:]))==1):
+                                # A direct-only map can require the already observed
+                                # front of the same bay before its authorized D pose.
+                                # Both directions have been charged independently.
+                                saved=self.before_departure(state,k,f)
+                                if saved is not None:
+                                    moved=self.adjacent_detail(state,k,selection,f,signal)
+                                    if moved=="arrived":
+                                        early=selection
+                                    elif moved=="partial":
+                                        transit=(at,shell(k),k)
                             elif not paired and not f.done():
                                 transit=self.consider_transit(state,k,signal,f)
+                        elif (not paired and selection.get("target") and not f.done()
+                              and selection["why"].startswith("joint-")):
+                            # A rejected end-to-end transfer need not reject
+                            # the shorter reversible prefix. It has its own proof.
+                            transit=self.consider_transit(state,selection["target"],signal,f)
                     reply=f.result()
             finally:
                 model.dispatch_signal=None
+        if self.ask_held:
+            action=(reply.get("action") or {}) if isinstance(reply,dict) else {}
+            target=self.ask_held["station"]
+            if target in self.ledger.facts:
+                self.retained=[]
+                self.recovery_due=None
+            else:
+                self.protected=max(0,self.protected-1)
+            if (action.get("type")=="record" and not reply.get("report") and self.robot.fresh()
+                    and not self.ledger.violations and not self.ledger.conflict and self.ledger.offer==offer):
+                if at not in self.ledger.facts or self.retained:
+                    self.held=self.represent
+                return reply,dict(ok=True,note="仅记录实际给出的证据，仍欠的字段保持未完成。",**self.robot.snapshot())
+            self.retained=[]
+        if early and at.startswith("D") and at not in self.ledger.facts and isinstance(reply,dict):
+            action=reply.get("action") or {}
+            next_goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
+            if (action.get("type") in ("move","record","observe") and not reply.get("report")
+                    and not self.ledger.conflict and not self.ledger.violations and self.robot.fresh()
+                    and self.ledger.permits(at)):
+                self.recovery_due=at
+                self.protected=max(0,self.protected-1)
+                if (saved and self.ledger.offer==offer and (action.get("type")=="record"
+                        or next_goal==self.robot.active())):
+                    self.retained=saved
+                    return reply,dict(ok=True,note="编号仍未确认，下一问使用已获准的新近拍。",
+                                      **self.robot.snapshot())
+                self.archive()
+                self.robot.move(at)
+                self.robot.log("restore-direct",step=step,site=at)
+                return reply,dict(ok=False,note="编号未确认，已恢复近拍位置，原移动没有执行。",
+                                  **self.robot.snapshot())
         if transit:
-            self.after_transit(transit,reply,data["current_image_id"])
+            restore=self.after_transit(transit,reply,data["current_image_id"])
+            if restore is not None:
+                return reply,restore
         if paired:
             done=[k for k in paired[:2] if k in self.ledger.facts]
+            self.protected=max(0,self.protected-(2-len(done)))
             self.robot.log("paired-receipt",step=step,accepted=done,
                            missing=[k for k in paired[:2] if k not in done])
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
@@ -482,22 +708,22 @@ class Loop:
         fb=None
         action=reply["action"]
         goal=self.robot.resolve(action.get("goal")) if action.get("type")=="move" else None
+        if (paired and self.cover and self.robot.fresh() and self.ledger.offer==offer
+                and not self.ledger.conflict and not self.ledger.violations and not reply.get("report")):
+            # Both answers can be positive. Even a complete reply does
+            # not necessarily release the last pair's reserved request.
+            future=tuple(k for packet in self.cover["packets"][1:] for k in packet)
+            missing=tuple(k for k in offer if k not in self.ledger.facts and k not in future)
+            here=self.robot.active()
+            if (len(missing)<=self.cover["recover_fields"] and len(future)>=2
+                    and not set(future).intersection(self.ledger.facts)
+                    and (goal==future[0] or (early and action.get("type")=="record" and here==future[0]))):
+                self.standby=dict(forward=future,unanswered=missing,order=offer,committed=True,
+                                  facts=self.ledger.facts,epoch=self.robot.epoch)
+                self.robot.log("conditional-reserve",step=step,debt=missing,due=future,at=here,
+                               source=self.held[0]["exposure"] if self.held else None)
         if early:
             now=self.robot.active()
-            if (paired and self.cover and self.held and self.robot.fresh()
-                    and self.held[0]["epoch"]==self.robot.epoch and self.held[0]["key"]==now
-                    and self.ledger.offer==offer and not self.ledger.conflict and not self.ledger.violations
-                    and not reply.get("report") and (goal==now or action.get("type")=="record")):
-                # A fresh positive is never inferred from an omission. Keep the
-                # still unpaid packet and recheck the contingent suffix at release.
-                future=tuple(k for packet in self.cover["packets"][1:] for k in packet)
-                missing=tuple(k for k in offer if k not in self.ledger.facts and k not in future)
-                if (0<len(missing)<=self.cover["recover_fields"] and len(future)>=2
-                        and future[0]==now and not set(future).intersection(self.ledger.facts)):
-                    self.standby=dict(forward=future,unanswered=missing,order=offer,
-                                      facts=self.ledger.facts,epoch=self.robot.epoch)
-                    self.robot.log("conditional-reserve",step=step,debt=missing,
-                                   due=future,at=now,source=self.held[0]["exposure"])
             if goal==now:
                 fb=dict(ok=True,**self.robot.snapshot())
                 self.robot.log("same-destination",step=step,site=now)
@@ -511,6 +737,8 @@ class Loop:
                 self.robot.log("retain-on-record",step=step,site=now,exposure=self.held[0]["exposure"])
             elif (not (paired and self.options.get("packet_routing"))
                   and action.get("immediate") is not True and not reply.get("report")
+                  and (not self.options.get("reconsider_owed") or
+                       (prior.on_owed and self.robot.intent.on_owed))
                   and goal==detail(at) and at.startswith("S") and self.ledger.permits(goal)
                   and early["selected"]=="defer" and self.robot.fresh() and not self.ledger.conflict
                   and self.ledger.offer==offer):

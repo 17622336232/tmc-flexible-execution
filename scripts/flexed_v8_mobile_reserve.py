@@ -15,7 +15,7 @@ from scripts.flexed_v8_diagnostics import write
 from research.flexed_v8.survey_reserve import reserve,load
 
 
-def simulate(state,opt,results,unknown,errors_at=None,*,sent=False):
+def simulate(state,opt,results,unknown,errors_at=None,*,sent=False,buffered=False):
     """Two event clocks, and one motion or shutter operation at a time."""
     m=opt["move_bound"]
     pic=opt["photo_bound"]
@@ -33,7 +33,7 @@ def simulate(state,opt,results,unknown,errors_at=None,*,sent=False):
         if k.startswith("D") and actual.get("S"+k[1:]) is not True:
             raise AssertionError("Approach before confirmed positive")
         if k!=at:
-            hops=max(1,abs(int(k[1:])-int(at[1:])))
+            hops=max(1,abs(int(k[1:])-int(at[1:]))+int(k.startswith("D")))
             now+=hops*(m+check)
             travel+=hops*m
         at=k
@@ -71,22 +71,37 @@ def simulate(state,opt,results,unknown,errors_at=None,*,sent=False):
             if k not in unknown:
                 actual[k]=results[k]
         first=False
+    spare_limit=3-len(unknown)
     prepared=None
     while next_job()!="H":
         k=next_job()
         if prepared!=k:
             visit(k)
         prepared=None
+        spares=[]
         while True:
             complete=issue([k])
-            if k.startswith("D"):
+            if k.startswith("D") and at==k:
                 proposed=next_job(pending=k)
                 if proposed!="H" and abs(int(proposed[1:])-int(k[1:]))<=1:
+                    if buffered:
+                        for j in range(spare_limit):
+                            if actual.get("S"+k[1:]) is not True:
+                                raise AssertionError("Unreleased spare")
+                            now+=pic+check
+                            spares.append((k,j))
+                            log.append(("reserve",k,j))
                     visit(proposed)
                     prepared=proposed
             now=max(now,complete)+check
             if misses.get(k,0):
                 misses[k]-=1
+                spare_limit-=1
+                if buffered and at!=k:
+                    if not spares or spares[-1][0]!=k:
+                        raise AssertionError("Missing retained evidence")
+                    log.append(("spare-read",)+spares.pop())
+                    continue
                 visit(k,True)
                 prepared=None
                 continue
@@ -103,7 +118,7 @@ def simulate(state,opt,results,unknown,errors_at=None,*,sent=False):
     return (now,travel,attempts),log
 
 
-def explore(opt,*,small=False):
+def explore(opt,*,small=False,buffered=False):
     counters=dict(states=0,assignments=0,missed_masks=0,repair_bursts=0,violations=0,
                   boundary_cases=0,wrong_admission=0,wrong_rejection=0,agree_first_action=0)
     for n in ((4,) if small else (4,5,6)):
@@ -116,9 +131,14 @@ def explore(opt,*,small=False):
                 for sent in (False,True):
                     # The calculation cap is not a physical resource. Remove
                     # it for checking the complete finite witness only.
-                    use=dict(opt,compute_ms=3000)
+                    use=dict(opt,compute_ms=3000,retained_sources=buffered)
                     state=State(order,early,remaining[int(sent)],.1 if sent else 0.,3000.,30,3,500.)
                     cert=reserve(state,use,sent=sent)
+                    if buffered and not cert.get("protect_before_departure"):
+                        # The roomy initial call can use either. Force the
+                        # alternative on its own boundary, with no loosened limit.
+                        state=replace(state,motion_left=cert["motion"]-.01)
+                        cert=reserve(state,use,sent=sent)
                     if not cert["ok"]:
                         raise AssertionError(cert)
                     counters["states"]+=1
@@ -130,8 +150,8 @@ def explore(opt,*,small=False):
                         for width in range(4):
                             for missing in combinations(remaining,width):
                                 counters["missed_masks"]+=1
-                                (seconds,move,asks),trace=simulate(state,use,truth,missing,sent=sent)
-                                bound=load(state,use,remaining,sent,outcome,missing)
+                                (seconds,move,asks),trace=simulate(state,use,truth,missing,sent=sent,buffered=buffered)
+                                bound=load(state,use,remaining,sent,outcome,missing,buffered=buffered)
                                 greatest=[max(x,y) for x,y in zip(greatest,bound)]
                                 order_end=next(i for i,v in enumerate(trace)
                                     if v[0]=="request" and v[1]==tuple(remaining[-2:] if len(remaining)%2==0 else remaining[-1:]))
@@ -151,7 +171,7 @@ def explore(opt,*,small=False):
                                 unpaid={entry[1][0] for entry in trace[order_end+1:]
                                         if entry[0]=="request" and entry[1]}
                                 for site in unpaid:
-                                    values,_=simulate(state,use,truth,missing,{site:3-width},sent=sent)
+                                    values,_=simulate(state,use,truth,missing,{site:3-width},sent=sent,buffered=buffered)
                                     counters["repair_bursts"]+=1
                                     if any(x>y+1e-6 for x,y in zip(values,bound)):
                                         counters["violations"]+=1
@@ -162,11 +182,15 @@ def explore(opt,*,small=False):
                         for offset in (-1,0,1):
                             z=levels[:]
                             z[axis]+=offset
+                            for other in (0,1):
+                                if axis!=other:
+                                    z[other]+=.001
                             v=replace(state,remaining=z[0],motion_left=z[1],sends=z[2])
                             got=reserve(v,use,sent=sent)["ok"]
                             counters["boundary_cases"]+=1
-                            counters["wrong_admission"]+=int(got and offset<0)
-                            counters["wrong_rejection"]+=int(not got and offset>=0)
+                            should=offset>0 or (axis==2 and offset==0)
+                            counters["wrong_admission"]+=int(got and not should)
+                            counters["wrong_rejection"]+=int(not got and should)
     return counters
 
 

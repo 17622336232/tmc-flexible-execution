@@ -74,7 +74,8 @@ def reconstruct(ep):
             if not packet:
                 current=q["input"]["geometry"]["station"]
                 if current in accepted:
-                    costs.feedback.append((current,q["wall_seconds"]))
+                    costs.feedback.append((current,q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"]
+                                       if cfg["policy"].get("dispatch_clock") else q["wall_seconds"]))
                 continue
             if not advance:
                 return None
@@ -176,7 +177,8 @@ def decision_before_first_packet(ep,*,state_only=False):
             intent=intent.update(ledger.sites,q["output"],ledger.facts,ledger.conflict)
             current=q["input"]["geometry"]["station"]
             if current in added and not q["input"].get("pending_surveys"):
-                costs.feedback.append((current,q["wall_seconds"]))
+                costs.feedback.append((current,q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"]
+                                       if cfg["policy"].get("dispatch_clock") else q["wall_seconds"]))
     s=State(intent.order,ledger.facts,at,0.,start["until"]-choice["t"],cfg["per_arm"]-step+1,
             3,cfg["motion_budget"]-motion,verified_finish=intent.on_finish)
     if s.work()!=choice["pending"]:

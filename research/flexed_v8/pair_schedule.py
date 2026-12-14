@@ -44,8 +44,9 @@ def serial_capacity(s,options,*,sent=False):
     # Ignore any successes in the paired reply for this resource witness.
     # A first unreadable exposure must not let the other obligation vanish.
     t0,f0,n0=chain(forward,options,in_flight=False)
-    time+=t0+2*(m+p)+a+4*c+h+p+a+2*c
-    motion+=f0+2*m+h
+    # Adjacent D transfers can require the aligned front in both directions.
+    time+=t0+4*(m+c)+2*p+a+2*c+h+p+a+2*c
+    motion+=f0+4*m+h
     requests+=n0+2
     totals=[]
     for bits in product((False,True),repeat=len(forward)):
@@ -55,19 +56,19 @@ def serial_capacity(s,options,*,sent=False):
         t,f,n=chain(inbound,options,in_flight=False)
         totals.append((time+legs*(m+c)+(p if inbound else 0.)+t,motion+legs*m+f,requests+n))
     upper,travel,calls=map(max,zip(*totals))
-    why=("requests" if calls>s.sends else "motion" if travel>s.motion_left else
-         "time" if upper>s.remaining else "covered")
+    why=("requests" if calls>s.sends else "motion" if travel>=s.motion_left else
+         "time" if upper>=s.remaining else "covered")
     return dict(ok=why=="covered",why=why,seconds=upper,motion=travel,sends=calls,
                 branches=len(totals),bound_route=list(forward),recover_both=True)
 
 
-def capacity(s,options,*,sent=False,unanswered=()):
+def capacity(s,options,*,sent=False,unanswered=(),committed=False):
     """First use the old recovery. Try a different continuation on rejection."""
     from .survey_reserve import reserve
-    if unanswered:
+    if unanswered or committed:
         if not options.get("packet_reserve"):
             return dict(ok=False,why="no-commitment")
-        return reserve(s,options,sent=sent,unanswered=unanswered)
+        return reserve(s,options,sent=sent,unanswered=unanswered,committed=committed)
     prior=serial_capacity(s,options,sent=sent)
     if (not options.get("packet_reserve") or prior["ok"]
             or prior["why"] not in ("requests","motion","time")):
@@ -97,8 +98,14 @@ def estimate(s,costs,opt):
         return dict(reason="unsupported-pair")
     ordinary=defaultdict(list)
     excluded=0
+    dropped=0
     for r in service:
         if r["role"]!="S" or r["n"]!=s.images:
+            continue
+        if r["status"]=="network_error" and r["outcome"] is None:
+            # Settled no-response disconnect. Do not price it as a fast
+            # successful read or create an incentive to combine jobs.
+            dropped+=1
             continue
         if r["status"]!="complete":
             return dict(reason="uncertain-single")
@@ -151,13 +158,14 @@ def estimate(s,costs,opt):
     # proposal. An unmeasured semantic error is not guaranteed impossible.
     failures=sum(not v["ok"] for v in static)/len(static)
     single=[r for r in service if r["role"]=="S" and r["n"]==s.images]
-    per_call=sum(r["status"]!="complete" for r in single)/len(single)
+    outage=max(outage,dropped/len(single))
+    per_call=sum(r["status"] not in ("complete","network_error") for r in single)/len(single)
     change=(1-outage)*(failures-(1-(1-per_call)**2))
     return dict(reason="matched",gain_s=gross*(1-outage)-overhead,
                 group_floor=min(single_prices),pair_upper=max(paired),legs=[t1,t2],
                 joint_support=len(static),distinct_sources=len(visible),blocks=len(ordinary),
                 ordinary_support=sum(map(len,ordinary.values())),different_reader=excluded,
-                probability_shared_outage=outage,risk_delta=change,
+                probability_shared_outage=outage,disconnected=dropped,risk_delta=change,
                 assumption="Same outage shock. Recoverable omissions budgeted separately.")
 
 
@@ -210,11 +218,12 @@ def unpriced_return(s,costs,opt):
 def select(s,costs,opt,method,*,recovery=None,can_redirect=False):
     started=perf_counter()
     missing=recovery["unanswered"] if recovery else ()
-    proof=capacity(s,opt,unanswered=missing)
+    committed=bool(recovery and recovery.get("committed"))
+    proof=capacity(s,opt,unanswered=missing,committed=committed)
     choice=dict(selected="single",at=s.at,why="joint-"+proof["why"],proof=proof)
     if proof["ok"] and recovery:
-        forward=frontier(s)[len(missing):]
-        if (missing and tuple(forward)==recovery["forward"] and len(forward)>=2
+        forward=tuple(k for k in s.order if k not in s.facts)[len(missing):]
+        if ((missing or committed) and forward==recovery["forward"] and len(forward)>=2
                 and method in ("flexed","without-history")):
             choice.update(selected="combine",why="conditional-recovery",target=forward[1],
                           next_site=forward[2] if len(forward)>2 else None)
@@ -259,11 +268,11 @@ def select(s,costs,opt,method,*,recovery=None,can_redirect=False):
     return choice
 
 
-def overlap(s,expected,opt,*,unanswered=()):
+def overlap(s,expected,opt,*,unanswered=(),committed=False):
     """Recheck the original commitment after a real, dual-image dispatch."""
     start=perf_counter()
-    proof=capacity(s,opt,sent=True,unanswered=unanswered)
-    forward=frontier(s)[len(unanswered):]
+    proof=capacity(s,opt,sent=True,unanswered=unanswered,committed=committed)
+    forward=tuple(k for k in s.order if k not in s.facts)[len(unanswered):]
     answer=dict(at=s.at,proof=proof,age=s.age,selected="wait",why="joint-"+proof["why"],
                 pending=s.work(),unpaid_seconds=s.remaining)
     if proof["ok"] and len(forward)>=3 and tuple(forward[:3])==tuple(expected):

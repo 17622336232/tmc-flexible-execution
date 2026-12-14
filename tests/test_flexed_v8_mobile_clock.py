@@ -46,7 +46,9 @@ class LongRow(unittest.TestCase):
         audit=limits(read(CFG)["policy"])
         self.assertEqual(audit["decisions"],612)
         self.assertEqual(audit["lost"]+audit["unsafe"],0)
-        self.assertEqual(audit["individual_false_positive"],75)
+        # Continuous deadlines are strict, while the request ceiling is inclusive.
+        # A transfer may also need a local S->D leg before arrival.
+        self.assertEqual(audit["individual_false_positive"],170)
 
     def test_handoff_has_to_check_a_late_positive(self):
         from research.flexed_v8.inbound import capacity,tail_order

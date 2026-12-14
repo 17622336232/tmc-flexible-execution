@@ -54,9 +54,14 @@ def replay(ep,index):
             accepted=set(earlier[i]["accepted"])
             data=r["input"]
             loc=data["geometry"]["station"]
-            if loc in accepted and not data.get("pending_surveys"):
-                feedback.append((loc,earlier[i]["t"]-r["dispatched_monotonic_seconds"]
-                                +sum(r.get("preparation_seconds",{}).values())))
+            if loc in accepted and not data.get("pending_surveys") and not data.get("pending_recheck"):
+                if cfg["policy"].get("dispatch_clock"):
+                    seconds=r["return_monotonic_seconds"]-r["dispatched_monotonic_seconds"]
+                    if earlier[i].get("feedback_s")!=seconds:
+                        raise ValueError("Clock differs from the actual receipt")
+                else:
+                    seconds=earlier[i]["t"]-r["dispatched_monotonic_seconds"]+sum(r.get("preparation_seconds",{}).values())
+                feedback.append((loc,seconds))
             for row in mobile.claims(r["output"]):
                 for name,value in mobile.fields_in(row,earlier[i]["offer"]):
                     if name in accepted:

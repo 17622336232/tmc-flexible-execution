@@ -272,4 +272,4 @@ def score(folder,cfg):
                 eligible=len(decisions),advances=len(advances),adopted=used,evidence=evidence,
                 postponements=sum(e["event"]=="postponed" for e in timeline),
                 choices=dict(Counter(q["selected"] for q in decisions)),
-                compute_s=sum(q["compute_s"] for q in timeline if q["event"] in ("selection","arrival-choice","survey-choice","transit-choice")),**metrics(spans))
+                compute_s=sum(q["compute_s"] for q in timeline if q["event"] in ("selection","arrival-choice","survey-choice","transit-choice","return-protection")),**metrics(spans))

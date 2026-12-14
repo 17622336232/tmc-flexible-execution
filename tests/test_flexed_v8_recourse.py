@@ -164,3 +164,49 @@ class Witness(unittest.TestCase):
         slow=[dict(r,duration=33.) for r in GROUPS]
         self.assertEqual(decide(ready,"D1",Costs(goals,dict(SOURCE,mobile=slow,leg_span=4.5)),opt,
                                 "flexed")["selected"],"follow")
+class FreshInstruction(Replies):
+    def __init__(self,mode):
+        super().__init__("without-history")
+        self.mode=mode
+
+    def request(self,prompt,data,images):
+        entered=monotonic()
+        r=super().request(prompt,data,images)
+        now=monotonic()
+        # A stale or detached interval is never copied to the current image.
+        self.last_experiment_clock=(self.calls,entered,now)
+        if self.calls==1:
+            r["work"]=WORK if self.mode=="no-advance-grant" else LEGAL
+        elif self.calls==2:
+            r["action"]=dict(type="move",goal="D1")
+            if self.mode=="revoke":
+                r["work"]=dict(LEGAL,on_owed="cancel")
+            if self.mode=="urgent":
+                r["action"]["immediate"]=True
+            if self.mode=="no-advance-grant":
+                r["work"]=LEGAL
+            if self.mode=="bad-clock":
+                self.last_experiment_clock=(self.calls-1,entered,now)
+        return r
+
+
+class FreshConsent(unittest.TestCase):
+    def test_no_move_deferred_without_continuous_permission(self):
+        for kind in ("authorized","revoke","urgent","no-advance-grant","bad-clock"):
+            with self.subTest(mode=kind),TemporaryDirectory() as tmp:
+                p=Path(tmp)
+                machine=Flight(p/"flight")
+                cfg=dict(CFG,policy=dict(OPT,compute_ms=115,dispatch_clock=True,packet_routing=True))
+                bot=control.RowRobot(machine,SOURCE,cfg,p)
+                model=FreshInstruction(kind)
+                with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="fixture")):
+                    report,_=control.run(bot,cfg["instruction"],p,lambda *args,**kw:None,540,model=model,
+                        trace=Timeline(p/"timeline.jsonl"),method="without-history",settings=cfg,started=monotonic())
+                self.assertEqual(report["outcome"],"accepted")
+                events=lines(p/"scheduler.jsonl")
+                postponed=any(e["event"]=="postponed" and e["step"]==2 for e in events)
+                self.assertEqual(postponed,kind in ("authorized","bad-clock"))
+                self.assertEqual(machine.route[2],"S3" if postponed else "D1")
+                clock=next(e for e in events if e["event"]=="receipt" and e["call"]==2)["feedback_s"]
+                self.assertEqual(clock is None,kind=="bad-clock")
+                self.assertFalse(bot.ledger.violations)

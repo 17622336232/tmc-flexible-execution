@@ -34,8 +34,8 @@ class SurveyOptions(unittest.TestCase):
         self.assertEqual(a["selected"],"combine")
         self.assertEqual(a["proof"]["sends"],11)
         self.assertEqual(a["proof"]["branches"],16)
-        self.assertEqual(a["proof"]["seconds"],645.)
-        for other in (replace(S,sends=10),replace(S,remaining=644.99),replace(S,shutter=False),
+        self.assertEqual(a["proof"]["seconds"],645.+2*(OPT["move_bound"]+OPT["check_bound"]))
+        for other in (replace(S,sends=10),replace(S,remaining=644.99),replace(S,remaining=663.50),replace(S,shutter=False),
                       replace(S,at="S4"),replace(S,motion_left=5.)):
             self.assertFalse(capacity(other,OPT)["ok"])
         self.assertFalse(capacity(replace(S,facts=dict(S1=True,S2=False)),OPT)["ok"])

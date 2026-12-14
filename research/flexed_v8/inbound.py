@@ -9,9 +9,32 @@ from research.flexed_v8.proof import Load,Limits,Segment,certify
 
 
 def hops(a,b):
-    # One service stop per physical bay. Do not conflate declared whole
-    # positions with the order in which the controller discovered them.
-    return 0 if a==b else max(1,abs(int(a[1:])-int(b[1:])))
+    # This row has 2 m pitch and at most 1 m front-to-detail offset.
+    # Observed intermediates must get >0.5 m closer. There can be one
+    # closer S per remaining index-distance, including the target front.
+    # Entering D from that front may require a separate directed leg.
+    if a==b:
+        return 0
+    gap=abs(int(a[1:])-int(b[1:]))
+    return max(1,gap+int(b.startswith("D")))
+
+
+def overlaps(a,b):
+    """Only an input already released before the pending read may move.
+
+    All S fields are unconditional. On the inbound leg D can precede
+    an adjacent previously released D, even if the approach has two legs.
+    """
+    return hops(a,b)==1 or (a.startswith("D") and b.startswith("D") and hops(a,b)==2)
+
+
+def return_bound(a,b):
+    """Maximum directed extra movement after a missing field.
+
+    Charge the way back to the old pose and all legs needed to resume.
+    Neither direction inherits a direct check from the other.
+    """
+    return hops(b,a)+hops(a,b)
 
 
 def chain(route,opt,*,in_flight,age=0.,first_single=False):
@@ -38,7 +61,7 @@ def chain(route,opt,*,in_flight,age=0.,first_single=False):
         count=1 if first_single and i==0 else hops(a,b)
         physical=count*(move+check)+pic
         flight+=count*move
-        total+=(max(read,physical) if count==1 else read+physical)+check
+        total+=(max(read,physical) if count==1 or overlaps(a,b) else read+physical)+check
     return total,flight,sends
 
 
@@ -70,7 +93,7 @@ def capacity(state,target,options):
 
     The first early transfer must have direct map admission before dispatch.
     Following long transfers allow a hop at each already surveyed intervening
-    stop. A reserved second attempt includes at most one outward step to undo,
+    stop plus the local close-up leg. A reserved second attempt includes the reverse trip,
     one recovery exposure, one read and the return to the next checkpoint.
     """
     head=dispatch_order(state,target)
@@ -84,18 +107,22 @@ def capacity(state,target,options):
     check=options["check_bound"]
     position=head[-1]
     open_sites=tuple(k for k in head if k.startswith("S"))
+    retry_steps=max(2,return_bound(state.at,target),
+                    max((return_bound(a,b) for a,b in zip(head[1:],head[2:]) if overlaps(a,b)),default=0))
     branches={}
     for bits in product((False,True),repeat=len(open_sites)):
         released=dict(zip(open_sites,bits))
         debt=tail_order(state,released,head)
         steps=hops(position,debt[0]) if debt else 0
         seconds,motion,sends=chain(debt,options,in_flight=False)
-        # A real standing instruction can authorize an evidence-only
-        # hand-in at H. Otherwise retain a camera exposure and a final ask.
-        delivery=0. if state.verified_finish else pic+ask
+        retry_steps=max(retry_steps,max((return_bound(a,b) for a,b in zip(debt,debt[1:])
+                                        if overlaps(a,b)),default=0))
+        # Permission to submit can be revoked by a later receipt. Even
+        # when the likely path uses it, the resource witness cannot.
+        delivery=pic+ask
         total=steps*(move+check)+(pic if debt else 0.)+seconds+home+delivery+2*check
-        branches[bits]=Load(total,steps*move+motion+home,sends+int(not state.verified_finish),exit="H")
-    retry=Load(2*move+2*pic+ask+4*check,2*move,1,exit=position)
+        branches[bits]=Load(total,steps*move+motion+home,sends+1,exit="H")
+    retry=Load(retry_steps*(move+check)+2*pic+ask+2*check,retry_steps*move,1,exit=position)
     # Recovery can be used at any single failure, including reacquisition
     # of the new viewpoint. Its cost commutes with the remaining serial
     # suffix, since this experiment has no intermediate release dates/TTL.
@@ -104,7 +131,13 @@ def capacity(state,target,options):
     bound=certify(segments,{k:(False,True) for k in open_sites},{k:first[0] for k in open_sites},
                   Limits(state.remaining,energy=state.motion_left,sends=state.sends,origin=position,destination="H"),
                   prefix=Load(*first,exit=position),depth=0)
-    return dict(ok=bound.admitted,why=bound.reason,head=list(head),open=list(open_sites),
+    reason=bound.reason
+    if bound.admitted and first[1]+retry.energy+max(v.energy for v in branches.values())>=state.motion_left:
+        reason="reserve"
+    elif bound.admitted and bound.bound>=state.remaining:
+        reason="window"
+    return dict(ok=bound.admitted and reason=="joint",why=reason,head=list(head),open=list(open_sites),
+                retry_legs=retry_steps,extra_confirmation=True,
                 branches=len(branches),steps=[q.name for q in segments],mode="inbound",
                 seconds=first[0]+retry.seconds+max(v.seconds for v in branches.values()),
                 sends=first[2]+retry.sends+max(v.sends for v in branches.values()),

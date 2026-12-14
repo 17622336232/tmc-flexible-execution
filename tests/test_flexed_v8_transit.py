@@ -34,9 +34,42 @@ class Resource(TestCase):
                   replace(BOTH,facts=dict(BOTH.facts,S1=None)),
                   replace(BOTH,facts=dict(BOTH.facts,D1="done"))):
             self.assertFalse(capacity(s,"D1","S4",OPT)["ok"])
-        self.assertTrue(capacity(replace(BOTH,remaining=cert["seconds"],
-                          sends=3,motion_left=cert["motion"]),"D1","S4",OPT)["ok"])
+        for state in (replace(BOTH,remaining=cert["seconds"]),replace(BOTH,motion_left=cert["motion"])):
+            self.assertFalse(capacity(state,"D1","S4",OPT)["ok"])
+        self.assertTrue(capacity(replace(BOTH,remaining=cert["seconds"]+.001,
+                          sends=3,motion_left=cert["motion"]+.001),"D1","S4",OPT)["ok"])
         self.assertFalse(ready(replace(BOTH,at="S6"),"D1"))
+
+    def test_directed_cabinet_front_may_precede_closeup(self):
+        # A legal map can require returning to S6 before approving D6.
+        # No earlier observed clearance implies the reverse direction.
+        stops={k:POSES[k] for k in SITES}
+        path=[]
+        here="D6"
+        def segment(goal,allowed):
+            nonlocal here
+            def query(p):
+                if p!=POSES[allowed[here]]:
+                    err=ValueError("unobserved")
+                    err.code="goal_unobserved"
+                    err.evidence={"map_query_reason":"not_known_free"}
+                    raise err
+            def move(k,p):
+                nonlocal here
+                query(p)
+                here=k.replace("via-","")
+                path.append(here)
+                return p
+            via_observed(POSES[here],POSES[goal],stops,query,move,lambda *a,**kw:None)
+            move(goal,POSES[goal])
+        segment("S4",{"D6":"S4"})
+        segment("D6",{"S4":"S5","S5":"S6","S6":"D6"})
+        segment("D1",{"D6":"S4","S4":"S3","S3":"S2","S2":"S1","S1":"D1"})
+        self.assertEqual(path,["S4","S5","S6","D6","S4","S3","S2","S1","D1"])
+        proof=capacity(BOTH,"D1","S4",OPT)
+        spent=len(path)*OPT["move_bound"]+OPT["home_bound"]
+        self.assertGreaterEqual(proof["branches"]["undo"]["motion"],spent)
+        self.assertFalse(capacity(replace(BOTH,motion_left=spent-.01),"D1","S4",OPT)["ok"])
 
     def test_history_needs_support_after_observed_wait(self):
         self.assertGreater(savings(PRIOR,0,5.,5.,.04,4)["gain"],0)
@@ -112,14 +145,24 @@ class Feedback(Ordinary):
         if at=="D6":
             self.windows.append((now,monotonic()))
             if self.miss:
+                failure=self.miss
                 self.miss=False
+                if failure=="missing-move":
+                    return dict(action=dict(type="move",goal="D1"))
+                if failure=="missing-other":
+                    return dict(action=dict(type="move",goal="S5"))
+                if failure=="missing-withdraw":
+                    return dict(action=dict(type="move",goal="D1"),work=None)
                 return dict(action=dict(type="observe"))
         if at in self.done:
             raise AssertionError(("Unnecessary new interpretation",at))
         answer=at in ("S1","S6") if at.startswith("S") else "EQ-66"
         self.done[at]=answer
         todo=[k for k in SITES+("D6","D1","H") if k not in self.done]
-        return dict(action=dict(type="move",goal=todo[0]),records=[record(at,answer,data["current_image_id"])])
+        reply=dict(action=dict(type="move",goal=todo[0]),records=[record(at,answer,data["current_image_id"])])
+        if todo[0]=="H":
+            reply["report"]=dict(outcome="accepted",include_verified=True)
+        return reply
 
 
 class Controller(TestCase):
@@ -138,7 +181,7 @@ class Controller(TestCase):
             self.assertEqual(len(result["records"]),8)
             self.assertEqual(flight.photos.count("S4"),1)
             self.assertFalse(robot.ledger.violations)
-            self.assertEqual(stats["calls"],9+int(miss))
+            self.assertEqual(stats["calls"],9+int(bool(miss)))
             return flight,actor.windows,lines(root/"scheduler.jsonl")
 
     def test_one_leg_during_the_actual_wait_and_same_body_order(self):
@@ -158,3 +201,13 @@ class Controller(TestCase):
         self.assertEqual(flight.route[6:9],["D6","via-S4","D6"])
         self.assertEqual(flight.photos.count("D6"),2)
         self.assertTrue(any(e["event"]=="transit-restore" for e in events))
+
+    def test_missed_read_with_outgoing_move_cannot_spend_the_route_twice(self):
+        for fault in ("missing-move","missing-other","missing-withdraw"):
+            with self.subTest(fault=fault):
+                flight,windows,events=self.trial("prefetch",fault)
+                self.assertEqual(flight.route[6:],["D6","via-S4","D6","via-S4","via-S2","D1","H"])
+                self.assertEqual(flight.photos[-3:],["D6","D6","D1"])
+                self.assertEqual(sum(e["event"]=="transit-start" for e in events),1)
+                self.assertEqual(sum(e["event"]=="transit-recheck" for e in events),1)
+                self.assertTrue(windows[1][1]<flight.stops[1][1])
