@@ -47,7 +47,7 @@ def plan_prompt(schema):
     first=("首批可以是全 S 或全 D，另一面只检查还需要的点。"
            if getattr(schema,"pair_sources",False) else
            "按照任务从 S 开始，复查只有在真实判读达到 "+schema.rule+" 时才放行，之前不去该 D 位。")
-    extra=("若有按某个布尔字段筛选的要求，keep_if 写用户要求保留的字段和值组成的对象。"
+    extra=("可选 keep_if 只供估时。仅当用户对可直接观察的布尔属性有明确要求，才填写该属性及要保留的真或假值。不要用推导出的筛选标记，拿不准请省略。"
            if getattr(schema,"pair_sources",False) else
            "detail_if 写用户要求的复核条件，使用平台给出的条件表达式。")
     return f"""仍然决定正常 action。若已有完整的条件计划，可在首答中同时给出 work，交由工具在公开权限和任务限制内执行。
@@ -97,9 +97,25 @@ def compile_plan(robot,reply,task):
             or set(b)!={opposite(k) for k in a} or robot.resolve(act.get("goal"))!=a[0]):
         return None
     hints=work.get("keep_if",{})
-    if not isinstance(hints,dict) or any(k not in getattr(book.schema,"properties",())
-            or type(v) is not bool for k,v in hints.items()):
+    if not isinstance(hints,dict):
         return None
+    # A restatement of a public target conveys neither the location of
+    # that target nor an attribute prior. Conflicting targets are vetoes.
+    if dual and "asset_id" in hints:
+        if (not book.schema.single_target or type(hints["asset_id"]) is not str
+                or hints["asset_id"]!=book.schema.target):
+            return None
+        hints={k:v for k,v in hints.items() if k!="asset_id"}
+    if any(type(k) is not str or type(v) is not bool for k,v in hints.items()):
+        return None
+    # A read-only eligibility mark is a legitimate camera output, but
+    # not an observation with a reusable prior. In particular it does not
+    # tell us which physical value the user requested. With no comparable
+    # attribute we keep BOTH possible effects for each observed duration.
+    if dual and not set(hints)<=set(book.schema.properties):
+        if not set(hints)<=set(book.schema.properties)|{book.schema.rule}:
+            return None
+        hints={}
     return Plan(tuple(a),tuple(b),work["on_read"]=="together",work["on_follow"]=="together",
                 scope.parallel,scope.defer,True,bool(getattr(book.schema,"single_target",False)),
                 tuple(sorted(hints.items())),robot.epoch,collective=book.collective,gated=not dual)

@@ -23,7 +23,9 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross26":"整排查堵","row-cross27":"订单不符核查",
         "row-cross28":"整排查畅通","row-cross29":"最少并列复核",
         "row-cross30":"通行后查灭火器","row-cross31":"只报缺货",
-        "row-cross32":"整排缺灭火器","row-cross33":"有灭火器且畅通","row-cross34":"查指定点的灭火器"}
+        "row-cross32":"整排缺灭火器","row-cross33":"有灭火器且畅通","row-cross34":"查指定点的灭火器",
+        "row-cross35":"校园 · 两个条件同时成立","row-cross36":"仓库 · 少于三箱再读号",
+        "row-cross37":"仓库 · 最多的并列项都要","row-cross38":"校园 · 找指定点再核实"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -202,11 +204,15 @@ def behavior(row,folder):
     if grant:
         if grant["accepted"]:
             first="正面" if grant["order"][0].startswith("S") else "挂架"
-            actions.append("沿用 GPT 首选，先查"+first+("并合问" if grant["batch"] else "并逐问"))
+            actions.append("GPT 首选先查"+first+("并合问" if grant["batch"] else "并逐问"))
+            if any(e.get("changed") and e.get("stage")=="grouping" for e in events):
+                actions.append("实际换了分组")
+            if any(e["event"]=="pair-handback" for e in events):
+                actions.append("中途交回普通控制")
             if not any(e["event"]=="advance" for e in events):
                 actions.append("没有提前移动")
         else:
-            actions.append("首答未委托，保留普通控制")
+            actions.append("首答未通过委托检查，保留普通控制")
     n=sum(e["event"]=="commissioned-read" for e in events)
     if n:
         actions.append("按首答委托单独判图 %d 次"%n)
@@ -337,6 +343,18 @@ def matrix(groups):
 
 def stop_info(cfg,folder,row):
     """Show what a real early stop did independently of whether it was fast."""
+    if "execution_scope" in cfg:
+        from scripts.flexed_v8_timing_report import detail
+        info=detail(int(cfg["id"][-2:]),row["method"])
+        route=" → ".join(escape(k) for k in info["route"].split())
+        text=(f'实际路线　{route}。首答后，专门判图 {info["readers"]} 次，普通控制或重规划 {info["controllers"]} 次。'
+              f'已核验的交付证据 {info["full_report_rows"]} 条。')
+        if info["extra_clarifications"]:
+            text+="含一次原图漏答补核。"
+        if row["method"]=="flexed":
+            text+=(f'在途判断 {info["pending_jobs"]} 问，其中有历史可比且可执行的 {info["supported_jobs"]} 问。'
+                   f'让最终采用的证据与模型等待重叠 {info["exposure_overlap_s"]:.2f} 秒。')
+        return '<p class="record">'+text+'</p>'
     if cfg["transfer"].get("mode")=="paired":
         grade=read(folder/"grade.json")
         route=" → ".join(escape(k) for k in grade["route"])
@@ -555,7 +573,7 @@ def render(groups,out):
     revisions={read(BASE/k/"registration.json")["config"].get("cohort") for k in groups}
     matched=len(revisions)==1 and revisions<={"role-and-continuation-01","separate-authority-01"}
     attribution=continuation(groups) if matched else ""
-    matched=matched or revisions=={"two-source-01"}
+    matched=matched or revisions in ({"two-source-01"},{"task-constraints-01"})
     page=f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">

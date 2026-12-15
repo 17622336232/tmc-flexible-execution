@@ -113,7 +113,10 @@ class PairedWork:
     def ordinary(self,model,data,images,execute,trace):
         loop,r=self.loop,self.robot
         with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
-            reply=model.request(loop.system,data,images)
+            if loop.step>1 and r.timing_scope:
+                reply=model.request(loop.ordinary_system,data,images)
+            else:
+                reply=model.request(loop.system,data,images)
         if loop.step==1:
             t=perf_counter()
             if r.timing_scope:

@@ -399,6 +399,7 @@ class Loop:
         self.linked=None
         if getattr(robot,"timing_scope",None):
             from .task_constraints import plan_prompt
+            self.ordinary_system=base_system+"\n未开启计划委托。请按已取得的证据直接完成普通观察、判读和行动。"
             self.system=base_system+"\n"+plan_prompt(schema)
         if getattr(schema,"pair_sources",False) or getattr(robot,"timing_scope",None):
             from .paired_execution import PairedWork

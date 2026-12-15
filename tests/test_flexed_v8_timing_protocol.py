@@ -73,6 +73,60 @@ class Platform(TestCase):
                 r.flight.platform.evidence_scene_epoch=lambda:"other"
                 self.assertIsNone(compile_plan(r,msg,task))
 
+    def test_derived_hint_is_not_a_physical_observation_or_a_permission(self):
+        for n in (35,38):
+            with self.subTest(n=n),TemporaryDirectory() as tmp:
+                cfg,params,r=make(Path(tmp),n)
+                task=cfg["instruction"]
+                def offer(hint,**extra):
+                    msg=proposal(r.inspection)
+                    msg["work"].update(keep_if=hint,**extra)
+                    return compile_plan(r,msg,task)
+                self.assertEqual(offer({"possible":True}),offer({}))
+                self.assertEqual(offer({"possible":False}),offer({}))
+                self.assertEqual(offer({"possible":True}).filters,())
+                for invalid in ({"unknown":True},{"possible":1},{"possible":"yes"},[True]):
+                    self.assertIsNone(offer(invalid))
+                self.assertIsNone(offer({"possible":True},on_read="cancel"))
+                self.assertIsNone(offer({"possible":True},on_pair_leg="cancel"))
+                self.assertIsNone(offer({"asset_id":"unknown"}))
+                if r.inspection.single_target:
+                    target=r.inspection.target
+                    self.assertEqual(offer({"asset_id":target}),offer({}))
+                    self.assertIsNone(offer({"asset_id":target},on_read="cancel"))
+                    self.assertIsNone(offer({"asset_id":target,"ignore_checkpoint":True}))
+                else:
+                    self.assertIsNone(offer({"asset_id":r.inspection.registry[0]}))
+                if n==35:
+                    self.assertEqual(offer({"blocked":False}).filters,(("blocked",False),))
+                    r.costs.prior["series"]=make_pairs(10,4)
+                    out=first_batch(offer({"possible":True}),Window("S1",695.,230.,13),
+                                    r.inspection,r.costs,params["policy"],r.timing_scope)
+                    self.assertEqual(out["why"],"no-release-estimate")
+                    self.assertFalse(out["changed"])
+
+    def test_refused_or_ended_offer_does_not_request_another_plan(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            cfg,params,r=make(root,38)
+            with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="base")):
+                loop=control.Loop(r,root,"flexed",params)
+            calls=[]
+            def ordinary(prompt,payload,images):
+                calls.append(prompt)
+                return dict(action=dict(type="move",goal="S1"),work=None)
+            model=SimpleNamespace(request=ordinary)
+            trace=Timeline(root/"timeline.jsonl")
+            for number in (1,2,3):
+                loop.step=number
+                out,move=loop.linked.ordinary(model,dict(current_image_id="image",
+                        authorized_task=cfg["instruction"]),[],None,trace)
+                self.assertIsNone(loop.linked.plan)
+                self.assertIsNone(move)
+                self.assertEqual(out["action"]["goal"],"S1")
+            self.assertIn("on_read",calls[0])
+            self.assertTrue(all(t.startswith("base") and "on_read" not in t for t in calls[1:]))
+
     def test_preference_can_change_only_with_a_matched_proof(self):
         with TemporaryDirectory() as tmp:
             cfg,params,r=make(Path(tmp),35)
