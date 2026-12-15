@@ -11,7 +11,7 @@ from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
 from scripts.flexed_v8_material_protocol import (GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,
-                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,files)
+                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,FORECAST_GROUPS,files)
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
@@ -28,6 +28,8 @@ GUARDED_PROTOCOL="18260f021dc6fbe4f9c1ae827c6afba47a679d3e547b8aab9538fe1f5b8a0b
 
 RECEIPT_PROTOCOL="50aa9e05118fda59f9bad8f0c577c61c58a8dd493f3ed30b4c07c86059321ac9"
 RECEIPT_PUBLIC=Path("docs/FLEXED_V8_RECEIPT_METRICS.csv")
+FORECAST_PROTOCOL="b1576fa41c9f15323f265ef97cf1f54c5413b962115b483be085cfc0c2787503"
+FORECAST_PUBLIC=Path("docs/FLEXED_V8_FORECAST_METRICS.csv")
 
 
 def verify_protocol(groups,protocol):
@@ -568,6 +570,7 @@ def main():
     family.add_argument("--typed",action="store_true")
     family.add_argument("--shared",action="store_true")
     family.add_argument("--receipt",action="store_true")
+    family.add_argument("--forecast",action="store_true")
     parser.add_argument("--choices",type=Path,help="Compare decisions, actual launches and exact capture / read clocks")
     parser.add_argument("--clocks",type=Path,help="Audit local writes. Default covers the first two cohorts together")
     args=parser.parse_args()
@@ -579,9 +582,11 @@ def main():
         groups,signature,version,default=EXECUTED_SHARED,GUARDED_PROTOCOL,"shared-01",SHARED_PUBLIC
     if args.receipt:
         groups,signature,version,default=RECEIPT_GROUPS,RECEIPT_PROTOCOL,"receipt-01",RECEIPT_PUBLIC
+    if args.forecast:
+        groups,signature,version,default=FORECAST_GROUPS,FORECAST_PROTOCOL,"forecast-01",FORECAST_PUBLIC
     if args.choices:
         from csv import DictReader
-        if (not args.typed and not args.shared and not args.receipt) or args.clocks or args.table:
+        if (not args.typed and not args.shared and not args.receipt and not args.forecast) or args.clocks or args.table:
             parser.error("Select a write-clock cohort for --choices")
         build(groups,signature,version)
         entries=[event for n in groups for event in choices(n)]
@@ -596,7 +601,7 @@ def main():
         if args.relations or args.table:
             parser.error("Use --clocks FILE for historical clocks, with --typed for the write-gated version")
         verify_protocol(groups,signature)
-        if not args.typed and not args.shared and not args.receipt:
+        if not args.typed and not args.shared and not args.receipt and not args.forecast:
             verify_protocol(RELATION_GROUPS,RELATION_PROTOCOL)
             groups+=RELATION_GROUPS
         phases=[dict(transport(n,m),**submission_gate(n,m)) for n in groups for m in config(n)["order"]]

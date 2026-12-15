@@ -284,20 +284,59 @@ class Costs:
         self.initial_legs=len(self.legs)
         self.fresh_front=[]
         self.front_cache={}
+        # Movement and evidence are separate. These measured clocks have
+        # no conditions, target identities or service responses attached.
+        self.calibration=history.get("role_legs",())
+        self.role_minimum=history.get("role_minimum",4)
+        self.previous_legs=[]
+        self.role_centers={}
 
     def update(self,a,b,seconds,photo=None):
         if a!=b and seconds>0:
             (self.home if b=="H" else self.legs).append((distance(self.goals[a],self.goals[b]),seconds))
             self.cache.clear()
+            if self.calibration and isfinite(seconds):
+                self.previous_legs.append((a[0]+b[0],distance(self.goals[a],self.goals[b]),seconds))
             if a.startswith("S") and b.startswith("S") and isfinite(seconds):
                 self.fresh_front.append((distance(self.goals[a],self.goals[b]),seconds))
         if photo and photo>0:
             self.shots.append(photo)
 
+    def role_prediction(self,a,b):
+        """Learn equal-spans for each origin and destination skill.
+
+        One robust center per past layout, not one vote per detector.
+        Reject sparse transfers. Use the same three-observation prior
+        strength and .03 m tolerance as the existing front timing update.
+        """
+        if not self.calibration or a==b:
+            return None
+        span=distance(self.goals[a],self.goals[b])
+        pair=a[0]+b[0]
+        key=pair,span
+        if key not in self.role_centers:
+            samples={}
+            for r in self.calibration:
+                if (r["roles"]==pair and abs(r["meters"]-span)<=.03 and isfinite(r["seconds"])
+                        and r["seconds"]>0 and r["meters"]>0):
+                    samples.setdefault(r["block"],[]).append(r["seconds"]+span-r["meters"])
+            self.role_centers[key]=(median(median(v) for v in samples.values())
+                                    if len(samples)>=max(4,self.role_minimum) else None)
+        base=self.role_centers[key]
+        if not base or base<=0:
+            return None
+        feedback=[t+span-l for p,l,t in self.previous_legs if p==pair and abs(span-l)<=.03]
+        return max(0.,(3*base+sum(feedback))/(3+len(feedback)))
+
     def travel(self,a,b):
         if a==b:
             return 0.
         if (a,b) not in self.cache:
+            if self.calibration:
+                predicted=self.role_prediction(a,b)
+                if predicted is not None:
+                    self.cache[a,b]=predicted
+                    return predicted
             meters=distance(self.goals[a],self.goals[b])
             support=self.home if b=="H" else self.legs
             # Median intercept after a unit-slope local distance correction.
@@ -324,6 +363,9 @@ class Costs:
         Keep the original fallback and the conservative feasibility bounds.
         """
         ordinary=self.travel(a,b)
+        if (self.calibration and self.role_prediction(a,b) is not None
+                and self.role_minimum>=minimum):
+            return ordinary
         if (a==b or not a.startswith("S") or not b.startswith("S")):
             return ordinary
         length=distance(self.goals[a],self.goals[b])

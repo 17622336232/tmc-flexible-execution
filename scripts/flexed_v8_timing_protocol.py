@@ -86,7 +86,7 @@ def service_type(t,view):
     return t["first" if view=="S" else "second"]
 
 
-def services(*,paired=False,history=HISTORY,include_search=False,include_writes=False):
+def services(*,paired=False,history=HISTORY,include_search=False,include_writes=False,include_equipment=False):
     rows=[]
     sample=defaultdict(lambda:defaultdict(list))
     for ix,n in enumerate(history):
@@ -141,7 +141,8 @@ def services(*,paired=False,history=HISTORY,include_search=False,include_writes=
                     if (field=="asset_id" and type(value) is str and value.strip()):
                         outcomes.append(True)  # Has a reading. The ID itself is never exported.
                     if field=="box_count" and type(value) is int or (
-                            field in ("blocked","extinguisher_present") and type(value) is bool):
+                            (field in ("blocked","extinguisher_present") or include_equipment and field=="cracked")
+                            and type(value) is bool):
                         outcomes.append(value)
                 status=error or ("complete" if len(outcomes)==len(q) else "unresolved")
                 rows.append(dict(block="layout-%02d"%ix,field=field,n=len(q),duration=duration,
@@ -154,7 +155,8 @@ def services(*,paired=False,history=HISTORY,include_search=False,include_writes=
                             (type(offset) not in (int,float) or not 0<=offset<=duration)):
                         raise ValueError("Inconsistent local submission history")
                     rows[-1]["write_s"]=offset
-                if field in ("blocked","box_count") and q[0]["view"][0]=="S" and len(q) in (1,4):
+                if ((field in ("blocked","box_count") or include_equipment and field=="cracked")
+                        and q[0]["view"][0]=="S" and len(q) in (1,4)):
                     sample[(field,ix)][arm].append((tuple(z["view"] for z in q),rows[-1]))
     if not paired:
         return rows

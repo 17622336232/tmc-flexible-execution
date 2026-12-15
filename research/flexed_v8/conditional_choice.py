@@ -143,6 +143,18 @@ def reservation_basis(rows,field,width,opt):
             and any(v["status"]=="complete" and v.get("write_s") is None for v in matching))
 
 
+def balance_layouts(samples):
+    """One unit of mass per eligible layout, *before* conditioning on age.
+
+    Another controller reading the same scene is not a new layout. Preserve
+    the row, sign, failure and exact duration of every observation. Retain
+    its original share if another request on the layout has already ended.
+    """
+    from collections import Counter
+    size=Counter(v.block for v in samples)
+    return [replace(v,weight=v.weight/size[v.block]) for v in samples]
+
+
 def support(plan,facts,group,field,history,age,opt):
     """Joint outcomes and actual elapsed survival at the observable search stage."""
     rank=1+sum(k.startswith("S") for k in facts) if field=="identity_match" else 0
@@ -159,6 +171,8 @@ def support(plan,facts,group,field,history,age,opt):
         if seconds is not None:
             samples.append(Sample(str(i),v["block"],seconds,tuple(v["outcome"]),
                            "censored" if v["status"]=="timeout" else v["status"]))
+    if opt.get("balance_layouts"):
+        samples=balance_layouts(samples)
     active,unknown=survival(samples,age)
     count=len({v.block for v in active})
     groups=windows(active,n=opt["resamples"],minimum=opt["min_rows"]) if (

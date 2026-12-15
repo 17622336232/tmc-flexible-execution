@@ -377,6 +377,30 @@ def service_after_write(series,field,block,job,envelope):
     return values if values and all(v is not None for v in values) else None
 
 
+def follow_upper_windows(series,plan,schema):
+    """Upper credit from *observed* residual windows of the same follow-up.
+
+    The primary trials never supply a detail clock. A layout, role or
+    width with no matching detail, a missing write, or a failed detail
+    keeps the older, maximally favorable credit for the incumbent.
+    This empirical limit is used only to price alternatives. It is not a
+    hard duration bound, answer, or basis for access to the second view.
+    """
+    from .conditional_choice import role,post_write
+    field=role(plan,schema,(plan.follow[0],))
+    caps={}
+    for row in series:
+        if row["field"]!=field:
+            continue
+        key=row["block"],row["n"]
+        window=post_write(row) if row["status"]=="complete" else None
+        if window is None:
+            caps[key]=float("inf")
+        else:
+            caps[key]=max(caps.get(key,0.),window)
+    return caps
+
+
 def first_batch(plan,frame,schema,costs,options,scope):
     """One proposed reading schedule versus the other feasible reading order.
 
@@ -446,6 +470,10 @@ def first_batch(plan,frame,schema,costs,options,scope):
             answer["return_proof"]=extra
             if extra["ok"]:
                 reverse=variant
+    limit_follow=bool(written and options.get("match_follow_writes") and plan.follow)
+    caps=(follow_upper_windows(costs.prior.get("two_views",()),plan,schema) if limit_follow else {})
+    capped=set()
+    missing=set()
     shot=median(costs.shots)
     def path(schedule,witness):
         route=schedule.route({},witness,False)
@@ -465,7 +493,7 @@ def first_batch(plan,frame,schema,costs,options,scope):
                     # A still-pending primary or all-row barrier cannot
                     # authorize a physically gated secondary visit.
                     advance=0.
-                potential.append((primary,advance))
+                potential.append((primary,advance,len(group)))
         return tail,body+costs.travel(here,"H"),potential
     samples=[]
     cache={}
@@ -505,14 +533,28 @@ def first_batch(plan,frame,schema,costs,options,scope):
                 if cur[0]!=new[0] or back and cur[0]!=back[0]:
                     return finish("different-secondary-requests")
                 available=iter(aligned if incumbent=="each" else credited)
-                overlap=sum(min(next(available),leg) if primary else leg
-                            for primary,leg in cur[2]) if scope.parallel else 0.
+                overlap=0.
+                if scope.parallel:
+                    for primary,leg,width in cur[2]:
+                        if primary:
+                            window=next(available)
+                        else:
+                            key=row["block"],width
+                            window=caps.get(key,float("inf"))
+                            if limit_follow:
+                                if window==float("inf"):
+                                    missing.add(key)
+                                elif window<leg:
+                                    capped.add(key)
+                        overlap+=min(window,leg)
                 gains.append(cur[1]+sum(service[incumbent])-overlap-new[1]-sum(service[other]))
                 if back:
                     returning.append(cur[1]+sum(service[incumbent])-overlap-back[1]-sum(service[other]))
             samples.append(Sample("%s-%d"%(row["block"],j),row["block"],max(e["group"],sum(e["single"])),
                                   (min(gains),min(returning) if returning else min(gains)),
                                   weight=1./len(row["envelopes"])))
+    if limit_follow:
+        answer.update(matched_detail_caps=len(capped),unknown_detail_caps=len(missing))
     groups=windows(samples,n=options["resamples"],minimum=options["min_rows"])
     def price(mode,sample):
         # All alternatives use one common reference in each history cell.

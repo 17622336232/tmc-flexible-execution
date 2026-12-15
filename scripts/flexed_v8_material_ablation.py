@@ -235,7 +235,8 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
     setup["policy"].update(disable_grouping=True,**MODES[mode])
     if extras:
         if set(extras)-{"protect_next_wait","observed_rate","separate_outstanding",
-                        "exchange_at_receipt","transfer_setup","schedule_historical","return_sweep","reopen_local","serve_known"}:
+                        "exchange_at_receipt","transfer_setup","schedule_historical","return_sweep","reopen_local","serve_known",
+                        "balance_layouts"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
     with TemporaryDirectory() as tmp,ExitStack() as stack:

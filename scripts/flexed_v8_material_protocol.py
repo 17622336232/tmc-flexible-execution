@@ -23,7 +23,9 @@ CONTINUATIONS={55:(52,"b2f829224efb4f4c4fdaec97c1fb5a56fcc9f66157ea5d0776c79adde
 EXECUTED_SHARED=(51,*CONTINUATIONS)
 RECEIPT_GROUPS=(58,59,60,61)
 RECEIPT_SOURCES=(51,47,57,50)
-ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS
+FORECAST_GROUPS=(62,63,64,65)
+FORECAST_SOURCES=(59,58,55,56)
+ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS+FORECAST_GROUPS
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 WRITES=CLOCK.parent/"local_writes.json"
@@ -32,6 +34,8 @@ PAIRS=CLOCK.parent/"service_pairs.json"
 PAIR_HASH="8df5498926c7a6265038e38a80dd0e4b74c2d2df6305463c051ad62b8da915e1"
 
 
+FORECAST=CLOCK.parent/"rolling-clocks-01.json"
+FORECAST_HASH="5624c729c87d383f5ef9ce116e8e195e4c17cdf569c83e3ad226ed9392a67ebc"
 OLDER=CLOCK.parent/"older-exposures.json"
 OLDER_HASH="dcd46b899e692267584214a60152b28445c30fd67242217fc5e33daf3df459f5"
 
@@ -170,6 +174,14 @@ ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有�
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
+    if n in FORECAST_GROUPS:
+        i=FORECAST_GROUPS.index(n)
+        source=trial(FORECAST_SOURCES[i])
+        source.pop("amends",None)
+        return dict(source,id="row-cross%02d"%n,seed=610840+n,
+                    receipt_exchange=True,separate_outstanding=True,cohort="predeparture-forecast-01",
+                    forecast_sha256=FORECAST_HASH,order=[ARM[j] for j in ORDERS[(i+1)%len(ORDERS)]],
+                    purpose="Prospective whole task after scope and historical clock fixes. One launch per arm.")
     if n in RECEIPT_GROUPS:
         i=RECEIPT_GROUPS.index(n)
         source=trial(RECEIPT_SOURCES[i])
@@ -261,6 +273,8 @@ def controls(cfg):
     if cfg.get("receipt_exchange") is True:
         ctrl["policy"].update(exchange_at_receipt=True,transfer_setup=True,schedule_historical=True,
                               match_batch_writes=True,return_sweep=True,reopen_local=True,serve_known=True)
+    if cfg.get("forecast_sha256")==FORECAST_HASH:
+        ctrl["policy"].update(balance_layouts=True,match_follow_writes=True)
     return ctrl
 
 
@@ -276,6 +290,18 @@ def mission_costs(cfg,history):
         if digest(WRITES)!=WRITE_HASH:
             raise ValueError("Changed transport pool")
         costs["one_image_transport"]=read(WRITES)
+    if "forecast_sha256" in cfg:
+        if cfg["forecast_sha256"]!=FORECAST_HASH or digest(FORECAST)!=FORECAST_HASH:
+            raise ValueError("Changed calibration")
+        # Keep the original joint answer/service history. Only physical
+        # times transfer from the held development cohort. The additional
+        # equipment pairs are used for eligibility; two blocks do not
+        # suffice to change the request width.
+        measured=read(FORECAST)
+        costs["role_legs"]=measured["legs"]
+        costs["role_minimum"]=cfg["policy"]["min_rows"]
+        if cfg["transfer"].get("first")=="cracked":
+            costs["series"]=measured["equipment_width"]
     return costs
 
 
@@ -307,6 +333,12 @@ def files(cfg,reg=None):
     if cfg.get("receipt_exchange") is True:
         batch=RECEIPT_GROUPS
         extra.extend(path(n) for n in RECEIPT_SOURCES)
+    if "forecast_sha256" in cfg:
+        if (cfg["forecast_sha256"]!=FORECAST_HASH or digest(FORECAST)!=FORECAST_HASH
+                or reg and reg["files"][str(FORECAST)]!=FORECAST_HASH):
+            raise ValueError("Unmatched development time series")
+        batch=FORECAST_GROUPS
+        extra.extend([FORECAST,Path("scripts/flexed_v8_history_refresh.py"),*[path(n) for n in FORECAST_SOURCES]])
     if "amends" in cfg:
         for replacement,(old,seal) in CONTINUATIONS.items():
             home=BASE/trial(old)["id"]
