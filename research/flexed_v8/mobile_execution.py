@@ -848,7 +848,10 @@ class Loop:
                                 self.sweep.pending(self,f,signal,facts)
                             reply=f.result()
                         finally:
-                            if getattr(self.sweep,"provisional",None):
+                            if getattr(self.sweep,"direct_leg",None):
+                                from .deferred_leg import settle
+                                settle(self,self.sweep,reply,data,prior)
+                            elif getattr(self.sweep,"provisional",None):
                                 from .packet_stage import settlement
                                 settlement(self,self.sweep,reply,data,prior)
                 finally:

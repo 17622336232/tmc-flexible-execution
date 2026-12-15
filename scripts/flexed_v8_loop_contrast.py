@@ -259,6 +259,8 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
         if use_observed:
             row.update(feedback_calls=robot.consumed)
         journal=lines(root/"scheduler.jsonl")
+        if opt.get("resume_deferred_leg"):
+            row.update(deferred_legs=[v for v in journal if v["event"].startswith("deferred-leg-")])
         active=[(x["step"],x.get("site") or x.get("via")) for x in journal
                if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start","common-route-start")]
         # Retain compact payment checks at the actual stage boundary.

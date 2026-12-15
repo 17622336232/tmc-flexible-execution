@@ -48,6 +48,18 @@ def reserve(s,head,opt):
     return Load(max(survey,detail),motion,1,exit=head[-1])
 
 
+def aligned_stops(flight):
+    """Limit the short ordinary witness to well-localized measured S stops.
+
+    Stops at equal index distance from a target differ in range by at
+    most 0.10 m. Even after 0.35 m of tracking error, traversing both
+    cannot achieve the 0.5 m improvement required by first_observed.
+    """
+    from .mobile import distance
+    return all(k in flight.goals and k.startswith("S") and distance(v,flight.goals[k])<=.05
+               for k,v in getattr(flight,"visited",{}).items())
+
+
 def permitted(loop,grant):
     if not loop.options.get("recover_while_reading"):
         return False
@@ -55,7 +67,8 @@ def permitted(loop,grant):
     return bool(loop.method not in ("original","common","without-early","without-transit")
                 and grant.on_owed and grant.on_order and grant.order and r.intent==grant
                 and r.scene["catalog"]["scene_conditions"].get("dynamic") is False
-                and r.fresh() and loop.ledger.offer==grant.order and not loop.ledger.conflict
+                and r.fresh() and aligned_stops(r.flight)
+                and loop.ledger.offer==grant.order and not loop.ledger.conflict
                 and not loop.ledger.violations and not loop.protected and not loop.sweep_return
                 and not loop.sweep and not loop.pair and not loop.front_repairs
                 and not loop.ids.active and not loop.ids.debt and not loop.ask_held
@@ -155,7 +168,13 @@ class ReturnWindow:
                 loop.recovery_due=at
                 if here!=at:
                     loop.archive()
+                    # A stored S waypoint may precede the nominal pose.
+                    # If unavailable directly, use the D-style two-way
+                    # budget and reserve overlap on the fresh S response.
+                    extra=not r.single_leg(at)
                     r.move(at)
+                    if extra:
+                        self.retry=(loop.step,at,data["current_image_id"],r.intent,r.return_boundary[1])
                 if r.active()!=at or not r.fresh():
                     raise RuntimeError("New S exposure requires the original pose")
                 r.log("read-return-restore",step=loop.step,site=at,origin=here)
@@ -179,7 +198,7 @@ class ReturnWindow:
                     return dict(ok=False,note="编号仍未核实，先在当前工位另拍一张补读。",**r.snapshot())
 
     def fresh_retry(self,loop,prior,data,images):
-        """Only the immediately following, actually re-exposed close-up."""
+        """Only the immediately following, actually re-exposed view."""
         if not self.retry or not self.valid(loop,prior):
             return False
         step,at,source,grant,boundary=self.retry
@@ -214,12 +233,33 @@ class ReturnWindow:
                     and new["ros_stamp"]>max(old["ros_stamp"],new["after"])
                     and new["sha256"]==sha256(images[-1]["data"]).hexdigest())
 
+    def rejoin_survey(self,loop,state):
+        from .inbound import capacity
+        t0=perf_counter()
+        i=self.order.index(state.at)
+        if i+1>=len(self.order) or self.unused or state.order!=self.order:
+            return None
+        target=self.order[i+1]
+        if target in state.facts or not loop.robot.single_leg(target):
+            return None
+        # The ordinary fee is already consumed. Pay a fresh, complete
+        # bound after the real restoration. A new grant is never inferred.
+        proof=capacity(replace(state,retry_spent=True,age=0.),target,loop.options)
+        runtime=perf_counter()-t0
+        if not proof["ok"] or runtime>loop.options["compute_ms"]/1000:
+            return None
+        return dict(at=state.at,age=state.age,pending=state.work(),target=target,
+                    selected="defer",why="rejoin-on-front",compute_s=runtime,
+                    proof=dict(proof,repair=0,rejoining=True))
+
     def urgent(self,loop,state,prior,repair):
         """Use the existing overlap routine only if a serial continuation is tight.
 
         Once a repaired photo is in flight, there is no future retry credit.
         Otherwise the separate four-leg reserve stays locked to this suffix.
         """
+        if repair and self.valid(loop,prior) and state.at in self.order:
+            return self.rejoin_survey(loop,state)
         if (not self.valid(loop,prior) or not state.at.startswith("D")
                 or any(type(state.facts.get(k)) is not bool for k in self.order)
                 or state.order!=self.order or not state.work() or state.work()[0]!=state.at

@@ -87,7 +87,7 @@ def audit(folder,cfg):
     actions=lines(folder/"private/flight/flight.jsonl")
     # Preserve the frozen referee measure and include later order checks
     # in the analysis without changing the signed grade or elapsed time.
-    extra=sum(r["compute_s"] for r in records if r["event"] in ("released-order","remaining-order","remaining-order-check","packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check","common-route-choice"))
+    extra=sum(r["compute_s"] for r in records if r["event"] in ("released-order","remaining-order","remaining-order-check","packet-stage-choice","deferred-leg-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check","common-route-choice"))
     native_stops=sum(r["event"]=="native_stop" for r in actions)
     recovered=sum(r["event"]=="measured_hover" for r in actions)
     roles=[]

@@ -121,6 +121,11 @@ def build(last,root):
         rows=stage.prefix_records(["row-dev%02d"%i for i in range(6,last+1)])
         final["single_clock_profile"]=stage.registered_service_profile(final,rows)
         final["sources"][str(Path(stage.__file__).resolve().relative_to(Path.cwd()))]=digest(Path(stage.__file__))
+    if last>=23:
+        from scripts import flexed_v8_deferred_leg as deferred
+        final.update(deferred.approach_history(final,last))
+        producer=Path(deferred.__file__).resolve().relative_to(Path.cwd())
+        final["sources"][str(producer)]=digest(producer)
     if last>=19:
         append_calibration(final)
     if any("row-pressure" in p or "row-d17-" in p or "row-landing-" in p

@@ -268,6 +268,11 @@ class Booking:
         deferred=(goal and goal.startswith("D") and shell(goal) in loop.ledger.facts
                   and loop.ledger.permits(goal) and goal not in loop.ledger.facts and self.staged
                   and (not loop.options.get("strict_sweep_receipt") or earlier(loop,self)))
+        if deferred and loop.options.get("resume_deferred_leg"):
+            from .deferred_leg import plain_move
+            if not plain_move(action):
+                self.abandon(loop,"ambiguous-approach")
+                return None
         if not (goal==following[0] or goal in following and self.staged
                 or action.get("type")=="record" or deferred):
             self.abandon(loop,"new-controller-order")

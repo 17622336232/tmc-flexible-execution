@@ -573,7 +573,7 @@ def timing_and_adoption(ep,cfg,g):
     orders=order_audit(journal,calls,body,receipts,g["strict"],cfg["policy"])
     remaining=remaining_checks(journal,calls,body,receipts,cfg,g,read(ep/"result.json")["started"])
     compute.extend(r["compute_s"] for r in orders)
-    compute.extend(r["compute_s"] for r in journal if r["event"] in ("remaining-order","remaining-order-check","packet-stage-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check","common-route-choice"))
+    compute.extend(r["compute_s"] for r in journal if r["event"] in ("remaining-order","remaining-order-check","packet-stage-choice","deferred-leg-choice","attached-scan","return-join-check","landed-order","sweep-pause","sweep-rejoin-denied","detail-route-declined","detail-route-check","common-route-choice"))
     for e in receipts.values():
         if cfg["policy"].get("dispatch_clock") and e.get("feedback_s") is not None:
             a,b=timings[e["call"]]

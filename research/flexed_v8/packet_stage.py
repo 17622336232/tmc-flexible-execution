@@ -248,6 +248,10 @@ def preserve_reverse(state):
 
 def start(loop,job,task,signal,facts):
     """Only the same first measured waypoint of the actual postponed move."""
+    if loop.options.get("resume_deferred_leg"):
+        from .deferred_leg import begin
+        if begin(loop,job,task,signal,facts):
+            return
     r=loop.robot
     flight=r.flight
     target=getattr(job,"deferred",None)
