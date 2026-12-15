@@ -13,7 +13,7 @@ evidence_image_id 必须分别对应自己的 D 近拍。读不清就保留未�
 """
 
 
-def bundle(data,first,second,geometry,order,remaining,released,elapsed,anchor):
+def bundle(data,first,second,geometry,order,remaining,released,elapsed,anchor,*,schema=None):
     """Called before asking. No object labels, answer times or later history."""
     scene=data["scene_conditions"]
     goals=scene["service_poses"]
@@ -36,12 +36,19 @@ def bundle(data,first,second,geometry,order,remaining,released,elapsed,anchor):
         k=photo["key"]
         source=shell(k)
         rows=[r.get("facts",{}) for r in entries if r.get("object_id")==source]
+        if schema:
+            # Bind both releases to full raw field values. False and zero
+            # are real observations, not missing or unsuccessful responses.
+            supported=(bool(rows) and all(set(row)=={schema.first} and schema.matches(row[schema.first])
+                         for row in rows) and not any(e.get("object_id")==k for e in entries))
+        else:
+            supported=any(row.get("cracked") is True for row in rows) and not any(
+                "asset_id" in row or ("cracked" in row and row["cracked"] is not True) for row in rows)
         if (source not in scope or source not in released or not isfinite(released[source])
                 or released[source]>photo["camera_begin"] or photo["received"]<photo["camera_begin"]
                 or photo["epoch"]!=scene["state_version"] or not photo["sha256"]
                 or photo["ros_stamp"]<=photo["after"] or not matches(photo,goals[k])
-                or not any(row.get("cracked") is True for row in rows)
-                or any("asset_id" in row or ("cracked" in row and row["cracked"] is not True) for row in rows)):
+                or not supported):
             raise ValueError("Unreleased, stale, conflicting or already judged detail")
     def view(p):
         return dict(image_id=p["image_id"],position=p["position"],yaw=p["yaw"],capture_ros=p["ros_stamp"])
@@ -532,7 +539,8 @@ class DetailContinuation:
         before=dict(data,geometry=geometry,current_image_id=first["image_id"],view_history=data["view_history"][:-1])
         anchor=data["view_history"][0]
         amended=bundle(before,first,new,data["geometry"],loop.ledger.offer,
-                    [r.name for r in loop.ledger.outstanding],loop.ledger.released,0.,anchor)
+                    [r.name for r in loop.ledger.outstanding],loop.ledger.released,0.,anchor,
+                    schema=getattr(loop.ledger,"schema",None))
         attached=bound_pair_images(loop.robot,data,images,amended)
         if any(meta["sha256"]!=sha256(raw["data"]).hexdigest()
                for meta,raw in zip((first,new),attached[1:])):

@@ -27,9 +27,9 @@ def field(site):
     return "cracked" if site.startswith("S") else "asset_id"
 
 
-def proposal(work, sites, released=()):
+def proposal(work, sites, released=(), *, rule="cracked"):
     """Only accept a closed list from a real reply that covers the published scope."""
-    if not isinstance(work,dict) or work.get("detail_if")!="cracked" or work.get("finish")!="H":
+    if not isinstance(work,dict) or work.get("detail_if")!=rule or work.get("finish")!="H":
         return ()
     sweep=work.get("sweep")
     if (not isinstance(sweep,list) or not all(type(k) is str for k in sweep)
@@ -71,7 +71,8 @@ def claims(reply):
 
 class Ledger:
     """Live permission and evidence state. No receipt can authorize its own inputs."""
-    def __init__(self,sites,epoch):
+    def __init__(self,sites,epoch,*,schema=None):
+        self.schema=schema
         self.sites=tuple(sites)
         self.epoch=epoch
         self.rows={}
@@ -80,9 +81,13 @@ class Ledger:
         self.violations=[]
         self.offer=()
 
+    def name(self,k):
+        return self.schema.name(k) if self.schema else field(k)
+
     @property
     def facts(self):
-        return {k:r["facts"][field(k)] for k,r in self.rows.items() if k not in self.conflict}
+        values={k:r["facts"][self.name(k)] for k,r in self.rows.items() if k not in self.conflict}
+        return {k:self.schema.state_value(k,v) for k,v in values.items()} if self.schema else values
 
     @property
     def outstanding(self):
@@ -112,14 +117,20 @@ class Ledger:
         work=reply.get("work") if isinstance(reply,dict) else None
         if work is not None:
             allowed=[detail(k) for k in self.sites if self.permits(detail(k))]
-            self.offer=proposal(work,self.sites,allowed)
+            self.offer=proposal(work,self.sites,allowed,rule=self.schema.rule if self.schema else "cracked")
         old=self.facts
         accepted=[]
         for row in claims(reply):
             src=row.get("evidence_image_id")
             if not isinstance(src,str):
                 continue
-            for k,v in fields_in(row,self.sites):
+            if self.schema and isinstance(row.get("facts"),dict) and self.schema.second in row["facts"]:
+                key=row.get("object_id")
+                if not isinstance(key,str) or not key.startswith("D") or old.get(shell(key)) is not True:
+                    self.violations.append(["early-read",key,src])
+                    continue
+            fields=self.schema.fields(row,self.sites) if self.schema else fields_in(row,self.sites)
+            for k,v in fields:
                 meta=shown.get(src)
                 if k.startswith("D") and old.get(shell(k)) is not True:
                     self.violations.append(["early-read",k,src])
@@ -130,13 +141,13 @@ class Ledger:
                 if k.startswith("D") and meta["received"]<self.released.get(shell(k),inf):
                     self.violations.append(["unreleased-source",k,src])
                     continue
-                if k in self.rows and self.rows[k]["facts"][field(k)]!=v:
+                if k in self.rows and self.rows[k]["facts"][self.name(k)]!=v:
                     self.conflict.add(k)
                     continue
                 if k in self.conflict:
                     continue
-                self.rows[k]=dict(object_id=shell(k),facts={field(k):v},evidence_image_id=src)
-                if k.startswith("S") and v is True:
+                self.rows[k]=dict(object_id=k if self.schema else shell(k),facts={self.name(k):v},evidence_image_id=src)
+                if k.startswith("S") and (self.schema.matches(v) if self.schema else v is True):
                     self.released.setdefault(k,received)
                 accepted.append(k)
         return accepted

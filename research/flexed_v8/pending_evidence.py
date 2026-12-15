@@ -97,7 +97,7 @@ def fields(r,data,images,now):
     before=dict(data,geometry=dict(station=one,position=prev["position"],yaw=prev["yaw"]),
                 current_image_id=prev["image_id"],view_history=data["view_history"][:-1])
     panel=bundle(before,prev,current,data["geometry"],ledger.offer,todo,
-                 ledger.released,0.,data["view_history"][0])
+                 ledger.released,0.,data["view_history"][0],schema=getattr(ledger,"schema",None))
     return dict(pair=panel["pending_details"],target=one,at=two,
                 exposures=[prev["exposure"],current["exposure"]])
 

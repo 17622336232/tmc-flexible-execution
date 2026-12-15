@@ -37,7 +37,8 @@ class RowRobot:
         self.flight=flight
         self.root=Path(root)
         self.epoch=flight.epoch
-        self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch)
+        self.inspection=settings.get("inspection")
+        self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
         self.presented=set()
         self.intent=Intention()
@@ -48,6 +49,8 @@ class RowRobot:
         self.motion_limit=settings["motion_budget"]
         self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,
                     dynamic=False,state_version=self.epoch)}}
+        if self.inspection:
+            self.scene["catalog"]["scene_conditions"]["capability"]=self.inspection.card()
         self._end=flight.until
 
     @property
@@ -95,6 +98,8 @@ class RowRobot:
             raise RuntimeError("Epoch or shared resource limit")
         if not self.ledger.permits(k):
             self.log("denied",requested=k,missing=[v.name for v in self.ledger.outstanding])
+            if self.inspection:
+                raise ValueError("The matching survey must have returned and triggered review. Finish all evidence before H.")
             raise ValueError("Position is not released. Check this cabinet's returned positive or finish all readings before H.")
         before=self.active()
         start=monotonic()
@@ -143,6 +148,8 @@ class RowRobot:
                             and source["key"]==meta["key"] and source["received"]==meta["received"]):
                         shown[key]=source
             t=monotonic()
+            if self.inspection:
+                instructions,data=self.inspection.adapt_request(instructions,data,self.inspection.offer() in instructions)
             result=request(instructions,data,images,*args,**kwargs)
             now=monotonic()
             clock=getattr(model,"last_experiment_clock",None)
@@ -154,7 +161,8 @@ class RowRobot:
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             added=self.ledger.accept(result,shown,now) if now<self._end and self.fresh() else []
             if self.update_work and now<self._end and self.fresh():
-                self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict)
+                self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict,
+                    rule=self.inspection.rule if self.inspection else "cracked")
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
@@ -215,7 +223,8 @@ class Loop:
         self.ask_held=None
         self.represent=None
         self.ledger=robot.ledger
-        self.system=upstream().SYSTEM+"\n"+ADD
+        base_system=upstream().SYSTEM
+        self.system=base_system+"\n"+ADD
         if self.options.get("unique_closeup"):
             self.system+=("\n仅在你已提出条件计划、确认裂纹并选择 record、且唯一欠项就是本台近拍时，"
                           "工具会在记录后直接按该计划前往它的 D 位。如果需要重查请明确用 observe。"
@@ -273,6 +282,10 @@ class Loop:
         if self.options.get("resume_paused_sweep"):
             from .survey_pause import NOTICE
             self.system+=NOTICE
+        schema=getattr(robot,"inspection",None)
+        if schema:
+            self.system=base_system+"\n"+schema.offer()
+            self.pair_prompt=self.system+"\n"+schema.query()
 
     def release(self):
         if self.paused:

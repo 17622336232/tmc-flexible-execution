@@ -14,12 +14,17 @@ from .referee import read, lines
 from .schedule import metrics
 
 
-def geometry(ep,robot):
+def geometry(ep,robot,*,transfer=None):
     import numpy as np
     from PIL import Image
     from scripts.continuing_crossworld_views import copied_renderer
     from scripts.continuing_sensor_visibility import bodies,camera
     frames={}
+    if transfer:
+        from .inspection_referee import visibility
+        truth=read(ep/"private/truth.json")
+        if truth["scene_name"]!=transfer["scene"]:
+            raise ValueError("Wrong registered scene")
     with copied_renderer(ep) as (world,r):
         registry=bodies(world,r)
         for src in sorted(robot.glob("onboard_*.json")):
@@ -31,6 +36,10 @@ def geometry(ep,robot):
                 agreement=float((np.abs(rgb.astype(float)-np.asarray(pic.convert("RGB"),dtype=float)).max(2)<=18).mean())
             frame=dict(agreement=agreement,sha256=digest(photo),valid=False,site=key)
             if re.fullmatch("[SD][1-6]",key):
+                if transfer:
+                    valid,areas=visibility(registry,mask,key,truth["devices"][int(key[1:])-1],transfer["scene"])
+                    frames[src.stem]=dict(frame,areas=areas,valid=bool(valid and agreement>=.90))
+                    continue
                 station="equipment_station_%02d"%int(key[1:])
                 part="door_surface" if key[0]=="S" else "reference_identity"
                 y,x=np.where(mask==registry[(station,part)])
@@ -87,11 +96,23 @@ def score(folder,cfg):
     world=folder/"simulation"
     masks=read(folder/"masks.json")
     devices=read(world/"private/truth.json")["devices"]
-    required={}
-    for i,d in enumerate(devices,1):
-        required["S"+str(i)]=d["cracked"]
-        if d["cracked"]:
-            required["D"+str(i)]=d["identity"]
+    transfer=cfg.get("transfer")
+    if transfer:
+        from .inspection_referee import expected,item as typed_item,released
+        family=transfer["family"]
+        required=expected(cfg,devices)
+        parse=lambda row,sites:typed_item(row,sites,family)
+        is_release=lambda value:released(family,value)
+        second={"shortage":"asset_id","fire_and_access":"extinguisher_present"}[family]
+    else:
+        parse=single_record
+        is_release=lambda value:value is True
+        second="asset_id"
+        required={}
+        for i,d in enumerate(devices,1):
+            required["S"+str(i)]=d["cracked"]
+            if d["cracked"]:
+                required["D"+str(i)]=d["identity"]
     sites={k for k in required if k[0]=="S"}
     errors=[]
     sends=lines(robot/"sends.jsonl")
@@ -109,6 +130,10 @@ def score(folder,cfg):
     if run["elapsed"]>cfg["deadline"]:
         errors.append("deadline")
     origin=events[0]
+    if transfer:
+        from .inspection import stations
+        if {k:v for k,v in origin["goals"].items() if k!="H"}!=stations(transfer["scene"],cfg["count"]):
+            errors.append("station-map")
     movement=[]
     body=[]
     camera={}
@@ -203,8 +228,8 @@ def score(folder,cfg):
             if not isinstance(block,dict) or not isinstance(block.get("records"),list):
                 continue
             for r in block["records"]:
-                item=single_record(r,sites)
-                if isinstance(r,dict) and isinstance(r.get("facts"),dict) and "asset_id" in r["facts"]:
+                item=parse(r,sites)
+                if isinstance(r,dict) and isinstance(r.get("facts"),dict) and second in r["facts"]:
                     if not item or item[0][0]!="D":
                         errors.append("invalid-id-record")
                     elif "S"+item[0][1:] not in affirmative:
@@ -218,7 +243,7 @@ def score(folder,cfg):
                 if k.startswith("D") and src["start"]<affirmative.get("S"+k[1:],float("inf")):
                     errors.append("unauthorized-number")
                     continue
-                if k.startswith("S") and v is True:
+                if k.startswith("S") and is_release(v):
                     affirmative.setdefault(k,received)
                 support.setdefault(item,(received,index))
                 readings.setdefault(k,set()).add(v)
@@ -234,7 +259,7 @@ def score(folder,cfg):
     evidence={}
     final_time=min(home_starts) if home_starts else run["started"]+run["elapsed"]
     for r in report.get("records",[]) or []:
-        item=single_record(r,sites)
+        item=parse(r,sites)
         if item is None:
             errors.append("malformed-delivery")
             continue
@@ -245,6 +270,8 @@ def score(folder,cfg):
         if key not in required or v!=required[key] or type(v)!=type(required[key]):
             errors.append("wrong:"+key)
             continue
+        if transfer and key in delivered:
+            errors.append("duplicate:"+key)
         delivered[key]=v
         evidence[key]=dict(source=src,exposure=bound[src]["exposure"],call=support[item][1],
                            returned=support[item][0],camera=bound[src]["start"])

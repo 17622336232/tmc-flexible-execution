@@ -1,0 +1,200 @@
+"""Same survey executive with numeric triggers, negative gates and real baseline interpreters."""
+from pathlib import Path
+import json
+from tempfile import TemporaryDirectory
+from time import monotonic,sleep
+from types import SimpleNamespace
+from unittest import TestCase,skipUnless
+from unittest.mock import patch
+
+from experiments.flexible_execution.timeline import Timeline
+from research.flexed_v8 import mobile_execution as control
+from research.flexed_v8.inspection import Inspection,stations
+from research.flexed_v8.inspection_referee import expected,item,released
+from research.flexed_v8.mobile import Ledger
+from research.flexed_v8.referee import lines,read
+from scripts.flexed_v8_row import public_controls
+from test_flexed_v8_mobile import Replies,REFERENCE,PYTHON
+from test_flexed_v8_survey_loop import Row,HISTORY
+
+CONFIGS=tuple(read("config/flexed_v8_cross_0%d.json"%i) for i in (1,2))
+SITES=tuple("S%d"%i for i in range(1,5))
+
+
+def field(spec,key,value,name):
+    return dict(object_id=key,evidence_image_id=name,facts={spec.name(key):value})
+
+
+class Contract(TestCase):
+    def test_native_values_separate_from_permission(self):
+        for cfg in CONFIGS:
+            spec=Inspection.load(cfg["transfer"])
+            for value,allow in (((2,True),(3,False),(4,False),(0,True)) if spec.first=="box_count"
+                                else ((False,True),(True,False))):
+                ledger=Ledger(SITES,"v",schema=spec)
+                claim=field(spec,"S1",value,"first")
+                shown=dict(first=dict(received=1,sha256="a",key="S1",epoch="v"))
+                self.assertEqual(ledger.accept(dict(records=[claim]),shown,2),["S1"])
+                self.assertIs(ledger.permits("D1"),allow)
+                self.assertEqual(ledger.rows["S1"],claim)
+                self.assertEqual(item(claim,SITES,cfg["transfer"]["family"]),("S1",value,"first"))
+                self.assertIs(released(cfg["transfer"]["family"],value),allow)
+                self.assertFalse(ledger.permits("H"))
+                if not allow:
+                    continue
+                v=False if spec.second=="extinguisher_present" else "BAY-22"
+                shot=dict(second=dict(received=4,sha256="b",key="D1",epoch="v"))
+                rec=field(spec,"D1",v,"second")
+                self.assertEqual(ledger.accept(dict(records=[rec]),shot,5),["D1"])
+                self.assertEqual(ledger.rows,{"S1":claim,"D1":rec})
+                self.assertNotIn("D1",[q.name for q in ledger.outstanding])
+                self.assertEqual(item(rec,SITES,cfg["transfer"]["family"]),("D1",v,"second"))
+
+    def test_no_self_authorization_or_type_coercion(self):
+        for cfg in CONFIGS:
+            spec=Inspection.load(cfg["transfer"])
+            bad=True if spec.first=="box_count" else 0
+            good=2 if spec.first=="box_count" else False
+            a=field(spec,"S1",good,"a")
+            b=field(spec,"D1",False if good is False else "BAY-03","b")
+            r=field(spec,"S1",bad,"a")
+            shown={k:dict(received=1,key=q,epoch="v",sha256=k) for k,q in (("a","S1"),("b","D1"))}
+            book=Ledger(SITES,"v",schema=spec)
+            self.assertFalse(book.accept(dict(records=[r]),shown,2))
+            self.assertIsNone(item(r,SITES,cfg["transfer"]["family"]))
+            self.assertEqual(book.accept(dict(records=[a,b]),shown,2),["S1"])
+            self.assertTrue(book.violations)
+            self.assertFalse(book.accept(dict(records=[b]),shown,3))
+            self.assertNotIn("D1",book.rows)
+            self.assertEqual(spec.fields(dict(b,object_id="S1"),SITES),[])
+            self.assertFalse(book.accept(dict(work=dict(sweep=list(SITES),detail_if="cracked",finish="H")),{},4))
+            self.assertFalse(book.offer)
+
+    def test_independent_reference(self):
+        v=[dict(box_count=2,identity="BAY-23",blocked=True,approach_obstructions=["vehicle"],
+                extinguisher_present=True),dict(box_count=3,identity="BAY-12",blocked=False,
+                approach_obstructions=[],extinguisher_present=False)]
+        self.assertEqual(expected(CONFIGS[0],v),dict(S1=2,S2=3,D1="BAY-23"))
+        self.assertEqual(expected(CONFIGS[1],v),dict(S1=True,S2=False,D2=False))
+
+    def test_original_experiment_stays_separate(self):
+        self.assertEqual(CONFIGS[0]["policy"],CONFIGS[1]["policy"])
+        self.assertEqual(read("config/flexed_v8_mobile_23.json")["policy"],CONFIGS[0]["policy"])
+        for cfg in CONFIGS:
+            self.assertEqual(set(public_controls(cfg)),{"inspection","motion_budget","policy"})
+            self.assertEqual(set(cfg["order"]),{"typefly","srdrone","original","flexed"})
+
+
+class Flight(Row):
+    def snapshot(self):
+        v=self.goals[self.active]
+        return dict(position={k:v[k] for k in "xyz"},yaw=v["yaw"])
+
+
+class Synthetic(Replies):
+    def __init__(self,method,spec,bits):
+        super().__init__(method)
+        self.request_budget.limit=14
+        self.spec=spec
+        self.bits=bits
+        self.done={}
+        self.prompts=[]
+    def request(self,prompt,data,images):
+        self.calls+=1
+        if self.calls>14:
+            raise AssertionError("Unbounded call count")
+        self.prompts.append(prompt)
+        if "cracked" in prompt or "裂纹" in prompt or "crack judgment" in prompt:
+            raise ValueError("Wrong domain text")
+        if self.dispatch_signal:
+            self.dispatch_signal.set()
+            sleep(.055)
+        if self.calls==1:
+            if self.method=="typefly":
+                code="".join("_1=i('%s');?_1==True{i('D%s');}"%(k,k[1:]) for k in SITES)+"g('H');s();"
+                self.preview_queue.put('{"program":"'+code+'"}')
+                sleep(.06)
+                return dict(program=code)
+            if self.method=="srdrone":
+                xml="".join("<Inspect name='{0}'/><Fallback><Inverter><Visible name='{0}'/></Inverter><Inspect name='D{1}'/></Fallback>".format(k,k[1:]) for k in SITES)
+                return dict(xml="<root BTCPP_format='4'><BehaviorTree ID='MainTree'><Sequence>"+xml+
+                            "<Goto name='H'/><Submit/></Sequence></BehaviorTree></root>")
+            return dict(work=dict(sweep=list(SITES),finish="H",detail_if=self.spec.rule,on_owed="on_return",
+                   on_order="any_released"),action=dict(type="move",goal="S1"))
+        where=data["geometry"]["station"]
+        if where=="H":
+            return dict(action=dict(type="submit"),report=dict(outcome="accepted",records=data["records"]))
+        targets=(data.get("question_photos") or data.get("pending_surveys") or data.get("pending_details")
+                 or [dict(station=where,image_id=data["current_image_id"])])
+        rows=[]
+        for t in targets:
+            key=t.get("station") or t["view"]
+            if "field" in t and (t["field"]!=self.spec.name(key) or t["object_id"]!=key):
+                raise ValueError("Wrong field name")
+            i=int(key[1:])-1
+            if key.startswith("S"):
+                value=(2 if self.bits[i] else 3) if self.spec.first=="box_count" else not self.bits[i]
+            else:
+                if self.done.get("S"+key[1:]) is not True:
+                    raise ValueError("No prior release")
+                value="BAY-%02d"%(i+1) if self.spec.second=="asset_id" else False
+            rows.append(field(self.spec,key,value,t["image_id"]))
+            self.done[key]=self.spec.matches(value) if key.startswith("S") else True
+        if self.method in ("typefly","srdrone"):
+            return dict(records=rows)
+        ahead=[v for v in SITES if v not in self.done]
+        checks=["D"+v[1:] for v in reversed(SITES) if self.done.get(v) and "D"+v[1:] not in self.done]
+        return dict(records=rows,action=dict(type="move",goal=(ahead+checks+["H"])[0]))
+
+
+def controller_trial(cfg,method,history,bits=(True,False,False,False)):
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        opts=public_controls(cfg)
+        flight=Flight(root/"raw")
+        flight.goals=dict(stations(cfg["transfer"]["scene"],4),H=flight.goals["H"])
+        flight.visited={}
+        robot=control.RowRobot(flight,dict(history,leg_span=opts["policy"]["leg_span"]),opts,root)
+        actor=Synthetic(method,opts["inspection"],bits)
+        with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
+            r,s=control.run(robot,cfg["instruction"],root,lambda *a,**k:None,cfg["deadline"],
+                model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=opts,started=monotonic())
+        events=lines(root/"scheduler.jsonl")
+        all_keys=set(SITES)|{"D"+k[1:] for k,on in zip(SITES,bits) if on}
+        assert not robot.ledger.violations and not robot.ledger.conflict
+        assert r["outcome"]=="accepted" and flight.active=="H"
+        assert len(r["records"])==len(all_keys) and {r["object_id"] for r in r["records"]}==all_keys
+        for row in r["records"]:
+            key,v,src=item(row,SITES,cfg["transfer"]["family"])
+            assert read(root/(src+".json"))["key"]==key
+            if key.startswith("S"):
+                assert released(cfg["transfer"]["family"],v)==bits[int(key[1:])-1]
+            elif cfg["transfer"]["scene"]=="campus":
+                assert v is False
+        return dict(route=flight.route,calls=actor.calls,fields=len(all_keys),
+                    advances=[k["site"] for k in events if k["event"] in ("advance","advance-followup")])
+
+
+class Matching(TestCase):
+    def test_original(self):
+        from experiments.flexible_execution.adapters.original_controller import upstream
+        try:
+            upstream()
+        except FileNotFoundError:
+            self.skipTest("Pinned original GPT controller source absent")
+        for cfg in CONFIGS:
+            controller_trial(cfg,"original",HISTORY)
+
+    def test_both_missions(self):
+        for cfg in CONFIGS:
+            controller_trial(cfg,"flexed",HISTORY)
+
+    @skipUnless((REFERENCE/"minispec").exists() and PYTHON.exists(),"Pinned TypeFly runtime absent")
+    def test_typefly(self):
+        for cfg in CONFIGS:
+            controller_trial(cfg,"typefly",HISTORY)
+
+    @skipUnless((REFERENCE/"SRDrone").exists(),"Pinned SRDrone runtime absent")
+    def test_srdrone(self):
+        for cfg in CONFIGS:
+            controller_trial(cfg,"srdrone",HISTORY)

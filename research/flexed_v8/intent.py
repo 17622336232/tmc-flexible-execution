@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from typing import Tuple
 
 
-def reconcile(previous,sites,work,known,*,initial):
+def reconcile(previous,sites,work,known,*,initial,rule="cracked"):
     """Reconcile full and residual work proposals. Never synthesize a first plan."""
     if work is None:
         return previous
-    if not isinstance(work,dict) or work.get("finish")!="H" or work.get("detail_if")!="cracked":
+    if not isinstance(work,dict) or work.get("finish")!="H" or work.get("detail_if")!=rule:
         return ()
     entries=work.get("sweep")
     if (not isinstance(entries,list) or any(type(k) is not str for k in entries)
@@ -44,13 +44,13 @@ class Intention:
     on_pair: bool = False
     on_pair_leg: bool = False
 
-    def update(self,sites,reply,known,conflict):
+    def update(self,sites,reply,known,conflict,*,rule="cracked"):
         if conflict or not isinstance(reply,dict):
             return Intention()
         work=reply.get("work")
         if work is None and "work" in reply:
             return Intention()
-        order=reconcile(self.order,sites,work,known,initial=not self.order)
+        order=reconcile(self.order,sites,work,known,initial=not self.order,rule=rule)
         if not order:
             return Intention()
         if work is None:

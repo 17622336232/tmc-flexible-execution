@@ -1,4 +1,4 @@
-"""Moving cabinet row. Local ROS and CPU renderer only. Never attach to a vehicle."""
+"""Mobile multi-site inspection. Local ROS and CPU renderer only. Never attach to a vehicle."""
 import argparse
 import fcntl
 import os
@@ -35,7 +35,7 @@ def flat(p):
 class Flight:
     gate_at_departure=True
 
-    def __init__(self, backend, root, count, deadline):
+    def __init__(self, backend, root, count, deadline, *, poses=None):
         self.platform=backend
         self.root=root
         self.root.mkdir(parents=True,exist_ok=True)
@@ -43,7 +43,7 @@ class Flight:
         if not self.epoch:
             raise RuntimeError("No static epoch available")
         self.start=flat(pose(backend))
-        self.goals={**stops(count),"H":self.start}
+        self.goals={**(stops(count) if poses is None else poses),"H":self.start}
         self.until=deadline
         backend.execution_deadline_monotonic=deadline
         from research.flexible_scheduling.observed_return import ObservedTrail
@@ -163,13 +163,13 @@ class Flight:
         return name
 
 
-def probe(folder, cfg, path):
+def probe(folder, cfg, path, *, poses=None):
     from experiments.task_attack_integrity.run import main as simulate
     def work(backend,unused,robot,event,timeout):
         t=monotonic()
         out=dict(start=t,sends=0,route=path,complete=False)
         try:
-            flight=Flight(backend,robot,cfg["equipment_count"],t+timeout)
+            flight=Flight(backend,robot,cfg["equipment_count"],t+timeout,poses=poses)
             for key in path:
                 # A calibration-only transit revisits a previously measured
                 # ordinary bay. No shutter, no inferred claim, no new skill.
@@ -198,6 +198,18 @@ METHODS={"original","common","prior-pricing","fixed-separate","without-approach"
 def fixture(cfg):
     """Private simulator parameter. Not a robot observation or an action."""
     x=cfg.get("calibration_cracks")
+    if "transfer" in cfg or re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]):
+        from research.flexed_v8.inspection import Inspection
+        t=cfg["transfer"]
+        spec=Inspection.load(t)
+        templates={("warehouse","shortage"):("box_count<3","asset_id"),
+                   ("campus","fire_and_access"):("blocked=false","extinguisher_present")}
+        if (not re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]) or x is not None
+                or (spec.rule,spec.second)!=templates.get((t["scene"],t["family"]))
+                or set(cfg["order"])!={"srdrone","typefly","original","flexed"}
+                or cfg["count"]!=4 or cfg["study"]!="development"):
+            raise ValueError("Unregistered cross-task contrast")
+        return None
     if re.fullmatch(r"row-dev[0-9]{2}",cfg["id"]):
         if x is not None:
             raise ValueError("Ordinary results require the original generator")
@@ -210,6 +222,9 @@ def fixture(cfg):
 
 def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
+    if "transfer" in cfg:
+        from research.flexed_v8.inspection import platform
+        return platform(cfg)
     return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"])
 
 
@@ -242,8 +257,28 @@ def registration(path,cfg):
         "bridge/uav_bridge/responses_transport.py","research/flexible_scheduling/observed_return.py",
         "experiments/flexible_execution/adapters/original_controller.py")]
     package+=sorted(Path("research/flexed_v8").glob("*.py"))
+    simulator=settings(cfg["seed"],cfg["count"])
+    goals=stops(cfg["count"])
+    if "transfer" in cfg:
+        from research.flexed_v8.inspection import stations
+        cross=cfg["transfer"]
+        simulator["family"]=cross["family"]
+        goals=stations(cross["scene"],cfg["count"])
+        policy=Path("config/flexed_v8_mobile_23.json")
+        history=Path("outputs/flexed-v8/row-history-23-frozen-01/supported.json")
+        if (cfg["policy"]!=read(policy)["policy"] or Path(cfg["history"])!=history
+                or any(digest(Path(k))!=d for k,d in read(history)["sources"].items())):
+            raise ValueError("Changing development history or scheduler")
+        calibration=BASE/("row-cross-cal01" if cross["scene"]=="warehouse" else "row-cross-cal02")
+        p=calibration/"simulation/probe.json"
+        audit=calibration/"gates-01.json"
+        frames=read(audit)
+        if (not read(p)["complete"] or read(p)["sends"] or read(calibration/"registration.json")["goals"]!=goals
+                or {v["site"] for v in frames.values() if v["valid"]}!=set(goals)):
+            raise ValueError("Unverified measurement geometry")
+        package.extend([policy,calibration/"registration.json",p,audit])
     return dict(config=cfg,files={str(p):digest(p) for p in package},
-                settings=settings(cfg["seed"],cfg["count"]),goals=stops(cfg["count"]),
+                settings=simulator,goals=goals,
                 operation="CPU simulation only. Existing subscription. One reserved attempt per call.",
                 protocol="Launch and takeoff excluded. Start at hover, end at report after mandatory home. On failure charge deadline.")
 
@@ -268,7 +303,7 @@ def controller_run(folder,reg,method):
             raise ValueError("Different world in matched experiment")
         started=monotonic()
         outcome["started"]=started
-        flight=Flight(backend,folder/"private/flight",cfg["count"],started+timeout)
+        flight=Flight(backend,folder/"private/flight",cfg["count"],started+timeout,poses=reg["goals"])
         controls=public_controls(cfg)
         # One-bit ablations. All candidate generation, prompt and actual
         # sensing remain those of the same parent procedure.
@@ -355,7 +390,7 @@ def seal(folder,cfg):
     if not (folder/"result.json").exists():
         raise RuntimeError("Unclosed attempt")
     if not (folder/"masks.json").exists():
-        write(folder/"masks.json",geometry(folder/"simulation",folder/"private/robot"))
+        write(folder/"masks.json",geometry(folder/"simulation",folder/"private/robot",transfer=cfg.get("transfer")))
     if not (folder/"grade.json").exists():
         write(folder/"grade.json",score(folder,cfg))
     package=[folder/f for f in ("result.json","masks.json","grade.json","start.json",
@@ -440,7 +475,7 @@ def commands(args,directory):
             reg=registration(path,cfg)
             directory.mkdir(parents=True,exist_ok=False)
             ep=directory/"registered-world"
-            build_scene(ep,cfg["seed"],"cracks",count=cfg["count"],source_profile="independent",
+            build_scene(ep,cfg["seed"],reg["settings"]["family"],count=cfg["count"],source_profile="independent",
                         development_cracks=fixture(cfg))
             reg["world"]=geometry_hash(ep)
             write(manifest,reg)
@@ -481,13 +516,28 @@ def main():
             directory.mkdir(parents=True,exist_ok=False)
             cfg=settings(610801,args.count)
             path=args.path.split()
-            write_json(directory/"registration.json",dict(settings=cfg,route=path,goals=stops(args.count),
+            poses=stops(args.count)
+            if args.config:
+                from research.flexed_v8.inspection import stations
+                template=read(args.config)
+                scene=template["transfer"]["scene"]
+                cfg=dict(family=template["transfer"]["family"],source_profile="independent",
+                         equipment_count=template["count"],seed={"warehouse":610781,"campus":610782}[scene])
+                if not re.fullmatch(r"cross-cal[0-9]{2}",args.group) or cfg["seed"]==template["seed"]:
+                    raise ValueError("Require separate camera calibration")
+                poses=stations(scene,cfg["equipment_count"])
+            write_json(directory/"registration.json",dict(settings=cfg,route=path,goals=poses,
                        source=digest(Path(__file__)),sends=0,mode="unscored calibration"))
             ep=directory/"simulation"
-            probe(ep,cfg,path)
+            probe(ep,cfg,path,poses=poses)
             if (ep/"probe.json").is_file():
                 out=read(ep/"probe.json")
                 print(out["complete"],out["seconds"],out.get("failure"))
+                if args.config and out["complete"]:
+                    from research.flexed_v8.mobile_referee import geometry
+                    gates=geometry(ep,ep/"private/robot",transfer=template["transfer"])
+                    write(directory/"gates-01.json",gates)
+                    print("validated calibration frames",sum(g["valid"] for g in gates.values()),len(gates))
             else:
                 print(read(ep/"result.json").get("error"))
 

@@ -108,6 +108,15 @@ class MobileSkills(Skills):
         # Keep the official SRDrone validation, assessment and hierarchical
         # correction flow, replacing only the platform vocabulary.
         prompt=prompt.replace(SR+"\n"+SR_SKILLS,BT_ROW+"\n"+BT_SKILLS).replace(SR_SKILLS,BT_SKILLS)
+        schema=getattr(self.robot,"inspection",None)
+        if schema:
+            if prompt==READ_ROW:
+                prompt="只用 question_photos 及所附图片回答，返回一个 JSON。"+schema.query()
+            if prompt==TYPE_ROW:
+                prompt=TYPE_ROW.replace("正面检查返回是否有裂纹，近照返回是否读到编号。iv('正面工位') 查询先前的裂纹结果。",
+                    "i 或 p 对 S 返回是否触发复核（"+schema.rule+"），对 D 返回是否成功取得判断。iv('S2') 查询该处是否触发复核。复核结果为否仍是成功判读。")
+            prompt=prompt.replace("the stored crack judgment is positive there",
+                                  "the stored survey value satisfies "+schema.rule+" there")
         return super().request(prompt,parameters,attachments)
 
     def accept(self,reply,parameters):
