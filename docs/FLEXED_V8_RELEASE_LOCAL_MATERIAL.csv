@@ -1,0 +1,4 @@
+group,step,from_site,towards,issued,prior_scope,motion_s,overlap_motion_s,photo,photo_minus_verdict_s,attachments,first_send_minus_verdict_s,adopted,strict,strict_use
+66,5,S4,D4,True,local-only,3.60747,3.60747,True,-4.531538,1,0.006244,True,True,True
+68,5,S4,D4,True,local-only,3.006774,2.73658,False,,0,,False,True,False
+69,5,S4,D4,True,local-only,2.806799,2.806799,True,-1.565034,0,,False,True,False

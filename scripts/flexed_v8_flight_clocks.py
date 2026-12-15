@@ -12,16 +12,24 @@ from pathlib import Path
 from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_material_report import (
     read,lines,ARM,config,BASE,clock_data,record,public,verify_protocol,
-    FORECAST_GROUPS,FORECAST_PROTOCOL,FORECAST_PUBLIC)
+    FORECAST_GROUPS,FORECAST_PROTOCOL,FORECAST_PUBLIC,RELEASE_GROUPS,RELEASE_PROTOCOL,RELEASE_PUBLIC)
 
 SPANS=Path("docs/FLEXED_V8_FLIGHT_INTERVALS.csv")
 VERSION="forecast-01"
 TIMES=Path("docs/FLEXED_V8_FORECAST_CPU.csv")
+LATER_SPANS=Path("docs/FLEXED_V8_RELEASE_FLIGHT_INTERVALS.csv")
+LATER_TIMES=Path("docs/FLEXED_V8_RELEASE_CPU.csv")
+
+
+def selection(release):
+    if release:
+        return RELEASE_PUBLIC,RELEASE_GROUPS,"release-01",RELEASE_PROTOCOL,LATER_SPANS,LATER_TIMES
+    return FORECAST_PUBLIC,FORECAST_GROUPS,VERSION,FORECAST_PROTOCOL,SPANS,TIMES
 
 
 def intervals(n,m):
     cfg=config(n)
-    actual=record(n,m,VERSION)
+    actual=record(n,m,"release-01" if n in RELEASE_GROUPS else VERSION)
     root=BASE/cfg["id"]/m
     jobs,actions,unfinished=clock_data(root)
     if unfinished:
@@ -107,7 +115,7 @@ def local_check_samples(n):
             continue
         stage="offer" if event["event"]=="pair-delegation" else event.get("stage","other")
         if event["event"] not in ("selection","pair-delegation") or stage not in {"offer",
-                "grouping","pending","after-shutter","receipt-exchange","remaining","other"}:
+                "grouping","pending","after-shutter","receipt-exchange","released-order","remaining","other"}:
             raise ValueError("Unrecognized computation")
         yield dict(group=n,check=index,stage=stage,ms=round(1000*event["compute_s"],7),
                    limit_ms=cfg["policy"]["compute_ms"])
@@ -134,10 +142,13 @@ def check_cpu(times,flights):
                 v and not isclose(max(float(x["ms"]) for x in v),float(r["max_check_ms"]),abs_tol=.00001)):
             raise ValueError("Calculation outside the reported decision clock")
 
-def load(path=SPANS):
+
+def load(path=None,*,release=False):
+    file,ids,version,_,default,_=selection(release)
+    path=path or default
     with path.open(newline="") as src:
         rows=list(DictReader(src))
-    flights=public(FORECAST_PUBLIC,FORECAST_GROUPS,VERSION)
+    flights=public(file,ids,version)
     validate(rows,flights)
     return rows,flights
 
@@ -145,18 +156,20 @@ def load(path=SPANS):
 if __name__=="__main__":
     p=ArgumentParser()
     p.add_argument("--build",action="store_true")
+    p.add_argument("--release",action="store_true")
     args=p.parse_args()
+    file,ids,version,signature,spans,timings=selection(args.release)
     if args.build:
-        verify_protocol(FORECAST_GROUPS,FORECAST_PROTOCOL)
-        data=[r for n in FORECAST_GROUPS for m in config(n)["order"] for r in intervals(n,m)]
-        validate(data,public(FORECAST_PUBLIC,FORECAST_GROUPS,VERSION))
-        cpu=[v for n in FORECAST_GROUPS for v in local_check_samples(n)]
-        check_cpu(cpu,public(FORECAST_PUBLIC,FORECAST_GROUPS,VERSION))
-        save_table(SPANS,data)
-        save_table(TIMES,cpu)
-    data,flights=load()
+        verify_protocol(ids,signature)
+        data=[r for n in ids for m in config(n)["order"] for r in intervals(n,m)]
+        validate(data,public(file,ids,version))
+        cpu=[v for n in ids for v in local_check_samples(n)]
+        check_cpu(cpu,public(file,ids,version))
+        save_table(spans,data)
+        save_table(timings,cpu)
+    data,flights=load(release=args.release)
     print("Matched",len(data),"actions and requests in",len(flights),"flights")
-    with TIMES.open(newline="") as f:
+    with timings.open(newline="") as f:
         times=list(DictReader(f))
     check_cpu(times,flights)
     print("Per check, ms",percentiles(times))

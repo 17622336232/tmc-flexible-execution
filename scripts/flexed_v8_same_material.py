@@ -18,7 +18,7 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_material_ablation import run
 from scripts.flexed_v8_material_control import MODES
 from scripts.flexed_v8_material_protocol import (CLOCK,WRITES,WRITE_HASH,RELATION_GROUPS,STRUCTURED_GROUPS,
-                                                EXECUTED_SHARED as SHARED_GROUPS,RECEIPT_GROUPS,FORECAST_GROUPS,history_path,controls,trial,files,ARM,BASE)
+                                                EXECUTED_SHARED as SHARED_GROUPS,RECEIPT_GROUPS,FORECAST_GROUPS,RELEASE_GROUPS,history_path,controls,trial,files,ARM,BASE)
 
 
 class Unsupported(Exception):
@@ -338,7 +338,7 @@ def join_receipts(n,donor):
     tape=combine_prefix(n,donor)
     clock,cfg=tape.clock,tape.cfg
     observations=[]
-    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS else WRITES
+    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS else WRITES
     history=dict(read(cfg["history"]),two_views=read(source))
     for kind,flags in (("without-list-scope",dict(separate_outstanding=False)),
                        ("scoped",dict(separate_outstanding=True))):
@@ -391,6 +391,8 @@ def paired_execution(n,history,tape,mode,*,examine=None):
             settings.update(reopen_local=False)
         elif mode=="no-on-arrival":
             settings.update(exchange_at_receipt=False)
+        elif mode=="no-release":
+            settings.update(schedule_released=False)
         elif mode=="unweighted":
             settings.update(balance_layouts=False)
         elif mode=="no-remote":
@@ -404,12 +406,12 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
         raise ValueError("Choose a single intervention with measured clocks")
     cfg=trial(n)
     files(cfg)
-    if n in STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS and not measured:
+    if n in STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS and not measured:
         raise ValueError("Write-gated controller requires a written clock")
     clock=Measured(cfg) if measured else None
     if measured and digest(WRITES)!=WRITE_HASH:
         raise ValueError("Changed degree of support")
-    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS else WRITES if measured else CLOCK
+    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS else WRITES if measured else CLOCK
     history=dict(read(cfg["history"]),two_views=read(source))
     rows=[]
     for donor in ARM:
@@ -420,9 +422,11 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
             continue
         variants=((*MODES,"hold-P","hold-G","no-protection","local-rate") if measured else
                   (*MODES,"protected","local-rate"))
-        if n in FORECAST_GROUPS:
+        if n in FORECAST_GROUPS+RELEASE_GROUPS:
             variants+=("unweighted",)
-        if n in RECEIPT_GROUPS+FORECAST_GROUPS:
+        if n in RELEASE_GROUPS:
+            variants+=("no-release",)
+        if n in RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS:
             variants+=("old-order","no-return-order","no-known","no-reopen","no-on-arrival","no-remote")
         if by_site:
             variants=("full",)+tuple("hold-"+leg+"@"+view+str(i)
@@ -464,8 +468,10 @@ def controlled_table(indices):
         root=BASE/cfg["id"]/"flexed"
         passed=read(root/"grade.json")["strict"]
         modes=("full","hold-P","hold-G","no-P","no-G","no-delay","no-second","wait","fixed")
-        if n in FORECAST_GROUPS:
+        if n in FORECAST_GROUPS+RELEASE_GROUPS:
             modes+=("unweighted",)
+        if n in RELEASE_GROUPS:
+            modes+=("no-release",)
         history=dict(read(cfg["history"]),two_views=read(history_path(cfg)))
         failure=None
         try:
@@ -512,7 +518,9 @@ def evidence_table(path,data):
 
 if __name__=="__main__":
     ap=ArgumentParser()
-    ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS)
+    scopes=(RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS+
+            FORECAST_GROUPS+RELEASE_GROUPS)
+    ap.add_argument("group",type=int,choices=scopes)
     ap.add_argument("--measured",action="store_true")
     ap.add_argument("--by-site",action="store_true")
     ap.add_argument("--by-step",action="store_true")

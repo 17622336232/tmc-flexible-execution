@@ -142,6 +142,91 @@ def by_source(n):
     return dict(group=n,rows=rows)
 
 
+def history_influence(n):
+    """Delete one pre-existing service layout at a time, after the replay.
+
+    Inspect only the local action on a validated prefix, never its realized
+    future or a hindsight-selected policy. Clock origins and missing support
+    must remain explicit. No estimate of mission speed is made here.
+    """
+    from copy import copy
+    from collections import Counter
+    from scripts.flexed_v8_material_protocol import BASE
+    from research.flexed_v8.referee import lines
+    from research.flexed_v8.conditional_choice import role,reservation_basis
+    cfg=trial(n)
+    root=BASE/cfg["id"]/"flexed"
+    states=[]
+    def take(plan,facts,later,frame,schema,costs,opt,age,allowed,**kw):
+        quote=select(plan,facts,later,frame,schema,costs,opt,age,allowed,**kw)
+        # Freeze the live prefix, including only already paid motion.
+        c=copy(costs)
+        for k,v in vars(c).items():
+            if isinstance(v,(dict,list)):
+                setattr(c,k,copy(v))
+        states.append(((plan,dict(facts),later,frame,schema,c,dict(opt),age,allowed),
+                       {k:v for k,v in kw.items() if k!="until"},quote))
+        return quote
+    try:
+        tape=Recording(n,"flexed",Measured(cfg))
+        if not read(root/"grade.json")["strict"]:
+            raise Unsupported("no-strict-delivery")
+        h=dict(read(cfg["history"]),two_views=read(history_path(cfg)))
+        with patch.object(executor,"select",take):
+            r=paired_execution(n,h,tape,"full")
+        if r["expired"] or tape.clock.missing:
+            raise Unsupported(tape.clock.missing or "calculation-limit")
+        actual=[q for q in lines(root/"private/robot/scheduler.jsonl")
+                if q.get("stage") in ("pending","after-shutter")]
+        if len(states)!=len(actual):
+            raise Unsupported("different-observation-events")
+        for (args,kw,q),original in zip(states,actual):
+            if (q["selected"]!=original["selected"] or args[3].at!=original["at"]
+                    or args[1]!=original["incumbent"]["visible"]
+                    or args[0].follow!=tuple(original["incumbent"]["follow"])
+                    or q["alternatives"]!=original["alternatives"]):
+                raise Unsupported("changed-decision-prefix")
+    except Unsupported as exc:
+        return dict(group=n,reason=str(exc),rows=[])
+    out=[]
+    for i,((args,kw,q),observed) in enumerate(zip(states,actual),1):
+        if not q["alternatives"]:
+            continue
+        plan,facts,later,frame,schema,cost,opt,age,allowed=args
+        group=plan.next(facts,later)
+        field=role(plan,schema,group)
+        rows=cost.prior["two_views"]
+        blocks=sorted({v["block"] for v in rows if v["field"]==field and v["n"]==len(group)})
+        votes=Counter()
+        supported=Counter()
+        for block in blocks:
+            c=copy(cost)
+            sample=[v for v in rows if v["block"]!=block]
+            c.prior=dict(cost.prior,two_views=sample)
+            if reservation_basis(rows,field,len(group),opt)!=reservation_basis(sample,field,len(group),opt):
+                votes["clock-change"]+=1
+                continue
+            trial_q=select(plan,facts,later,frame,schema,c,opt,age,allowed,**kw)
+            if trial_q["why"]=="calculation-limit":
+                votes["expired"]+=1
+                continue
+            if (q["alternatives"]!=trial_q["alternatives"] or
+                    {k for k,p in q["checks"].items() if p["ok"]}!=
+                    {k for k,p in trial_q["checks"].items() if p["ok"]}):
+                raise ValueError("Service history changed physical authority")
+            if not any("gain_s" in score for score in trial_q["scores"].values()):
+                votes["no-quote"]+=1
+                continue
+            issued=trial_q["selected"]
+            votes[issued[0]]+=1
+            supported[issued]+=1
+        out.append(dict(group=n,index=i,at=frame.at,action=q["selected"],removed=len(blocks),
+                        same_order=supported[q["selected"]],wait=votes["W"],local=votes["P"],
+                        advance=votes["G"],unpriced=votes["no-quote"],clock_change=votes["clock-change"],
+                        expired=votes["expired"]))
+    return dict(group=n,rows=out)
+
+
 def export(path,observations):
     from csv import DictWriter
     rows=[]
@@ -165,11 +250,14 @@ if __name__=="__main__":
     ap.add_argument("file",type=Path)
     ap.add_argument("group",type=int,nargs="+")
     ap.add_argument("--table",type=Path)
-    ap.add_argument("--by-source",action="store_true")
+    test=ap.add_mutually_exclusive_group()
+    test.add_argument("--by-source",action="store_true")
+    test.add_argument("--history",action="store_true")
     args=ap.parse_args()
-    if args.by_source:
+    if args.by_source or args.history:
         from scripts.flexed_v8_cohort_report import save_table
-        observations=[by_source(n) for n in args.group]
+        evaluate=history_influence if args.history else by_source
+        observations=[evaluate(n) for n in args.group]
         write(args.file,observations)
         if args.table:
             save_table(args.table,[r for sample in observations for r in sample["rows"]])

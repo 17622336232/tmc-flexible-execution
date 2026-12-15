@@ -6,13 +6,15 @@ from math import ceil
 from pathlib import Path
 from statistics import mean
 
-from scripts.flexed_v8_flight_clocks import load,ARM,FORECAST_GROUPS
+from scripts.flexed_v8_flight_clocks import load,ARM,FORECAST_GROUPS,RELEASE_GROUPS
+from scripts.flexed_v8_material_protocol import RELEASE_SOURCES
 
 NAMES=dict(original="原版 GPT",srdrone="SRDrone",typefly="TypeFly",flexed="FlexED")
 SITES={62:("仓库盘点","查齐四个货位，不足三箱的才读铭牌。"),
        63:("机柜巡检","检查四台机柜，只给有裂纹的读编号。"),
        64:("校园入口","检查四条通道，只给畅通的入口核实灭火器。"),
        65:("整排最少","必须等全排数量齐全，再复查所有并列最少的货位。")}
+SITES.update({n:SITES[src] for n,src in zip(RELEASE_GROUPS,RELEASE_SOURCES)})
 HEAD="""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -105,6 +107,32 @@ def segment(row,limit):
                                                      note,note,escape(mark) if width>limit*.029 else "")
 
 
+def offers(rows):
+    """Make all three choices visible, including a legal but losing alternative."""
+    if not rows or not all("G_status" in x for x in rows):
+        return ""
+    fallback={"no-candidate":"无候选","no-proof":"余量未证实","no-price":"缺估价","risk":"风险超限"}
+    def price(item,k):
+        status=item[k+"_status"]
+        if status in fallback:
+            return fallback[status]
+        return "%+.2f"%float(item[k+"_gain_s"])
+    out=['<h3>每次收到答复前，机器人是怎么算的？</h3>',
+         '<p class="sub">把按现有安排等待当作 0。正数是当时预计整项能少用的秒数，负数表示更慢。'
+         '每列取风险和共同预算都合格的最高值，须超过 0.25 秒才值得改。预测值不能相加，也不能当成实测节约。</p>',
+         '<div class="scroll"><table><thead><tr><th>当时位置</th><th>等答复</th><th>先拍本处</th>'
+         '<th>先去别处</th><th>历史布局数</th><th>实际动作</th></tr></thead><tbody>']
+    for r in rows:
+        stage=" · 已拍" if r["when"]=="after-shutter" else ""
+        result=("等答复" if r["decision"]=="W" else "本次未出发" if r["dispatched"]!="True"
+                else ("先备拍 " if r["decision"][0]=="P" else "先去 ")+escape(r["destination"]))
+        out.append('<tr><td>%s %s%s</td><td>0</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
+             escape(r["step"]),escape(r["from_site"]),stage,price(r,"P"),price(r,"G"),
+             escape(r["history_layouts"]) if int(r["history_layouts"]) else "—",result))
+    out.append('</tbody></table></div>')
+    return "".join(out)
+
+
 def scene(n,allrows,flights,decisions,photos):
     title,description=SITES[n]
     ratings={r["method"]:r for r in flights if r["group"].endswith(str(n))}
@@ -148,6 +176,18 @@ def scene(n,allrows,flights,decisions,photos):
         what="最终采用" if r["strict_use"]=="True" else "没有计入严格采用"
         out.append('<span class="key">%s → %s</span> %s，比回复早 %.2f 秒动身，%s。<br>'%
                    (escape(a),escape(b),name,float(r["lead_at_departure_s"]),what))
+    waits=[r for r in decisions if r["group"].endswith(str(n)) and r["decision"]=="W"]
+    if waits:
+        why=[]
+        for r in waits:
+            cause=("预计收益不够，保持原位" if r["cause"]=="preserve" and r["priced"] else
+                   "当前没有获准的提前行动" if not r["legal_instrument"] else
+                   "没有通过全部检查的提前方案")
+            why.append(escape(r["from_site"])+" "+cause)
+        out.append('<p class="sub">等回复的决定　'+" · ".join(why)+"</p>")
+    if int(intro.get("release_reviews",0)):
+        out.append('<p class="explain">查齐之后重新比较 %d 次，实际换序 %d 次。</p>'%(
+                   int(intro["release_reviews"]),int(intro["release_swaps"])))
     for r in photos:
         if int(r["group"])!=n:
             continue
@@ -165,25 +205,31 @@ def scene(n,allrows,flights,decisions,photos):
                 "请求未能完成。即便后来取得报告，这次服务失败也保留在成绩中。"
                 if int(r["failed_calls"]) else "未满足全部任务、证据或返航要求。")
         out.append('<p class="no">%s　%s</p>'%(NAMES[m],reason))
+    out.append(offers([r for r in decisions if r["group"].endswith(str(n))]))
     out.append("</details>")
     return "".join(out)
 
 
 def build(rows,flights,decisions,photos):
-    html=[HEAD,'<header><div class="tag">FlexED　/　V8　·　连续开发组 62–65</div>',
+    groups=tuple(sorted({int(r["group"][-2:]) for r in flights}))
+    if groups not in (FORECAST_GROUPS,RELEASE_GROUPS):
+        raise ValueError("Use one matched development version at a time")
+    html=[HEAD,f'<header><div class="tag">FlexED　/　V8　·　连续开发组 {groups[0]}–{groups[-1]}</div>',
           '<h1>等模型答复时，机器人去了哪里？</h1>',
           '<p>四种方法在相同任务和模拟环境里运行。机器人可以先等，先到本处拍备用照片，'
           '也可以先去下一处，再按实际结果回访。真正完成要交齐证据、返回起点并通过独立验收。</p>',
           '<p>GPT-6.1 Terra medium　·　真实模型调用　·　CPU 仿真　·　非正式盲测</p>']
-    html.extend(f'<a href="#g{n}">{n}　{SITES[n][0]}</a>' for n in FORECAST_GROUPS)
+    html.extend(f'<a href="#g{n}">{n}　{SITES[n][0]}</a>' for n in groups)
     html.append("</header>")
     html.append(summary(flights))
-    for n in FORECAST_GROUPS:
+    for n in groups:
         html.append(scene(n,rows,flights,decisions,photos))
+    note=("组 64 暴露了公共接收接口错误，不能用于主张胜过 SRDrone。" if groups==FORECAST_GROUPS
+          else "这一版允许整排结果都回来后调整无指定顺序的复查。没有足够的复查项时就不调换。")
     html.append('<article class="fade"><strong>怎么读这四次比较</strong>'
                 '<p>每个任务只试一次。SRDrone 和 TypeFly 使用原项目组件与本平台适配。时间从接受任务算至结束，'
                 '包括非飞行的准备和交付。移动重叠不等于节省了同样多的时间。'
-                '组 64 暴露了公共接收接口错误，不能用于主张胜过 SRDrone。</p>'
+                f'{note}</p>'
                 '<p>仅含相对时钟与动作摘要。点击任务标题可展开或折叠，指向色块可查看时间。</p></article></main></html>')
     return "".join(html)
 
@@ -191,12 +237,14 @@ def build(rows,flights,decisions,photos):
 def main():
     parser=ArgumentParser()
     parser.add_argument("destination",type=Path)
+    parser.add_argument("--release",action="store_true")
     args=parser.parse_args()
     def records(name):
         with Path("docs/FLEXED_V8_"+name+".csv").open(newline="") as f:
             return list(DictReader(f))
-    rows,flights=load()
-    page=build(rows,flights,records("FORECAST_MOVES"),records("LOCAL_MATERIAL"))
+    rows,flights=load(release=args.release)
+    page=build(rows,flights,records("RELEASE_MOVES" if args.release else "FORECAST_MOVES"),
+               records("RELEASE_LOCAL_MATERIAL" if args.release else "LOCAL_MATERIAL"))
     with args.destination.open("x",encoding="utf-8") as f:
         f.write(page)
 

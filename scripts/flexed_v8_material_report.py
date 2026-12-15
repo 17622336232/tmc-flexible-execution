@@ -11,7 +11,7 @@ from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
 from scripts.flexed_v8_material_protocol import (GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,
-                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,FORECAST_GROUPS,files)
+                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,FORECAST_GROUPS,RELEASE_GROUPS,files)
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
@@ -30,6 +30,8 @@ RECEIPT_PROTOCOL="50aa9e05118fda59f9bad8f0c577c61c58a8dd493f3ed30b4c07c86059321a
 RECEIPT_PUBLIC=Path("docs/FLEXED_V8_RECEIPT_METRICS.csv")
 FORECAST_PROTOCOL="b1576fa41c9f15323f265ef97cf1f54c5413b962115b483be085cfc0c2787503"
 FORECAST_PUBLIC=Path("docs/FLEXED_V8_FORECAST_METRICS.csv")
+RELEASE_PROTOCOL="1ffff5699e7b615ff5d5fb518afc7ef26886975ec9c18d3059d47b19bd553771"
+RELEASE_PUBLIC=Path("docs/FLEXED_V8_RELEASE_METRICS.csv")
 
 
 def verify_protocol(groups,protocol):
@@ -303,9 +305,51 @@ def choices(n):
                     raise ValueError("Unsourced or premature judgment")
                 row.update(shutter_before_reply=used["exposure_before_return"],
                            capture_lead_s=round(end-shutter[1],6),reading_lag_s=round(lag,6))
+        if cfg.get("schedule_released"):
+            row.update(decision_menu(event,cfg["policy"]))
         yield row
     if issued!=sum(e["event"]=="advance" for e in timeline):
         raise ValueError("Incomplete dispatch table")
+
+
+def decision_menu(event,options):
+    """Rule-level availability, certificate and supported economic quote differ.
+
+    Keep the best *risk-eligible* quote in each family, even when negative.
+    W retains the current continuation. It is the zero of the comparison.
+    """
+    menu={}
+    for mode in ("P","G"):
+        names=[k for k in event["alternatives"] if k.startswith(mode)]
+        joint=[k for k in names if event["checks"].get(k,{}).get("ok")]
+        priced=[(k,event["scores"][k]) for k in joint if "gain_s" in event["scores"].get(k,{})]
+        accepted=[(k,v) for k,v in priced if v.get("risk_delta",1.)<=0]
+        value=name=""
+        if not names:
+            code="no-candidate"
+        elif not joint:
+            code="no-proof"
+        elif not priced:
+            code="no-price"
+        elif not accepted:
+            code="risk"
+        else:
+            name,score=min(accepted,key=lambda t:(-t[1]["gain_s"],t[0].startswith("P+G"),t[0]))
+            value=round(score["gain_s"],6)
+            code="eligible" if score["gain_s"]>options["margin"] else "preserve"
+            if score["accepted"]!=(code=="eligible"):
+                raise ValueError("Different price margin")
+        menu[mode+"_status"]=code
+        menu[mode+"_best"]=name
+        menu[mode+"_gain_s"]=value
+    selected=event["selected"]
+    if selected!="W" and event["why"]=="paired-bound":
+        winner=menu[selected[0]+"_gain_s"]
+        values=[v for k,v in menu.items() if k.endswith("_gain_s") and v!=""]
+        if (not values or winner!=max(values) or
+                round(event["scores"][selected]["gain_s"],6)!=winner):
+            raise ValueError("Departure lacks the largest eligible gain")
+    return menu
 
 
 def transport(n,method):
@@ -401,6 +445,43 @@ def receipt_account(events,calls,quotes,work,options):
                                     any("gain_s" in v for v in q["scores"].values()) for q in quotes))
 
 
+def released_account(events,work,grant,options):
+    """Only a decision between the real release and its action is attributable."""
+    checks=swaps=0
+    seen=set()
+    last={}
+    for i,r in enumerate(events):
+        if r["event"]=="receipt":
+            last=r
+            seen.update(r["accepted"])
+            continue
+        if r.get("stage")!="released-order":
+            continue
+        checks+=1
+        due=r["ready"]
+        if (not grant or not work or "after_survey" in work or not last
+                or not set(grant["order"])<=seen or last["t"]>r["t"]
+                or last["remaining"]!=due or last["conflict"] or last["violations"]
+                or set(due)&seen or len(set(due))!=len(due) or len(due)<2):
+            raise ValueError("Unverified order decision")
+        if r["selected"]=="hold-order":
+            if r.get("before")!=r.get("order"):
+                raise ValueError("A denied order was used")
+            continue
+        action=next((q for q in events[i+1:] if q["event"] in ("pair-follow","receipt","pair-handback")),None)
+        if (r["selected"]!="reorder" or r["order"]==r["before"] or sorted(r["order"])!=sorted(due)
+                or r["order"]!=r["proposed"] or sorted(r["before"])!=sorted(due)
+                or not all(r[k]["ok"] for k in ("proof","reference"))
+                or r["risk_delta"]>0 or r["gain_s"]<=options["margin"]
+                or r["compute_s"]>=options["compute_ms"]*.001 or r["blocks"]<options["min_rows"]
+                or not action or action["event"]!="pair-follow" or action["early"]
+                or action["remaining"]!=due or action["step"]!=r["step"] or action["t"]<r["t"]
+                or action["next"]!=r["order"][0]):
+            raise ValueError("Mismatched post-release action")
+        swaps+=1
+    return dict(release_reviews=checks,release_swaps=swaps)
+
+
 def record(n,method,version="material-01"):
     cfg=config(n)
     folder=BASE/cfg["id"]/method
@@ -476,6 +557,8 @@ def record(n,method,version="material-01"):
             raise ValueError("Unverified timing of committed actions")
     if cfg.get("receipt_exchange"):
         relations.update(receipt_account(events,calls,quotes,work,cfg["policy"]))
+    if cfg.get("schedule_released"):
+        relations.update(released_account(events,work,grant,cfg["policy"]))
     return dict(base,**first,**item,**relations,delegated=bool(grant.get("accepted")),
                 complete_except_transport=bool(completed),timeout_count=sum(
                     (c.get("error") or {}).get("code")=="timeout" for c in calls),
@@ -514,6 +597,9 @@ def public(file=PUBLIC,groups=GROUPS,version="material-01"):
                     or qty("provided_stations")>4 or qty("observed_at_offer")>8
                     or (r["method"]!="flexed" and (r["offer_status"] or qty("offer_call")))):
                 raise ValueError("Invalid ordinary handoff")
+        if version=="release-01" and (not 0<=qty("release_swaps")<=qty("release_reviews")
+                or qty("release_reviews") and (r["method"]!="flexed" or qty("supplied_order")>0)):
+            raise ValueError("Inconsistent release accounting")
         widths=list(map(int,r["question_widths"].split()))
         expected="guarded-01" if int(r["group"][-2:]) in CONTINUATIONS else version
         if (r["version"]!=expected or not 0<=qty("priced_jobs")<=qty("eligible_jobs")<=qty("checked_jobs")
@@ -571,6 +657,7 @@ def main():
     family.add_argument("--shared",action="store_true")
     family.add_argument("--receipt",action="store_true")
     family.add_argument("--forecast",action="store_true")
+    family.add_argument("--release",action="store_true")
     parser.add_argument("--choices",type=Path,help="Compare decisions, actual launches and exact capture / read clocks")
     parser.add_argument("--clocks",type=Path,help="Audit local writes. Default covers the first two cohorts together")
     args=parser.parse_args()
@@ -584,9 +671,11 @@ def main():
         groups,signature,version,default=RECEIPT_GROUPS,RECEIPT_PROTOCOL,"receipt-01",RECEIPT_PUBLIC
     if args.forecast:
         groups,signature,version,default=FORECAST_GROUPS,FORECAST_PROTOCOL,"forecast-01",FORECAST_PUBLIC
+    if args.release:
+        groups,signature,version,default=RELEASE_GROUPS,RELEASE_PROTOCOL,"release-01",RELEASE_PUBLIC
     if args.choices:
         from csv import DictReader
-        if (not args.typed and not args.shared and not args.receipt and not args.forecast) or args.clocks or args.table:
+        if (not args.typed and not args.shared and not args.receipt and not args.forecast and not args.release) or args.clocks or args.table:
             parser.error("Select a write-clock cohort for --choices")
         build(groups,signature,version)
         entries=[event for n in groups for event in choices(n)]
@@ -601,7 +690,7 @@ def main():
         if args.relations or args.table:
             parser.error("Use --clocks FILE for historical clocks, with --typed for the write-gated version")
         verify_protocol(groups,signature)
-        if not args.typed and not args.shared and not args.receipt and not args.forecast:
+        if not args.typed and not args.shared and not args.receipt and not args.forecast and not args.release:
             verify_protocol(RELATION_GROUPS,RELATION_PROTOCOL)
             groups+=RELATION_GROUPS
         phases=[dict(transport(n,m),**submission_gate(n,m)) for n in groups for m in config(n)["order"]]

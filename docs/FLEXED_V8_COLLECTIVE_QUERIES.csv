@@ -1,0 +1,7 @@
+group,passed,requests,raw_s,repeated,identical_images,same_facts,additional_context,locked_entry,all_owed,repeat_s,zero_service_s
+41,True,6,75.404686,True,True,True,True,True,3,6.265999,69.138688
+45,True,5,82.500551,True,True,True,True,True,2,7.300234,75.200318
+49,True,7,75.035104,True,True,True,True,True,2,8.681151,66.353953
+56,True,5,64.266803,True,True,True,True,True,2,6.719629,57.547174
+65,True,6,77.504478,True,True,True,True,True,3,5.229899,72.274579
+67,True,4,53.739269,True,True,True,True,True,1,5.318541,48.420728
