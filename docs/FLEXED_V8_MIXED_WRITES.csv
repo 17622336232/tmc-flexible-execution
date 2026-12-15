@@ -1,0 +1,17 @@
+group,method,attempts,written,valid_responses,connecting_timeouts,blocked_until_write_s,blocked_after_write_s,blocked_until_text_s,pre_write,no_write,post_write,post_write_adopted,verified_after_write_s
+row-cross70,flexed,6,6,6,0,5.898926,11.448761,12.818832,0,0,3,3,7.31233
+row-cross70,original,7,7,7,0,6.930929,39.128392,26.153661,0,0,0,0,0.0
+row-cross70,typefly,3,3,3,0,2.959928,9.727708,10.764797,0,0,0,0,0.0
+row-cross70,srdrone,3,3,3,0,2.943391,13.871528,11.143729,0,0,0,0,0.0
+row-cross71,original,6,6,6,0,5.900182,33.928067,20.329991,0,0,0,0,0.0
+row-cross71,srdrone,2,2,2,0,1.983314,10.566339,6.580694,0,0,0,0,0.0
+row-cross71,flexed,5,5,5,0,4.903754,4.551285,7.09719,0,0,4,3,8.704165
+row-cross71,typefly,5,5,5,0,4.914699,15.077155,16.852792,0,0,0,0,0.0
+row-cross72,srdrone,4,4,4,0,3.912129,16.367353,15.050476,0,0,0,0,0.0
+row-cross72,typefly,4,4,4,0,3.911712,13.402392,14.1117,0,0,0,0,0.0
+row-cross72,original,8,8,8,0,7.877303,45.669444,28.180656,0,0,0,0,0.0
+row-cross72,flexed,7,7,7,0,6.894059,10.564067,13.333857,0,0,4,4,11.557454
+row-cross73,typefly,5,4,4,1,48.926344,14.975544,62.424454,0,0,0,0,0.0
+row-cross73,flexed,1,0,0,1,44.997175,0.0,44.997175,0,0,0,0,0.0
+row-cross73,srdrone,4,4,4,0,3.948298,14.809332,12.716402,0,0,0,0,0.0
+row-cross73,original,4,4,4,0,3.895312,22.790795,15.684512,0,0,0,0,0.0

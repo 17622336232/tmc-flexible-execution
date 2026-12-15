@@ -12,7 +12,8 @@ from pathlib import Path
 from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_material_report import (
     read,lines,ARM,config,BASE,clock_data,record,public,verify_protocol,
-    FORECAST_GROUPS,FORECAST_PROTOCOL,FORECAST_PUBLIC,RELEASE_GROUPS,RELEASE_PROTOCOL,RELEASE_PUBLIC)
+    FORECAST_GROUPS,FORECAST_PROTOCOL,FORECAST_PUBLIC,RELEASE_GROUPS,RELEASE_PROTOCOL,RELEASE_PUBLIC,
+    TRANSFER_GROUPS,TRANSFER_PROTOCOL,TRANSFER_PUBLIC)
 
 SPANS=Path("docs/FLEXED_V8_FLIGHT_INTERVALS.csv")
 VERSION="forecast-01"
@@ -21,7 +22,12 @@ LATER_SPANS=Path("docs/FLEXED_V8_RELEASE_FLIGHT_INTERVALS.csv")
 LATER_TIMES=Path("docs/FLEXED_V8_RELEASE_CPU.csv")
 
 
-def selection(release):
+def selection(release,transfer=False):
+    if release and transfer:
+        raise ValueError("Select just one version")
+    if transfer:
+        return (TRANSFER_PUBLIC,TRANSFER_GROUPS,"transfer-02",TRANSFER_PROTOCOL,
+                Path("docs/FLEXED_V8_MIXED_FLIGHT_INTERVALS.csv"),Path("docs/FLEXED_V8_MIXED_CPU.csv"))
     if release:
         return RELEASE_PUBLIC,RELEASE_GROUPS,"release-01",RELEASE_PROTOCOL,LATER_SPANS,LATER_TIMES
     return FORECAST_PUBLIC,FORECAST_GROUPS,VERSION,FORECAST_PROTOCOL,SPANS,TIMES
@@ -29,7 +35,7 @@ def selection(release):
 
 def intervals(n,m):
     cfg=config(n)
-    actual=record(n,m,"release-01" if n in RELEASE_GROUPS else VERSION)
+    actual=record(n,m,selection(n in RELEASE_GROUPS,n in TRANSFER_GROUPS)[2])
     root=BASE/cfg["id"]/m
     jobs,actions,unfinished=clock_data(root)
     if unfinished:
@@ -103,12 +109,32 @@ def validate(table,flights):
                 raise ValueError("Disagreement in "+col)
 
 
+def before_delegation(calls,grade):
+    """The first transport failed before any plan, flight or scheduling."""
+    return (len(calls)==1 and not calls[0].get("output") and
+            (calls[0].get("error") or {}).get("code")=="timeout" and
+            (calls[0].get("error") or {}).get("type")=="TransportError" and
+            set(calls[0].get("connection_phase_seconds") or {})=={"connecting"} and
+            grade.get("strict") is False and grade.get("calls")==grade.get("sends")==1 and
+            grade.get("compute_s")==grade.get("advances")==grade.get("movement_s")==0 and
+            grade.get("route")==[] and grade.get("choices")=={} and
+            {"timeout","failed-request"}<=set(grade.get("failures",())))
+
+
 def local_check_samples(n):
     from research.flexed_v8.history import digest
     cfg=config(n)
     path=BASE/cfg["id"]/"flexed"
     ledger=path/"private/robot/scheduler.jsonl"
-    if digest(ledger)!=read(path/"digests.json")[str(ledger.relative_to(path))]:
+    sealed=read(path/"digests.json")
+    key=str(ledger.relative_to(path))
+    if not ledger.exists() and key not in sealed:
+        inputs=("private/robot/model_calls.jsonl","grade.json")
+        if (all(digest(path/k)==sealed.get(k) for k in inputs) and
+                before_delegation(lines(path/inputs[0]),read(path/inputs[1]))):
+            return
+        raise ValueError("Unexplained missing action log")
+    if digest(ledger)!=sealed.get(key):
         raise ValueError("Changed action log")
     for index,event in enumerate(lines(ledger)):
         if "compute_s" not in event:
@@ -143,8 +169,8 @@ def check_cpu(times,flights):
             raise ValueError("Calculation outside the reported decision clock")
 
 
-def load(path=None,*,release=False):
-    file,ids,version,_,default,_=selection(release)
+def load(path=None,*,release=False,transfer=False):
+    file,ids,version,_,default,_=selection(release,transfer)
     path=path or default
     with path.open(newline="") as src:
         rows=list(DictReader(src))
@@ -157,8 +183,9 @@ if __name__=="__main__":
     p=ArgumentParser()
     p.add_argument("--build",action="store_true")
     p.add_argument("--release",action="store_true")
+    p.add_argument("--transfer",action="store_true")
     args=p.parse_args()
-    file,ids,version,signature,spans,timings=selection(args.release)
+    file,ids,version,signature,spans,timings=selection(args.release,args.transfer)
     if args.build:
         verify_protocol(ids,signature)
         data=[r for n in ids for m in config(n)["order"] for r in intervals(n,m)]
@@ -167,7 +194,7 @@ if __name__=="__main__":
         check_cpu(cpu,public(file,ids,version))
         save_table(spans,data)
         save_table(timings,cpu)
-    data,flights=load(release=args.release)
+    data,flights=load(release=args.release,transfer=args.transfer)
     print("Matched",len(data),"actions and requests in",len(flights),"flights")
     with timings.open(newline="") as f:
         times=list(DictReader(f))

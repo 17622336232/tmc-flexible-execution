@@ -1,0 +1,13 @@
+group,revision,family,reference,reference_ok,flexed_ok,paired,reference_restricted,flexed_restricted,restricted_delta,reference_attempts,flexed_attempts,call_count,per_call,overlap,flight,shutters,other,without_setup,equal_3_5,equal_6,equal_9
+row-cross70,transfer-02,shortage,original,True,True,True,81.194322,51.181857,30.012465,7,6,5.344953,16.054352,7.31233,1.203419,0.087913,0.009498,30.005883,12.33204,18.226422,21.226422
+row-cross70,transfer-02,shortage,srdrone,True,True,True,50.358949,51.181857,-0.822908,3,6,-14.572464,6.727367,7.31233,0.200574,-0.491497,0.000782,-0.813009,-3.258932,-7.36455,-16.36455
+row-cross70,transfer-02,shortage,typefly,True,True,True,47.152883,51.181857,-4.028974,3,6,-13.294051,2.892129,5.741873,0.698912,-0.083753,0.015916,-4.019741,-3.350395,-8.179356,-18.047368
+row-cross71,transfer-02,fire_and_access,original,True,True,True,71.424819,43.630982,27.793837,6,5,5.436266,13.219528,11.717416,-3.10893,0.529796,-0.000239,27.785902,10.979513,19.256618,22.256618
+row-cross71,transfer-02,fire_and_access,srdrone,True,True,True,43.489508,43.630982,-0.141474,2,5,-15.763976,7.141174,11.717416,-3.3092,0.084816,-0.011705,-0.133366,-3.677202,-5.400097,-14.400097
+row-cross71,transfer-02,fire_and_access,typefly,True,True,True,51.476038,43.630982,7.845056,5,5,0.0,-0.053512,10.590327,-3.108265,0.404257,0.012248,7.845979,6.60409,11.836169,11.182138
+row-cross72,transfer-02,shortage,original,True,True,True,94.847334,51.367165,43.480169,8,7,5.419213,19.111953,11.557454,6.723674,0.656572,0.011303,43.471489,20.910245,28.007234,31.007234
+row-cross72,transfer-02,shortage,srdrone,True,True,True,60.595382,51.367165,9.228217,4,7,-13.82243,5.086331,11.557454,6.219187,0.191396,-0.003721,9.234312,5.925558,3.022547,-5.977453
+row-cross72,transfer-02,shortage,typefly,True,True,True,56.904477,51.367165,5.537312,4,7,-13.320406,3.245575,9.930809,5.811524,-0.150981,0.020791,5.540068,4.128077,0.459386,-9.459431
+row-cross73,transfer-02,locate_extinguisher,original,True,False,False,44.586612,720,-675.413388,4,1,,,,,,,,,,
+row-cross73,transfer-02,locate_extinguisher,srdrone,True,False,False,38.493144,720,-681.506856,4,1,,,,,,,,,,
+row-cross73,transfer-02,locate_extinguisher,typefly,False,False,False,720,720,0.0,5,1,,,,,,,,,,

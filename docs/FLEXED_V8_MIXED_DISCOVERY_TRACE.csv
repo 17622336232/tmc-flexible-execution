@@ -1,0 +1,5 @@
+group,version,passed,delegated,compact,supplied,surveys,no_change,economic_wait,three_comparable,P_available,P_generated,P_joint,P_priced,P_issued,P_strict_use,P_shutter_during_and_used,G_available,G_generated,G_joint,G_priced,G_issued,G_strict_use,G_shutter_during_and_used
+70,transfer-02,True,True,True,0,4,1,0,0,0,0,0,0,0,0,0,3,3,3,3,3,3,0
+71,transfer-02,True,True,True,0,4,0,0,3,4,4,4,4,1,0,0,3,3,3,3,3,3,0
+72,transfer-02,True,True,True,0,4,1,0,0,0,0,0,0,0,0,0,3,3,3,3,3,3,0
+73,transfer-02,False,False,False,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

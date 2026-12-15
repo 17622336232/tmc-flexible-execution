@@ -15,7 +15,7 @@ from scripts.flexed_v8_material_report import (
     config,BASE,choices,record,verify_protocol,
     STRUCTURED_GROUPS,TYPED_PROTOCOL,EXECUTED_SHARED,GUARDED_PROTOCOL,
     RECEIPT_GROUPS,RECEIPT_PROTOCOL,FORECAST_GROUPS,FORECAST_PROTOCOL,
-    RELEASE_GROUPS,RELEASE_PROTOCOL)
+    RELEASE_GROUPS,RELEASE_PROTOCOL,TRANSFER_GROUPS,TRANSFER_PROTOCOL)
 
 CASES=((STRUCTURED_GROUPS,TYPED_PROTOCOL,"typed-01"),
        (EXECUTED_SHARED,GUARDED_PROTOCOL,"shared-01"),
@@ -202,10 +202,14 @@ if __name__=="__main__":
     p=ArgumentParser()
     p.add_argument("--table",type=Path)
     p.add_argument("--photos",action="store_true")
-    p.add_argument("--release",action="store_true")
+    family=p.add_mutually_exclusive_group()
+    family.add_argument("--release",action="store_true")
+    family.add_argument("--transfer",action="store_true")
     args=p.parse_args()
     path=args.table
     cases=(((RELEASE_GROUPS,RELEASE_PROTOCOL,"release-01"),) if args.release else CASES)
+    if args.transfer:
+        cases=((TRANSFER_GROUPS,TRANSFER_PROTOCOL,"transfer-02"),)
     rows=list(run(cases))
     if args.photos:
         rows=[r for groups,_,label in cases for n in groups for r in local_material(n,label)]

@@ -1,0 +1,8 @@
+group,primary,changed_roles,changed,none_layouts,none_available,both_layouts,both_available,primary_layouts,primary_available,follow_layouts,follow_available
+66,blocked,0,,8,8,8,8,8,8,8,8
+68,box_count,0,,6,6,6,6,6,6,6,6
+69,cracked,2,asset_id-1 cracked-1,22,2,24,4,24,4,22,2
+70,box_count,0,,6,6,6,6,6,6,6,6
+71,blocked,0,,8,8,8,8,8,8,8,8
+72,box_count,0,,6,6,6,6,6,6,6,6
+73,identity_match,0,,8,8,8,8,8,8,8,8

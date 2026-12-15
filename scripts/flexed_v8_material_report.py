@@ -11,7 +11,8 @@ from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
 from scripts.flexed_v8_material_protocol import (GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,
-                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,FORECAST_GROUPS,RELEASE_GROUPS,files)
+                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,FORECAST_GROUPS,RELEASE_GROUPS,
+                                                TRANSFER_GROUPS,files)
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
@@ -32,6 +33,8 @@ FORECAST_PROTOCOL="b1576fa41c9f15323f265ef97cf1f54c5413b962115b483be085cfc0c2787
 FORECAST_PUBLIC=Path("docs/FLEXED_V8_FORECAST_METRICS.csv")
 RELEASE_PROTOCOL="1ffff5699e7b615ff5d5fb518afc7ef26886975ec9c18d3059d47b19bd553771"
 RELEASE_PUBLIC=Path("docs/FLEXED_V8_RELEASE_METRICS.csv")
+TRANSFER_PROTOCOL="4b2014ad54b923b625d68882a5c7d3308b38e675fe9a0cc1f647cd210d2b0edf"
+TRANSFER_PUBLIC=Path("docs/FLEXED_V8_MIXED_METRICS.csv")
 
 
 def verify_protocol(groups,protocol):
@@ -559,6 +562,21 @@ def record(n,method,version="material-01"):
         relations.update(receipt_account(events,calls,quotes,work,cfg["policy"]))
     if cfg.get("schedule_released"):
         relations.update(released_account(events,work,grant,cfg["policy"]))
+    if cfg.get("certify_implicit"):
+        alts=[r for r in events if r["event"]=="certified-alternative"]
+        if (len(alts)>1 or alts and ("after_survey" in work or not grant or
+            any(not a["proof"]["ok"] or a["rejected"]["ok"] or a["branches"]!=15 or
+                sorted(a["original"])!=sorted(a["order"]) or a["admissible"]<1 or
+                any(e["event"]=="receipt" and e["accepted"] and e["t"]<a["t"] for e in events)
+                for a in alts))):
+            raise ValueError("An unissued preference or identified scope was changed")
+        decisions=[e for e in events if e.get("stage")=="released-order" and e.get("projected")]
+        changes=[e for e in decisions if e["selected"]=="reorder"]
+        launches=[e for e in events if e["event"]=="advance"]
+        relations.update(implicit_certificates=len(alts),window_estimates=len(decisions),
+            window_orders=len(changes),window_launches=sum(any(e["step"]==r["step"]+1
+            and r["projected"]["origin"]==e["origin"] and r["projected"]["target"]==e["site"]
+            for e in launches) for r in changes))
     return dict(base,**first,**item,**relations,delegated=bool(grant.get("accepted")),
                 complete_except_transport=bool(completed),timeout_count=sum(
                     (c.get("error") or {}).get("code")=="timeout" for c in calls),
@@ -597,7 +615,7 @@ def public(file=PUBLIC,groups=GROUPS,version="material-01"):
                     or qty("provided_stations")>4 or qty("observed_at_offer")>8
                     or (r["method"]!="flexed" and (r["offer_status"] or qty("offer_call")))):
                 raise ValueError("Invalid ordinary handoff")
-        if version=="release-01" and (not 0<=qty("release_swaps")<=qty("release_reviews")
+        if version in ("release-01","transfer-02") and (not 0<=qty("release_swaps")<=qty("release_reviews")
                 or qty("release_reviews") and (r["method"]!="flexed" or qty("supplied_order")>0)):
             raise ValueError("Inconsistent release accounting")
         widths=list(map(int,r["question_widths"].split()))
@@ -658,6 +676,7 @@ def main():
     family.add_argument("--receipt",action="store_true")
     family.add_argument("--forecast",action="store_true")
     family.add_argument("--release",action="store_true")
+    family.add_argument("--transfer",action="store_true")
     parser.add_argument("--choices",type=Path,help="Compare decisions, actual launches and exact capture / read clocks")
     parser.add_argument("--clocks",type=Path,help="Audit local writes. Default covers the first two cohorts together")
     args=parser.parse_args()
@@ -673,9 +692,11 @@ def main():
         groups,signature,version,default=FORECAST_GROUPS,FORECAST_PROTOCOL,"forecast-01",FORECAST_PUBLIC
     if args.release:
         groups,signature,version,default=RELEASE_GROUPS,RELEASE_PROTOCOL,"release-01",RELEASE_PUBLIC
+    if args.transfer:
+        groups,signature,version,default=TRANSFER_GROUPS,TRANSFER_PROTOCOL,"transfer-02",TRANSFER_PUBLIC
     if args.choices:
         from csv import DictReader
-        if (not args.typed and not args.shared and not args.receipt and not args.forecast and not args.release) or args.clocks or args.table:
+        if (not args.typed and not args.shared and not args.receipt and not args.forecast and not args.release and not args.transfer) or args.clocks or args.table:
             parser.error("Select a write-clock cohort for --choices")
         build(groups,signature,version)
         entries=[event for n in groups for event in choices(n)]
@@ -690,7 +711,7 @@ def main():
         if args.relations or args.table:
             parser.error("Use --clocks FILE for historical clocks, with --typed for the write-gated version")
         verify_protocol(groups,signature)
-        if not args.typed and not args.shared and not args.receipt and not args.forecast and not args.release:
+        if not args.typed and not args.shared and not args.receipt and not args.forecast and not args.release and not args.transfer:
             verify_protocol(RELATION_GROUPS,RELATION_PROTOCOL)
             groups+=RELATION_GROUPS
         phases=[dict(transport(n,m),**submission_gate(n,m)) for n in groups for m in config(n)["order"]]

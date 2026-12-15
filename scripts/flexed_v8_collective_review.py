@@ -16,7 +16,7 @@ from research.flexed_v8.mobile import Ledger
 from research.flexed_v8.mobile_baselines import requested_views
 from research.flexed_v8.referee import read,lines
 from research.flexed_v8.attachments import shown_ids
-from scripts.flexed_v8_material_protocol import (BASE,ALL_GROUPS,RELEASE_GROUPS,trial,controls)
+from scripts.flexed_v8_material_protocol import (BASE,ALL_GROUPS,RELEASE_GROUPS,TRANSFER_GROUPS,trial,controls)
 from scripts.flexed_v8_mobile_analysis import clock_data
 from scripts.flexed_v8_same_material import verified_run,seconds
 from scripts.flexed_v8_cohort_report import save_table
@@ -141,14 +141,58 @@ def audit(n):
                 zero_service_s=round(g["elapsed_s"]-(end-start),6))
 
 
+def follow_up(n):
+    """Registry-only prospective audit. Never cache a model response."""
+    cfg=trial(n)
+    if not controls(cfg)["inspection"].collective:
+        raise ValueError("Only compare all-row cases")
+    base,calls=verified_run(cfg,"typefly")
+    receipts={e["call"]:e for e in lines(base/"scheduler.jsonl") if e["event"]=="receipt"}
+    opening=(calls[0].get("output") or {}).get("program") if calls else None
+    try:
+        commands=statements(opening,True) if isinstance(opening,str) else []
+    except ValueError:
+        commands=[]
+    repeats=sum(s==t and s.startswith("p(") for s,t in zip(commands,commands[1:]))
+    seen={}
+    blanks=duplicate=complete=different=0
+    widths=[]
+    for j,row in enumerate(calls,1):
+        ps=row["input"].get("question_photos",[])
+        if not ps or not all(x["view"].startswith("S") for x in ps):
+            continue
+        widths.append(len(ps))
+        accepted=receipts.get(j,{}).get("accepted",[])
+        if len(accepted)<len(ps):
+            blanks+=1
+        if len(ps)!=len(row["image_sha256"]):
+            raise ValueError("Question and photos differ")
+        for q,h in zip(ps,row["image_sha256"]):
+            key=(q["view"],q["field"],q["image_id"],h)
+            if key in seen:
+                duplicate+=1
+                complete+=int(seen[key])
+            elif any(k[:2]==key[:2] for k in seen):
+                different+=1
+            seen[key]=seen.get(key,False) or q["view"] in accepted
+    g=read(base.parent.parent/"grade.json")
+    return dict(group=n,strict=g["strict"],attempts=len(calls),parsed=bool(commands),survey_widths=" ".join(map(str,widths)),
+                duplicate_in_program=repeats,same_image_questions=duplicate,already_received=complete,
+                new_images=different,unresolved_survey_jobs=blanks,
+                local_checks=sum(e["event"]=="action" and e["op"]=="iv" for e in lines(base/"baseline.jsonl")))
+
+
 if __name__=="__main__":
     p=ArgumentParser()
     p.add_argument("file",type=Path)
     p.add_argument("--table",type=Path)
+    p.add_argument("--transfer",action="store_true")
     args=p.parse_args()
-    rows=[audit(n) for n in ALL_GROUPS if n<=max(RELEASE_GROUPS)
-          and (BASE/trial(n)["id"]/"typefly/digests.json").exists()
-          and controls(trial(n))["inspection"].collective]
+    cases=(TRANSFER_GROUPS if args.transfer else
+           tuple(n for n in ALL_GROUPS if n<=max(RELEASE_GROUPS)
+                 and (BASE/trial(n)["id"]/"typefly/digests.json").exists()))
+    evaluate=follow_up if args.transfer else audit
+    rows=[evaluate(n) for n in cases if controls(trial(n))["inspection"].collective]
     write(args.file,rows)
     if args.table:
         save_table(args.table,rows)

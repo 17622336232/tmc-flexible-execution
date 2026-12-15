@@ -1,0 +1,2 @@
+group,step,from_site,towards,issued,prior_scope,motion_s,overlap_motion_s,photo,photo_minus_verdict_s,attachments,first_send_minus_verdict_s,adopted,strict,strict_use
+71,5,S4,D4,True,both-open,3.607968,3.013252,False,,0,,False,True,False

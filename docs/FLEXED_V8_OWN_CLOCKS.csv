@@ -1,0 +1,37 @@
+group,scope,sim_service,sim_write,bank,status,elapsed,extra,wait,motion,calls,local,forward,used,checked_edges,max_drift
+62,history,,,deployed,controlled,48.102164,0.0,13.7408,31.870652,7,1,4,,0,0.0
+62,history,,,wider,controlled,48.102164,0.0,13.7408,31.870652,7,1,4,,0,0.0
+63,history,,,deployed,controlled,52.611773,0.0,18.019648,32.170411,6,1,3,,5,0.099697
+63,history,,,wider,controlled,49.384097,-3.227676,17.695813,29.463783,6,0,4,S4-D2,5,0.099697
+64,history,,,deployed,controlled,44.420281,0.0,9.966225,32.678366,5,1,3,,4,0.100896
+64,history,,,wider,controlled,43.940925,-0.479356,13.200711,28.964525,5,0,3,S4-H,4,0.100896
+65,history,,,deployed,controlled,74.368244,0.0,23.90321,48.012855,8,0,5,,0,0.0
+65,history,,,wider,controlled,74.368244,0.0,23.90321,48.012855,8,0,5,,0,0.0
+66,history,,,deployed,controlled,52.684163,0.0,18.171842,32.171515,6,1,3,,0,0.0
+66,history,,,wider,controlled,56.483726,3.799563,21.971406,32.171515,6,0,3,,0,0.0
+67,history,,,deployed,controlled,52.047526,0.0,17.460212,32.676579,6,0,3,,0,0.0
+67,history,,,wider,controlled,52.047526,0.0,17.460212,32.676579,6,0,3,,0,0.0
+68,history,,,deployed,controlled,51.383398,0.0,14.723358,34.177272,7,1,4,,0,0.0
+68,history,,,wider,controlled,51.383398,0.0,14.723358,34.177272,7,1,4,,0,0.0
+69,history,,,deployed,controlled,49.151752,0.0,14.55286,32.173368,6,1,3,,5,0.503351
+69,history,,,wider,controlled,44.744262,-4.40749,12.974426,29.568121,6,0,4,S4-D2,5,0.503351
+70,history,,,deployed,controlled,51.063365,0.0,17.328476,31.371802,6,0,3,,0,0.0
+70,history,,,wider,controlled,51.063365,0.0,17.328476,31.371802,6,0,3,,0,0.0
+71,history,,,deployed,controlled,43.492998,0.0,9.421639,32.174506,5,1,3,,4,0.100635
+71,history,,,wider,controlled,45.508322,2.015324,12.440005,31.171463,5,0,3,S4-H,4,0.100635
+72,history,,,deployed,controlled,51.226734,0.0,17.428059,31.268878,7,0,4,,4,0.200549
+72,history,,,wider,controlled,51.226734,0.0,17.428059,31.268878,7,0,4,,4,0.200549
+72,release,3.4,0.95,unchanged,controlled,56.0144,0.0,16.6,36.884603,7,0,4,S4-D1 D1-D2 D2-H,4,0.200549
+72,release,3.4,0.95,fixed-return,controlled,50.398675,-5.615725,16.6,31.268878,7,0,4,,4,0.200549
+72,release,3.4,0.95,online-rule,controlled,50.398675,-5.615725,16.6,31.268878,7,0,4,,4,0.200549
+72,release,5.6,1.55,unchanged,controlled,62.930841,0.0,23.516442,36.884603,7,0,4,S4-D1 D1-D2 D2-H,4,0.200549
+72,release,5.6,1.55,fixed-return,controlled,57.82047,-5.110371,24.021795,31.268878,7,0,4,,4,0.200549
+72,release,5.6,1.55,online-rule,controlled,57.82047,-5.110371,24.021795,31.268878,7,0,4,,4,0.200549
+72,release,9.25,2.3,unchanged,controlled,84.64984,0.0,45.235441,36.884603,7,0,4,S4-D1 D1-D2 D2-H,4,0.200549
+72,release,9.25,2.3,fixed-return,controlled,79.61024,-5.0396,45.811565,31.268878,7,0,4,,4,0.200549
+72,release,9.25,2.3,online-rule,controlled,79.61024,-5.0396,45.811565,31.268878,7,0,4,,4,0.200549
+72,release,5.0,5.0,unchanged,controlled,75.4144,0.0,36.0,36.884603,7,0,0,S4-D1 D1-D2 D2-H,4,0.200549
+72,release,5.0,5.0,fixed-return,controlled,69.798675,-5.615725,36.0,31.268878,7,0,0,,4,0.200549
+72,release,5.0,5.0,online-rule,controlled,69.798675,-5.615725,36.0,31.268878,7,0,0,,4,0.200549
+73,history,,,deployed,no-opening-offer,,,,,,,,,,
+73,history,,,wider,no-opening-offer,,,,,,,,,,
