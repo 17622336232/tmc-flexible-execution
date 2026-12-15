@@ -1,0 +1,259 @@
+"""Exercise the same optional read rule on complete and existential tasks."""
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic,sleep
+from types import SimpleNamespace
+from unittest import TestCase,skipUnless
+from unittest.mock import patch
+
+from experiments.flexible_execution.timeline import Timeline
+from research.flexed_v8 import mobile_execution as control
+from research.flexed_v8.commission_referee import reference,item
+from research.flexed_v8.inspection import stations
+from research.flexed_v8.mobile import Costs,State,Ledger
+from research.flexed_v8.commission import update,reader_shape
+from research.flexed_v8.decision_clocks import adjust
+from research.flexed_v8.survey_completion import whole
+from research.flexed_v8.intent import Intention
+from research.flexed_v8.referee import read,lines
+from research.flexed_v8.target_scope import target_records
+from scripts.flexed_v8_row import public_controls,fixture
+from test_flexed_v8_cross import SITES,Flight,field
+from test_flexed_v8_mobile import MAP,PYTHON,REFERENCE
+from test_flexed_v8_target import Search,clocks,setup
+
+CASES=[read("config/flexed_v8_cross_%d.json"%i) for i in (14,15)]
+
+
+def measured():
+    prior=clocks()
+    prior["commissioned"]=[dict(role="S",status="complete",block=str(i),n=1,duration=t)
+                           for i,t in enumerate((4.,4.1,4.9,5.))]
+    return prior
+
+
+class CameraActor(Search):
+    def __init__(self,method,cfg,hit,mode,damage=None):
+        sensor=public_controls(cfg)["inspection"]
+        devices=setup(cfg,hit) if sensor.single_target else [
+            dict(identity=n,blocked=i%2==0,approach_obstructions=["box"] if i%2==0 else [])
+            for i,n in enumerate(reversed(sensor.registry))]
+        for d in devices:
+            d["order_count"]=999  # Must not replace the public user order.
+        super().__init__(method,cfg,devices,False,True)
+        self.mode=mode
+        self.damage=damage
+        self.roles=[]
+
+    def request(self,prompt,data,images):
+        if self.calls==0:
+            if self.method=="flexed":
+                assert "on_read" in prompt
+                result=super().request(prompt,data,images)
+                result["work"].update(on_read=self.mode,on_survey="cancel")
+                return result
+            assert "on_read" not in prompt
+            if self.schema.single_target or self.method=="original":
+                return super().request(prompt,data,images)
+            self.calls+=1
+            if self.method=="typefly":
+                code=''.join("i('%s');"%k for k in SITES)+"g('H');s();"
+                self.preview_queue.put('{"program":"'+code+'"}')
+                sleep(.03)
+                return dict(program=code)
+            nodes="".join("<Inspect name='%s'/>"%k for k in SITES)
+            return dict(xml="<root BTCPP_format='4'><BehaviorTree ID='MainTree'><Sequence>"+nodes+
+                      "<Goto name='H'/><Submit/></Sequence></BehaviorTree></root>")
+        self.calls+=1
+        if self.calls>10:
+            raise AssertionError("Unclosed task")
+        if self.dispatch_signal:
+            self.dispatch_signal.set()
+            sleep(.035)
+        at=data["geometry"]["station"]
+        if at=="H":
+            return dict(action=dict(type="submit"),report=dict(outcome="accepted",records=[
+                   r for r in data["records"] if not self.schema.single_target or r["facts"]["reading"]["selected"]]))
+        short=bool(data.get("question_photos"))
+        self.roles.append("read" if short else "ordinary")
+        if short:
+            assert not data["recent_images"] and len(data["view_history"])==1
+            assert not data["records"] and not data["memory"]
+        if short and self.method=="flexed":
+            assert len(images)==len(data["question_photos"])==1 and not data["recent_images"]
+            assert not data["records"] and not data["memory"]
+            if isinstance(self.damage,dict) and self.calls==2:
+                return self.damage
+        tasks=data.get("question_photos") or data.get("pending_surveys") or [
+                   dict(station=at,image_id=data["current_image_id"])]
+        if data.get("pending_recheck"):
+            assert data["pending_recheck"]["image_id"] in [v["image_id"] for v in data["recent_images"]]
+            tasks=[data["pending_recheck"]]+tasks
+        rows=[]
+        for t in tasks:
+            k=t.get("station") or t["view"]
+            d=self.devices[int(k[1:])-1]
+            name=d["identity"]
+            if self.schema.single_target:
+                v=dict(asset_id=name,selected=name==self.schema.target)
+                if v["selected"]:
+                    v.update(box_count=d["box_count"],order_count=dict(self.schema.orders)[name])
+            else:
+                v=dict(asset_id=name,selected=d["blocked"],blocked=d["blocked"])
+            rows.append(dict(field(self.schema,k,v,t["image_id"]),object_id=name))
+        if short:
+            if self.damage==at:
+                v=rows[0]["facts"]["reading"]
+                v["selected"]=not v["selected"]
+            return dict(records=rows)
+        hit=self.schema.single_target and any(r["facts"]["reading"]["selected"] for r in rows)
+        goal="H" if hit or at=="S4" else SITES[int(at[1:])]
+        return dict(records=rows,action=dict(type="move",goal=goal))
+
+
+def exercise(cfg,method,hit=2,mode="follow",damage=None):
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        settings=public_controls(cfg)
+        flight=Flight(root/"raw")
+        flight.goals=dict(stations(cfg["transfer"]["scene"],4),H=MAP["H"])
+        flight.visited={}
+        robot=control.RowRobot(flight,measured(),settings,root)
+        actor=CameraActor(method,cfg,hit,mode,damage)
+        with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
+            report,_=control.run(robot,cfg["instruction"],root,lambda *args,**kw:None,cfg["deadline"],
+                 model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=settings,started=monotonic())
+        rows=target_records(robot.ledger,report["records"])
+        assert report["outcome"]=="accepted" and robot.ledger.permits("H")
+        assert not robot.ledger.conflict and not robot.ledger.violations
+        truth=reference(cfg,actor.devices)
+        assert len(rows)==len(truth)
+        for row in rows:
+            pic=row["evidence_image_id"]
+            links={pic:dict(key=read(root/(pic+".json"))["key"],valid=True)}
+            k,v,_=item(row,SITES,cfg["transfer"]["family"],linked=links)
+            assert truth.pop(k)==v
+        return actor.roles,flight.route,lines(root/"scheduler.jsonl")
+
+
+class Commission(TestCase):
+    def test_scope_and_provenance(self):
+        for cfg in CASES:
+            self.assertIsNone(fixture(cfg))
+            t=public_controls(cfg)["inspection"]
+            self.assertEqual(t.single_target,cfg is CASES[1])
+            self.assertFalse({"seed","family","order","id","truth"}&set(public_controls(cfg)))
+            invalid=deepcopy(cfg)
+            invalid["transfer"]["public_names"].reverse()
+            with self.assertRaises(ValueError):
+                fixture(invalid)
+            invalid=deepcopy(cfg)
+            invalid["transfer"]["scope"]="all" if t.single_target else "one"
+            with self.assertRaises(ValueError):
+                fixture(invalid)
+        t=public_controls(CASES[1])["inspection"]
+        r=dict(asset_id=t.target,selected=True,box_count=1,order_count=dict(t.orders)[t.target])
+        a=field(t,"S2",r,"pic")
+        self.assertTrue(t.fields(a,SITES))
+        for bad in (dict(r,order_count=999),dict(r,box_count=True),dict(r,selected=False),dict(r,asset_id="BAY-01")):
+            self.assertFalse(t.fields(field(t,"S2",bad,"pic"),SITES))
+        for links in ({},{"pic":dict(key="S3",valid=True)},{"pic":dict(key="S2",valid=False)}):
+            self.assertIsNone(item(a,SITES,"locate_order",linked=links))
+
+    def test_grant_requires_real_first_action_and_can_be_revoked(self):
+        t=public_controls(CASES[0])["inspection"]
+        robot=SimpleNamespace(ledger=Ledger(SITES,"live",schema=t),intent=Intention(),
+              scene={"catalog":{"scene_conditions":dict(dynamic=False)}},log=lambda *a,**k:None)
+        work=dict(sweep=list(SITES),finish="H",detail_if="none",on_read="follow",
+                  on_finish="return_verified",on_survey="group")
+        command=dict(work=work,action=dict(type="move",goal="S1"))
+        for r in (dict(command,work=None),dict(command,work=dict(work,on_read="bad")),
+                  dict(command,work=dict(work,on_finish="cancel")),dict(command,records=[{}]),
+                  dict(command,action=dict(type="move",goal="S1",immediate=True))):
+            update(robot,r,"S1",first=True)
+            self.assertFalse(robot.camera_order)
+        update(robot,command,"S2",first=True)
+        self.assertFalse(robot.camera_order)
+        robot.intent=update(robot,command,"S1",first=True)
+        self.assertEqual(robot.camera_order,SITES)
+        robot.intent=update(robot,dict(work=None),"S1",first=False)
+        self.assertFalse(robot.camera_order or robot.intent.order)
+        self.assertFalse(reader_shape(dict(records=[dict(evidence_image_id="old")]),"now"))
+        self.assertFalse(reader_shape(dict(records=[dict(evidence_image_id="now")],work=work),"now"))
+
+    def test_alternative_clock_only_after_explicit_permission(self):
+        for cfg in CASES:
+            o=dict(cfg["policy"],single_target=cfg is CASES[1],single_pass_camera=True,unknown_position=True)
+            c=Costs(dict(stations(cfg["transfer"]["scene"],4),H=MAP["H"]),measured())
+            s=State(SITES,{},"S1",0.,680.,12,2,220.,verified_finish=True,collective_tails=((),))
+            grant=Intention(order=SITES,on_finish=True,on_survey=True)
+            start=whole(s,c,o,grant,"flexed")
+            usual=adjust(start,s,c,o)
+            delegated=adjust(start,s,c,dict(o,commissioned=True))
+            self.assertEqual(usual["proof"],delegated["proof"])
+            self.assertEqual(usual["selected"],"single" if o["single_target"] else "combine")
+            self.assertEqual(delegated["selected"],"single")
+            self.assertLess(delegated["delegated_single_s"],delegated["ordinary_single_s"])
+            c.prior["commissioned"][1]["status"]="timeout"
+            self.assertEqual(adjust(start,s,c,dict(o,commissioned=True))["why"],"missing-role-support")
+
+    def test_delegate_or_decline(self):
+        for cfg in CASES:
+            for hit in ((1,2,3,4) if cfg is CASES[1] else (4,)):
+                for mode in ("follow","cancel"):
+                    roles,route,log=exercise(cfg,"flexed",hit,mode)
+                    self.assertEqual(roles,["read" if mode=="follow" else "ordinary"]*hit)
+                    actions=[e for e in log if e["event"]=="commissioned-action"]
+                    self.assertEqual(len(actions),hit if mode=="follow" else 0)
+                    if actions:
+                        self.assertEqual([e["goal"] for e in actions],[*SITES[1:hit],"H"])
+                    self.assertEqual(route[-1],"H")
+
+    def test_conflicting_public_selection_never_closes_coverage(self):
+        cfg=CASES[0]
+        t=public_controls(cfg)["inspection"]
+        for at in ("S1","S4"):
+            for flag in (True,False):
+                r=dict(asset_id="CP-01",blocked=flag,selected=not flag)
+                row=field(t,at,r,"pic")
+                self.assertFalse(t.fields(row,SITES))
+                self.assertIsNone(item(row,SITES,"blocked_exit",linked={"pic":dict(key=at,valid=True)}))
+            roles,route,log=exercise(cfg,"flexed",damage=at)
+            self.assertTrue(any(e["event"]=="read-control-returned" for e in log))
+            self.assertFalse(any(e["event"]=="commissioned-action" and e["site"]==at for e in log))
+            self.assertEqual(roles[-1],"ordinary")
+            self.assertEqual(route[-1],"H")
+
+    def test_abstention_or_revocation_is_not_a_negative(self):
+        for cfg in CASES:
+            for damage in (dict(records=[]),dict(records=[],work=None),
+                           dict(records=[],action={"type":"move","goal":"H"})):
+                roles,route,log=exercise(cfg,"flexed",damage=damage)
+                self.assertEqual(roles[0],"read")
+                self.assertTrue(roles[1:] and set(roles[1:])=={"ordinary"})
+                self.assertFalse(any(e["event"]=="commissioned-action" for e in log))
+                self.assertTrue(any(e["event"]=="read-control-returned" for e in log))
+                if cfg is CASES[0]:
+                    self.assertEqual([e["previous"] for e in log if e["event"]=="read-control-recheck"],["S1"])
+                self.assertEqual(route[-1],"H")
+
+    def test_public_scope_for_other_controllers(self):
+        from experiments.flexible_execution.adapters.original_controller import upstream
+        try:
+            upstream()
+        except FileNotFoundError:
+            self.skipTest("Pinned original absent")
+        for cfg in CASES:
+            roles,_,_=exercise(cfg,"original")
+            self.assertEqual(roles,["ordinary"]*(2 if cfg is CASES[1] else 4))
+
+    @skipUnless((REFERENCE/"minispec").exists() and PYTHON.exists(),"Pinned TypeFly absent")
+    def test_typefly(self):
+        for cfg,n in zip(CASES,(4,2)):
+            self.assertEqual(exercise(cfg,"typefly")[0],["read"]*n)
+
+    @skipUnless((REFERENCE/"SRDrone").exists(),"Pinned SRDrone absent")
+    def test_srdrone(self):
+        for cfg,n in zip(CASES,(4,2)):
+            self.assertEqual(exercise(cfg,"srdrone")[0],["read"]*n)

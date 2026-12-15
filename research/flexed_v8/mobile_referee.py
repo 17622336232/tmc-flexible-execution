@@ -166,7 +166,13 @@ def score(folder,cfg):
     transfer=cfg.get("transfer")
     named=(transfer or {}).get("scope")=="one"
     bind_name=named and transfer.get("reference")=="from_photo"
-    if named:
+    if "read_clock_sha256" in cfg:
+        from .commission_referee import reference,item as named_item
+        required=reference(cfg,devices)
+        bind_name=True
+        is_release=lambda value:False
+        second=None
+    elif named:
         from .target_referee import named_reference,named_item
         required=named_reference(cfg,devices)
         parse=lambda row,sites:named_item(row,sites,transfer["family"])

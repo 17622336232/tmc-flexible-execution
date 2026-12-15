@@ -68,7 +68,10 @@ def choose_pending(s,target,costs,opt,proof):
             or s.age<0 or s.age>=opt["service_bound"]):
         return no
     rows=[]
-    for i,v in enumerate(costs.prior.get("mobile",())):
+    # A commissioned one-image response is a different service role.
+    # Never borrow normal multi-image decision samples for its price.
+    role="commissioned" if opt.get("commissioned") and s.images==1 else "mobile"
+    for i,v in enumerate(costs.prior.get(role,())):
         if v["role"]!="S" or v["n"]!=s.images:
             continue
         if (v["status"] not in ("complete","timeout","network_error")

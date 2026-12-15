@@ -69,6 +69,23 @@ def adjust(priced,s,prices,options):
         if abs(sum(legs)+3*shutter-priced["motion_and_spares_s"])>1.e-6:
             raise ValueError("Cannot change the physical projection during a decision")
         single=envelope(blocks["blocks"],legs)
+        reads=()
+        if options.get("commissioned"):
+            # A conditional plan can delegate single-image reads. Compare a
+            # deferred group also against the cheaper, authorized single reads.
+            from itertools import permutations
+            rows=prices.prior.get("commissioned",())
+            if (len(rows)!=4 or len(rows)<minimum
+                    or any(v.get("n")!=1 or v.get("role")!="S" or v.get("status")!="complete"
+                           or type(v.get("duration")) not in (int,float)
+                           or not 0<v["duration"]<=options["service_bound"] for v in rows)
+                    or len({v.get("block") for v in rows if v.get("block")})!=len(rows)):
+                out.update(why="missing-role-support",compute_s=priced["compute_s"]+perf_counter()-start)
+                return out
+            reads=tuple(v["duration"] for v in rows)
+            price=min(cost(p,legs) for p in permutations(reads))
+            out.update(ordinary_single_s=single,delegated_single_s=price)
+            single=min(single,price)
         group=max([priced["measured_upper_s"]]+[r["seconds"] for r in blocks["paired"]])
         gross=single-priced["motion_and_spares_s"]-options["compute_ms"]/1000.
         saving=gross-group
@@ -82,6 +99,9 @@ def adjust(priced,s,prices,options):
             # carried the target. A one-at-a-time search may go straight home.
             unknown=bool(options.get("unknown_position"))
             stop=min(stopping_costs(s.order,blocks["blocks"],legs,home,unknown=unknown))
+            if reads:
+                # The first picture might already answer the question.
+                stop=min(stop,min(reads)+home[0])
             out.update(all_sites_price=dict(selected="combine" if yes else "single",gain_s=saving),
                        return_s=home,earliest_stop_reference_s=stop,
                        remaining_positions=len(home),uncertain_order=("all possible stops" if unknown else "uniform public permutation"))

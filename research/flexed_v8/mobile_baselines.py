@@ -60,6 +60,10 @@ def requested_views(arg):
     return list(dict.fromkeys(k.strip() for k in text.split("|")))
 
 
+def read_instruction(schema):
+    return "只用 question_photos 及所附图片回答，返回一个 JSON。"+schema.query()
+
+
 class MobileSkills(Skills):
     def __init__(self,robot,task,root,model,trace,started):
         self.robot,self.task,self.root,self.model,self.trace=robot,task,root,model,trace
@@ -136,6 +140,12 @@ class MobileSkills(Skills):
         if requested:
             data["question_photos"]=[dict(view=k,object_id=shell(k),field=field(k),
                                   image_id=latest[k][0]["image_id"]) for k in requested]
+        if (getattr(self.contract.schema,"local_reader",False) and requested
+                and len(sources)==1 and photos[0]["view"]==self.view()
+                and photos[0]["image_id"]==data["view_history"][-1]["image_id"]):
+            from .commission import Camera,single_view
+            if isinstance(self.contract.schema,Camera):
+                data=single_view(data,self.view())
         return data,[observation_attachment(r["image_id"],b,current=i==len(sources)-1 and r["view"]==self.view())
                      for i,(r,b) in enumerate(sources)]
 
@@ -146,7 +156,7 @@ class MobileSkills(Skills):
         schema=getattr(self.robot,"inspection",None)
         if schema:
             if prompt==READ_ROW:
-                prompt="只用 question_photos 及所附图片回答，返回一个 JSON。"+schema.query()
+                prompt=read_instruction(schema)
             if getattr(schema,"survey_only",False):
                 return super().request(schema.paper_prompt(prompt,TYPE_ROW),parameters,attachments)
             if prompt==TYPE_ROW:

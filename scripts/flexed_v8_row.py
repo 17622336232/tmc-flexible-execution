@@ -201,6 +201,24 @@ def fixture(cfg):
     if "transfer" in cfg or re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]):
         from research.flexed_v8.inspection import Inspection
         t=cfg["transfer"]
+        if "read_clock_sha256" in cfg or cfg["id"] in ("row-cross14","row-cross15"):
+            from scripts.flexed_v8_commission_history import EXPORT
+            profile={"row-cross14":("campus","blocked_exit","CP-","all",("blocked",),()),
+                     "row-cross15":("warehouse","locate_order","BAY-","one",("box_count","order_count"),(1,4,2,3))}
+            scene,family,prefix,scope,fields,counts=profile[cfg["id"]]
+            sensor=public_controls(cfg)["inspection"]
+            names=tuple(prefix+"%02d"%n for n in range(1,5))
+            if (t.get("mode")!="survey" or t["scene"]!=scene or t["family"]!=family or t["scope"]!=scope
+                    or t.get("explicit_choice") is not True or cfg["count"]!=4 or x is not None
+                    or sensor.registry!=names or fields!=sensor.properties or sensor.orders!=tuple(zip(names,counts))
+                    or sensor.report_if_true!=("blocked" if scope=="all" else None)
+                    or set(t)!={"mode","scene","family","scope","properties","subject","public_names",
+                                "explicit_choice","reference"}|({"provided_counts"} if counts else {"report_if_true"})
+                    or "decision_clock_sha256" not in cfg or "whole_clock_sha256" in cfg
+                    or cfg["read_clock_sha256"]!=EXPORT or cfg["study"]!="development"
+                    or sorted(cfg["order"])!=["flexed","original","srdrone","typefly"]):
+                raise ValueError("Unexpected public camera evaluation")
+            return None
         if t.get("scope")=="one":
             profile={"row-cross10":("campus","locate_access","CP-",("blocked",)),
                      "row-cross11":("warehouse","locate_boxes","BAY-",("box_count","color"))}
@@ -264,6 +282,11 @@ def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
+        if "read_clock_sha256" in cfg:
+            from research.flexed_v8.commission import Camera
+            return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
+                        inspection=Camera.from_task(cfg["transfer"],cfg["instruction"]),
+                        explicit_choice=True,read_access=True)
         if cfg["transfer"].get("scope")=="one":
             from research.flexed_v8.target_scope import TargetSurvey
             controls=dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
@@ -346,6 +369,10 @@ def registration(path,cfg):
                 raise ValueError("Clock source overlap or change")
             public_controls(cfg)
             package.extend([times/"clocks.json",times/"lineage.json",Path("scripts/flexed_v8_decision_clocks.py")])
+        if "read_clock_sha256" in cfg:
+            from scripts.flexed_v8_commission_history import checked,inputs
+            checked()
+            package.extend(inputs())
         if "whole_clock_sha256" in cfg:
             from scripts.flexed_v8_cross_photos import ROOT, support
             clocks=ROOT/"clock-only.json"
@@ -380,6 +407,11 @@ def controller_run(folder,reg,method):
         if digest(clocks)!=cfg["decision_clock_sha256"] or digest(clocks)!=reg["files"][str(clocks)]:
             raise ValueError("Changed decision role history")
         history=dict(history,decision_clocks=read(clocks))
+    if "read_clock_sha256" in cfg:
+        from scripts.flexed_v8_commission_history import checked,inputs
+        if any(digest(p)!=reg["files"][str(p)] for p in inputs()):
+            raise ValueError("Changed one-picture services")
+        history=dict(history,commissioned=checked())
     if "whole_clock_sha256" in cfg:
         support_path=BASE/"cross-reading-01/clock-only.json"
         if digest(support_path)!=cfg["whole_clock_sha256"]:

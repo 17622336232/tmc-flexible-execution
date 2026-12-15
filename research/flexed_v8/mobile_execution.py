@@ -39,6 +39,8 @@ class RowRobot:
         self.epoch=flight.epoch
         self.inspection=settings.get("inspection")
         self.choice_mode=False
+        self.camera_order=()
+        self.read_access=False
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
         self.presented=set()
@@ -165,9 +167,17 @@ class RowRobot:
             self.last_return=dict(step=model.calls,at=data.get("geometry",{}).get("station"),
                 id=data.get("current_image_id"),type=a.get("type"),to=self.resolve(a.get("goal")),
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
-            added=self.ledger.accept(result,shown,now) if now<self._end and self.fresh() else []
+            accept=now<self._end and self.fresh()
+            if self.read_access and data.get("question_photos"):
+                from .commission import reader_shape
+                accept=accept and reader_shape(result,data["current_image_id"])
+            added=self.ledger.accept(result,shown,now) if accept else []
             if self.update_work and now<self._end and self.fresh():
-                if self.choice_mode:
+                if self.read_access:
+                    from .commission import update
+                    self.intent=update(self,result,self.last_return.get("to") if self.last_return else None,
+                                       first=model.calls==1)
+                elif self.choice_mode:
                     from .choice import permission
                     self.intent=permission(result,self.ledger.sites,
                           self.last_return.get("to") if self.last_return else None,
@@ -231,6 +241,12 @@ class Loop:
             if not getattr(robot.inspection,"survey_only",False):
                 raise ValueError("Explicit survey choice requires a one-pass camera")
             robot.choice_mode=True
+        if settings.get("read_access"):
+            from .commission import Camera
+            if not robot.choice_mode or not isinstance(robot.inspection,Camera):
+                raise ValueError("No authorized single-view contract")
+            robot.read_access=True
+            self.options["unknown_position"]=True
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
         self.model=None
         self.pair=None
@@ -438,7 +454,9 @@ class Loop:
                 decision=whole(state,self.robot.costs,self.options,self.robot.intent,self.policy_method)
                 if one_pass and self.policy_method=="flexed" and "decision_clocks" in self.robot.costs.prior:
                     from .decision_clocks import adjust
-                    decision=adjust(decision,state,self.robot.costs,self.options)
+                    price_options=(dict(self.options,commissioned=True)
+                                   if getattr(self.robot,"camera_order",()) else self.options)
+                    decision=adjust(decision,state,self.robot.costs,price_options)
                 if decision["selected"]=="combine":
                     choice=decision
                 else:
@@ -886,6 +904,12 @@ class Loop:
         if getattr(self.robot,"choice_mode",False) and step==1:
             from .choice import offer_prompt
             prompt=offer_prompt(prompt,self.ledger.schema,first=True)
+            if getattr(self.robot,"read_access",False):
+                from .commission import offer as optional_read
+                prompt=optional_read(prompt,self.ledger.schema)
+        if getattr(self.robot,"read_retry",None):
+            from .commission import restore
+            prompt,data,images=restore(self.robot,prompt,data,images)
         # The current evidence is frozen before making any motion decision.
         if self.recovery_due in self.ledger.facts:
             self.recovery_due=None
@@ -895,8 +919,19 @@ class Loop:
                   and not (self.options["single_target"] and self.ledger.permits("H"))
                   and not self.ledger.violations and self.robot.fresh()
                   and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
+        program=None
+        if (getattr(self.robot,"read_access",False) and not paired and not self.repair_front and not attached
+                and not self.recovery_due and not self.ids.active and not self.ids.debt):
+            from .commission import prepare
+            program=prepare(self,data,images,step)
+            if program:
+                self.robot.log("commissioned-read",step=step,at=at,image=program["image"])
         def ask():
             with trace.measure("model_request",step,image_id=data["current_image_id"]):
+                if program:
+                    from .commission import follow
+                    response=model.request(*program["request"])
+                    return follow(self.robot,program,response)
                 return model.request(prompt,data,images)
         if self.repair_front or attached and self.options.get("guarded_pair_leg"):
             # Both remaining IDs are already in this request. There is
@@ -946,7 +981,7 @@ class Loop:
                     if signal.is_set() and not f.done():
                         remaining=self.robot.execution_deadline_monotonic-monotonic()
                         state=State(offer,facts,at,monotonic()-signal.sent_at,remaining,
-                            model.request_budget.limit-model.calls,len(images),
+                            model.request_budget.limit-model.calls,1 if program else len(images),
                             self.robot.motion_limit-self.robot.flight.motion,
                             verified_finish=bool(self.options.get("standing_offer") and prior.on_finish),
                             local_detail=local_grant(self.options,prior),
@@ -985,7 +1020,8 @@ class Loop:
                                 selection=dict(at=at,selected="wait",why="ordinary-repair",compute_s=0.)
                             else:
                                 permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
-                                selection=select(state,self.robot.costs,self.options,self.policy_method,
+                                price_options=dict(self.options,commissioned=True) if program else self.options
+                                selection=select(state,self.robot.costs,price_options,self.policy_method,
                                                  can_defer=permission)
                         if self.protected and not paired and not rescue and at.startswith("D"):
                             from .released_order import protect
