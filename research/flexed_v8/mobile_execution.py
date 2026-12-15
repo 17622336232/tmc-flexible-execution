@@ -254,6 +254,7 @@ class Loop:
                 raise ValueError("No authorized single-view contract")
             robot.read_access=True
             self.options["unknown_position"]=True
+            self.options["match_field_demand"]=True
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
         self.model=None
         self.pair=None

@@ -70,8 +70,14 @@ def choose_pending(s,target,costs,opt,proof):
     rows=[]
     # A commissioned one-image response is a different service role.
     # Never borrow normal multi-image decision samples for its price.
-    role="commissioned" if opt.get("commissioned") and s.images==1 else "mobile"
-    for i,v in enumerate(costs.prior.get(role,())):
+    if opt.get("commissioned"):
+        from .decision_clocks import camera_samples
+        if s.images!=1:
+            return no
+        observed=camera_samples(costs.prior,opt)
+    else:
+        observed=costs.prior.get("mobile",())
+    for i,v in enumerate(observed):
         if v["role"]!="S" or v["n"]!=s.images:
             continue
         if (v["status"] not in ("complete","timeout","network_error")

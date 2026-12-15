@@ -197,6 +197,138 @@ def search_path(row,grade,jobs,body,started):
                 home_start_s=home-started,home_and_report_s=started+row["elapsed_s"]-home)
 
 
+def first_price(key):
+    """Pair the logged and revised clocks BEFORE the first camera choice.
+
+    Reconstruct the first state from the initial reply and already completed
+    physical actions only. Neither prospective reading is an input.
+    """
+    from types import SimpleNamespace
+    from research.flexed_v8.commission import update
+    from research.flexed_v8.intent import Intention
+    from research.flexed_v8.mobile import State,Costs,resolve_station
+    from research.flexed_v8.survey_completion import whole
+    from research.flexed_v8.decision_clocks import adjust
+    from scripts.flexed_v8_row import public_controls
+    if key not in ("row-cross14","row-cross15","row-cross16","row-cross17"):
+        raise ValueError("Unregistered decision")
+    folder=BASE/key/"flexed"
+    reg=read(folder.parent/"registration.json")
+    cfg=reg["config"]
+    if cfg["id"]!=key or cfg["study"]!="development":
+        raise ValueError("Wrong task")
+    def previous(path):
+        if digest(path)!=reg["files"].get(str(path)):
+            raise ValueError("Unregistered history")
+        return read(path)
+    prior=dict(previous(Path(cfg["history"])),leg_span=cfg["policy"]["leg_span"],
+               whole_surveys=previous(BASE/"cross-survey-calibration-01/clocks.json"),
+               commissioned=previous(BASE/"cross-role-01/costs.json")["mobile"],
+               decision_clocks=previous(BASE/"survey-decision-clocks-01/clocks.json"))
+    with (folder/"private/robot/model_calls.jsonl").open() as f:
+        first=json.loads(next(f))
+    conditions=first["input"]["scene_conditions"]
+    goals=conditions["service_poses"]
+    sites=tuple(k for k in goals if k.startswith("S"))
+    ledger=Ledger(sites,conditions["state_version"],schema=public_controls(cfg)["inspection"])
+    reply=first["output"]
+    robot=SimpleNamespace(intent=Intention(),ledger=ledger,scene=dict(catalog=dict(scene_conditions=conditions)),
+                          log=lambda *args,**kw:None)
+    site=resolve_station(reply["action"]["goal"],goals)
+    grant=update(robot,reply,site,first=True)
+    if not grant.order or grant.order[0]!=site or not grant.on_finish:
+        raise ValueError("No comparable real first turn")
+    costs=Costs(goals,prior)
+    legs=[]
+    begun=None
+    departed=None
+    with (folder/"private/flight/flight.jsonl").open() as f:
+        for raw in f:
+            event=json.loads(raw)
+            mode=event["event"]
+            if mode=="start":
+                begun=event["t"]
+            if mode in ("move_start","camera_start"):
+                departed=event["t"]
+            if mode in ("move_end","camera_end"):
+                k=event["key"]
+                seconds=event["t"]-departed
+                if mode=="move_end":
+                    if k!=site or first["return_monotonic_seconds"]>departed:
+                        raise ValueError("Not the original arrival")
+                    legs.append(seconds)
+                    costs.update("H",k,seconds)
+                else:
+                    costs.update(k,k,0.,photo=seconds)
+                    if k==site:
+                        break
+    if len(legs)!=1 or mode!="camera_end" or k!=site:
+        raise ValueError("No complete first observation")
+    option=dict(cfg["policy"],single_pass_camera=True,single_target=ledger.schema.single_target,
+                unknown_position=True,commissioned=bool(robot.camera_order))
+    state=State(grant.order,{},site,0.,cfg["deadline"]-(event["t"]-begun),cfg["per_arm"]-1,3,
+                cfg["motion_budget"]-sum(legs),verified_finish=True,collective_tails=((),))
+    base=whole(state,costs,option,grant,"flexed")
+    def price(matched):
+        x=adjust(base,state,costs,dict(option,match_field_demand=matched))
+        if x["why"]=="calculation-limit":
+            raise ValueError("Timing replay under CPU contention")
+        return {k:x[k] for k in ("selected","why","delegated_single_s","single_reference_s","motion_and_spares_s",
+                                 "ordinary_single_s","measured_upper_s","gain_s","latest_profitable_group_s",
+                                 "camera_history") if k in x}
+    before,after=price(False),price(True)
+    actual=next(r.get("decision",r) for r in lines(folder/"private/robot/scheduler.jsonl")
+                if r["event"] in ("whole-declined","survey-choice"))
+    for field in ("why","selected","gain_s","motion_and_spares_s","measured_upper_s","latest_profitable_group_s"):
+        if (field in actual)!=(field in before):
+            raise ValueError("Missing historical price")
+        if field in actual and actual[field]!=before[field] and not (
+                type(actual[field]) is float and abs(actual[field]-before[field])<.0001):
+            raise ValueError("First price changed at "+field)
+    audit(folder,cfg)
+    return dict(group=key,read=bool(robot.camera_order),combine=grant.on_survey,
+                proof_ok=base["proof"]["ok"],registered=before,matched=after)
+
+
+def duration_transfer():
+    """Retrospective check across every previous natural all-site layout.
+
+    Four requests are needed for a measured total. Never complete a broken
+    block by copying or predicting its remaining service times. No location
+    is selected for its score. Both tables are earlier calibration records.
+    """
+    from research.flexed_v8.decision_clocks import camera_samples
+    from scripts.flexed_v8_commission_history import checked
+    from scripts.flexed_v8_survey_calibration import support,ROOT
+    history=dict(commissioned=checked(),whole_surveys=support())
+    if history["whole_surveys"]!=read(ROOT/"clocks.json"):
+        raise ValueError("Unverified costs")
+    predicted={name:sum(r["duration"] for r in camera_samples(history,dict(match_field_demand=flag,
+                   single_target=False,service_bound=48.))) for name,flag in (("former",False),("matched",True))}
+    blocks=[]
+    for i in (*range(1,11),12,13,14,15,16,17):
+        d=BASE/f"row-cross{i:02d}"
+        cfg=read(d/"registration.json")["config"]
+        if cfg["transfer"].get("mode")!="survey" or cfg["transfer"].get("scope")=="one":
+            continue
+        for method in cfg["order"]:
+            ep=d/method
+            trial=audit(ep,cfg)
+            jobs=lines(ep/"private/robot/model_calls.jsonl")
+            reads=[v for v in jobs if len(v["input"].get("question_photos",[]))==1 and len(v["image_sha256"])==1]
+            if not reads:
+                blocks.append(dict(group=d.name,method=method,scope="no single probe",trial_passed=trial["passed"]))
+                continue
+            series=[v["return_monotonic_seconds"]-v["dispatched_monotonic_seconds"] for v in reads]
+            complete=(len(series)==4 and not any(v.get("error") for v in reads)
+                      and {v["input"]["question_photos"][0]["view"] for v in reads}=={"S1","S2","S3","S4"})
+            blocks.append(dict(group=d.name,method=method,trial_passed=trial["passed"],service_s=series,
+                 scope="full service series" if complete else "incomplete",
+                 errors_s={k:abs(sum(series)-p) for k,p in predicted.items()} if complete else None))
+    return dict(sends=0,predicted_s=predicted,blocks=blocks,
+                scope="Retrospective service-only comparison. Exposure, prompt and cohort differ. Not held out.")
+
+
 def actual_overlap(folder,cfg):
     """Causal order check. Count only the exact adopted exposure and transfer."""
     from scripts.flexed_v8_mobile_analysis import clock_data
@@ -892,13 +1024,21 @@ if __name__=="__main__":
     ap.add_argument("--commission-out",type=Path)
     ap.add_argument("--fixed-route",action="store_true")
     ap.add_argument("--field-transfer",type=Path)
+    ap.add_argument("--reprice",type=Path)
     ap.add_argument("--named-prefix-out",type=Path)
     ap.add_argument("--summary",action="store_true",help="Also reconcile all-attempt and common-success cohorts")
     ap.add_argument("groups",nargs="*")
     args=ap.parse_args()
     if args.fixed_route and not args.commission_out:
         ap.error("Fixed routes require a sealed role audit")
-    if args.field_transfer:
+    if args.reprice:
+        if args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,
+                              args.public_check,args.commission_out,args.fixed_route,args.field_transfer)):
+            ap.error("Choose the four first decisions in isolation")
+        data=dict(first=[first_price("row-cross%d"%i) for i in (14,15,16,17)],
+                  services=duration_transfer())
+        write(args.reprice,data)
+    elif args.field_transfer:
         if args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,
                               args.public_check,args.commission_out,args.fixed_route)):
             ap.error("Choose only the field projection")

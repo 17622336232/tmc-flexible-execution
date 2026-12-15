@@ -13,7 +13,7 @@ from research.flexed_v8.commission_referee import reference,item
 from research.flexed_v8.inspection import stations
 from research.flexed_v8.mobile import Costs,State,Ledger
 from research.flexed_v8.commission import update,reader_shape,FilterSurvey,agrees
-from research.flexed_v8.decision_clocks import adjust
+from research.flexed_v8.decision_clocks import adjust,camera_samples
 from research.flexed_v8.survey_completion import whole
 from research.flexed_v8.intent import Intention
 from research.flexed_v8.referee import read,lines
@@ -261,6 +261,47 @@ class Commission(TestCase):
             self.assertLess(delegated["delegated_single_s"],delegated["ordinary_single_s"])
             c.prior["commissioned"][1]["status"]="timeout"
             self.assertEqual(adjust(start,s,c,dict(o,commissioned=True))["why"],"missing-role-support")
+
+    def test_time_pool_follows_required_work_without_changing_authority(self):
+        from research.flexed_v8.mobile import select
+        from dataclasses import replace
+        cfg=FILTERS[0]
+        opt=dict(cfg["policy"],single_pass_camera=True,unknown_position=True,
+                 commissioned=True,match_field_demand=True,single_target=False)
+        s=State(SITES,{},"S1",0.,680.,12,1,220.,verified_finish=True,collective_tails=((),))
+        grant=Intention(order=SITES,on_finish=True,on_survey=True)
+        poses=dict(stations(cfg["transfer"]["scene"],4),H=MAP["H"])
+        h=measured()
+        self.assertEqual(camera_samples(h,dict(opt,single_target=True)),h["commissioned"])
+        self.assertEqual([v["duration"] for v in camera_samples(h,opt)],[7.]*4)
+        def proposal(history,options=opt,permission=grant):
+            c=Costs(poses,history)
+            base=whole(s,c,options,permission,"flexed")
+            return adjust(base,s,c,options)
+        yes=proposal(h)
+        self.assertEqual(yes["selected"],"combine")
+        quicker=deepcopy(h)
+        for v in quicker["whole_surveys"]:
+            v["single"]=4.
+        no=proposal(quicker)
+        self.assertEqual(no["selected"],"single")
+        self.assertEqual(yes["proof"],no["proof"])
+        self.assertEqual(yes["camera_history"],"all attributes")
+        self.assertEqual(proposal(h,permission=replace(grant,on_survey=False))["selected"],"single")
+        self.assertEqual(proposal(h,options=dict(opt,commissioned=False))["selected"],"combine")
+        absent=deepcopy(h)
+        absent.pop("whole_surveys")
+        self.assertFalse(camera_samples(absent,opt))
+        self.assertEqual(select(s,Costs(poses,absent),opt)["selected"],"wait")
+        self.assertEqual(select(s,Costs(poses,h),opt)["selected"],"advance-survey")
+        for bad in (dict(kind="search"),dict(valid=False),dict(group="g2"),dict(usable=False),
+                    dict(single=0.),dict(single=float("inf")),dict(single=True)):
+            altered=deepcopy(h)
+            altered["whole_surveys"][0].update(bad)
+            self.assertFalse(camera_samples(altered,opt))
+        # With authority refused, a cheap delegated clock is never priced.
+        ordinary=proposal(quicker,options=dict(opt,commissioned=False))
+        self.assertNotIn("delegated_single_s",ordinary)
 
     def test_delegate_or_decline(self):
         for cfg in CASES:

@@ -47,6 +47,28 @@ def envelope(blocks,legs):
     return min(cost(row,legs) for b in blocks for row in b["series"])
 
 
+def camera_samples(prior,options):
+    """Separate searches from mandatory per-site attribute reports.
+
+    A non-match in a search often asks only for an identity. Such times
+    cannot stand in for reading and filtering a property at every site.
+    Use the pre-existing independent four-layout survey calibration. No
+    eligibility, labels, camera order or result of the current task here.
+    """
+    if not options.get("match_field_demand") or options.get("single_target"):
+        return prior.get("commissioned",())
+    rows=prior.get("whole_surveys",())
+    if (not isinstance(rows,(tuple,list)) or len(rows)!=4
+            or any(not isinstance(r,dict) or r.get("kind")!="multi-field"
+                   or r.get("valid") is not True or r.get("usable") is not True
+                   or type(r.get("group")) is not str or not r["group"] or "/" in r["group"]
+                   or type(r.get("single")) not in (int,float)
+                   or not 0<r["single"]<=options["service_bound"] for r in rows)
+            or len({r["group"] for r in rows})!=len(rows)):
+        return ()
+    return [dict(role="S",n=1,status="complete",block=r["group"],duration=r["single"]) for r in rows]
+
+
 def adjust(priced,s,prices,options):
     """Only change the clock estimate *after* all ordinary feasibility checks.
 
@@ -74,7 +96,7 @@ def adjust(priced,s,prices,options):
             # A conditional plan can delegate single-image reads. Compare a
             # deferred group also against the cheaper, authorized single reads.
             from itertools import permutations
-            rows=prices.prior.get("commissioned",())
+            rows=camera_samples(prices.prior,options)
             if (len(rows)!=4 or len(rows)<minimum
                     or any(v.get("n")!=1 or v.get("role")!="S" or v.get("status")!="complete"
                            or type(v.get("duration")) not in (int,float)
@@ -83,8 +105,12 @@ def adjust(priced,s,prices,options):
                 out.update(why="missing-role-support",compute_s=priced["compute_s"]+perf_counter()-start)
                 return out
             reads=tuple(v["duration"] for v in rows)
-            price=min(cost(p,legs) for p in permutations(reads))
-            out.update(ordinary_single_s=single,delegated_single_s=price)
+            assignments=[cost(p,legs) for p in permutations(reads)]
+            price=min(assignments)
+            scope=("all attributes" if options.get("match_field_demand") and not options.get("single_target")
+                   else "named search")
+            out.update(ordinary_single_s=single,delegated_single_s=price,
+                       delegated_max_s=max(assignments),camera_history=scope)
             single=min(single,price)
         group=max([priced["measured_upper_s"]]+[r["seconds"] for r in blocks["paired"]])
         gross=single-priced["motion_and_spares_s"]-options["compute_ms"]/1000.
