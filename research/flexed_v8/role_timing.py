@@ -156,6 +156,56 @@ def amount(plan,times):
     return constant+sum(max(times[i],body) for i,body in singles)
 
 
+def recent_prices(centers,observed,stages,*,minimum=4):
+    """Ordered baseline change, measured only after receipt of a single.
+
+    The cost of what has already finished is sunk. Give a new single three
+    same-position historical observations of weight. Clip observed inputs
+    to their earlier service support. A slower local clock stresses a
+    grouped call too, a faster one gives no discount to a different job.
+    """
+    if not isinstance(centers,dict) or not observed or not stages:
+        return None
+    def row(i):
+        record=centers.get(str(i))
+        if (not isinstance(record,dict) or type(record.get("groups")) is not int
+                or record["groups"]<minimum or any(type(record.get(k)) not in (float,int)
+                    or not isfinite(record[k]) for k in ("low","center","high"))
+                or not 0<record["low"]<=record["center"]<=record["high"]):
+            return None
+        return record
+    previous=[]
+    for i,v in enumerate(observed,1):
+        source=row(i)
+        if not source or type(v) not in (int,float) or not isfinite(v) or v<=0:
+            return None
+        previous.append(min(source["high"],max(source["low"],v)))
+    shift=[]
+    for k in stages:
+        target=row(k)
+        if not target:
+            return None
+        x=target["center"]
+        shift.append((sum(previous)-len(previous)*x)/(3+len(previous)))
+    return shift
+
+
+def price_change(state,costs,opt,remaining):
+    """No update across unknown, grouped, interrupted or out-of-order calls."""
+    n=len(state.order)
+    k=n-remaining
+    prefix=state.order[:k]
+    if (not opt.get("adjust_live_services") or not k or set(state.facts)!=set(prefix)
+            or state.order!=tuple("S%d"%(j+1) for j in range(n))
+            or len(costs.feedback)!=k or any(type(v) is not bool for v in state.facts.values())
+            or any(not isinstance(v,(tuple,list)) or len(v)!=2 or v[0]!=name
+                or type(v[1]) not in (float,int) or not 0<v[1]<=opt["service_bound"]
+                for name,v in zip(prefix,costs.feedback))):
+        return None
+    return recent_prices(costs.prior.get("single_clock_profile"),[t for _,t in costs.feedback],
+                         list(range(k+1,n))+[6],minimum=max(4,opt["min_rows"]))
+
+
 def adjust(state,costs,opt,values,legs,shot):
     """Require a positive gain even when the slowest service lands last.
 
@@ -180,6 +230,16 @@ def adjust(state,costs,opt,values,legs,shot):
     # The global upper duration also includes the additional calibration.
     clock=dict(values[0]["worst_clock_s"])
     clock[3]=max(clock[3],last)
+    changes=price_change(state,costs,opt,count)
+    if changes:
+        slow=max(0.,max(changes))
+        clock={k:t+slow for k,t in clock.items()}
+        last+=slow
+        # A measured composite contains two calls and one intervening
+        # camera/setup interval. Charge extra service but not a second camera.
+        extra={k:(v+2*slow if v else v) for k,v in extra.items()}
+        if max(clock.values())>opt["service_bound"]:
+            return []
     projected=source!=len(state.order)
     keep=indices(len(state.order),source)
     table=[]
@@ -187,6 +247,10 @@ def adjust(state,costs,opt,values,legs,shot):
         paths=[]
         for pick in keep:
             t=[row["duration"][i] for i in pick[-count:]]
+            if changes:
+                t=[v+d for v,d in zip(t,changes)]
+                if any(not 0<v<=opt["service_bound"] for v in t):
+                    return []
             ideal=sum(max(a,b) for a,b in zip(t,legs+[0.]))
             paths.append((t,ideal,min(t[0],legs[0])))
         table.append((row,paths))
@@ -237,6 +301,8 @@ def adjust(state,costs,opt,values,legs,shot):
                  shared_width_stress_s=gain-v["cross_width_risk"]*state.remaining,
                  assumption="One ordered path per sample, same return, conditional on successful service. "
                             "Also require the global worst clock and no measured additional loss.")
+        if changes:
+            v.update(single_shift_s=changes,common_slow_s=slow,completed_single_count=len(costs.feedback))
         if opt.get("price_record_followups"):
             v.update(continuation_upper_s=extra.get(widths[-1],0.),
                      terminal_stress_s=max(clock[3],bound) if widths[-1]==3 else

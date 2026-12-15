@@ -187,3 +187,99 @@ class FinalOrder(TestCase):
             for missing in ((),("S2",),("S1",)):
                 self.assertEqual(costs(bits)(missing),
                     survey_reserve.load(state,cfg,pending,False,bits,missing,buffered=True))
+
+class ConditionalDetail(TestCase):
+    def setUp(self):
+        from research.flexed_v8.referee import read
+        from scripts.flexed_v8_row import stops
+        self.opt=dict(read("config/flexed_v8_mobile_22.json")["policy"],
+                      link_detail_capacity=True,reserve_terminal_order=True)
+        self.h=sample()
+        self.h["released_detail_pairs"]=[dict(group=str(i),duration=6.,ok=True)for i in range(4)]
+        self.s=replace(LATE,sends=8)
+        self.costs=Costs(stops(4),self.h)
+
+    def test_one_slot_only_with_both_proofs(self):
+        def select(s=self.s,mode="flexed",grant=True,**changes):
+            return propose(s,self.costs,dict(self.opt,**changes),mode,True,released_pair=grant)
+        before=deepcopy(self.s.facts)
+        for method in ("flexed","without-history"):
+            ok=select(mode=method)
+            self.assertEqual(ok["why"],"conditional-detail-reserve")
+            self.assertEqual(ok["proof"]["packets"],[["S2","S3","S4"]])
+            self.assertEqual(ok["proof"]["tail"]["detail_partitions"],2)
+            self.assertEqual(ok["proof"]["sends"],8)
+            self.assertEqual(ok["proof"]["recover_fields"],3)
+            self.assertEqual(select(mode=method,grant=False)["why"],"joint-budget")
+            for arg in (dict(sends=7),dict(facts={"S1":True}),dict(motion_left=148.),dict(remaining=612.25)):
+                self.assertEqual(select(replace(self.s,**arg),method)["selected"],"single")
+        self.assertEqual(self.s.facts,before)
+        for args in (dict(link_detail_capacity=False),dict(pair_details=False),
+                     dict(guarded_detail_route=False),dict(leg_span=1.)):
+            self.assertEqual(select(**args)["why"],"joint-budget")
+        self.h["released_detail_pairs"][-1]["ok"]=False
+        self.assertEqual(select()["selected"],"single")
+
+    def test_authorized_shared_omissions_reached_in_the_normal_loop(self):
+        from scripts.flexed_v8_sweep_lab import RecordLast
+        class Subject(RecordLast):
+            limit=10
+            def __init__(self,*args):
+                super().__init__(*args)
+                self.scope.update(on_order="any_released",on_pair="released_pair")
+        for mode in ("flexed","without-history"):
+            for failures in (("S4","S4","D2"),("D2",)*3,("S3","S4","S4")):
+                e=trial(self.h,(False,True,True,True),method=mode,actor_type=Subject,
+                        missed=failures,**self.opt)
+                self.assertTrue(e["complete"])
+                self.assertTrue(e["follow_used"])
+                self.assertEqual(e["dispatches"],10)
+                used=sum(k.startswith("S") for k in failures)
+                self.assertEqual(e["shared_allowances"],[(used,3-used)])
+                self.assertEqual(len(e["linked_steps"]),1)
+                self.assertEqual(set(e["order"]),{"H","S1","S2","S3","S4","D2","D3","D4"})
+                self.assertTrue(any(len(v)==2 and v[0].startswith("D") for v in e["questions"]))
+
+    def test_revoked_grant_is_not_reissued_by_a_new_observation(self):
+        from research.flexed_v8.detail_pair import DetailContinuation
+        from research.flexed_v8.intent import Intention
+        from types import SimpleNamespace as Obj
+        manager=DetailContinuation()
+        scope=Intention(self.s.order,on_owed=True,on_pair=True,on_order=True)
+        manager.track_front(("S2","S3","S4"),scope)
+        loop=Obj(step=3,ledger=Obj(offer=scope.order),robot=Obj(intent=replace(scope,on_pair=False)))
+        manager.front_receipt(loop,{},dict(action={"type":"record"}),{})
+        self.assertIsNone(manager.last_front)
+        loop.robot.intent=scope
+        manager.front_receipt(loop,{},dict(action={"type":"record"}),{})
+        self.assertIsNone(manager.last_front)
+        self.assertEqual(manager.misses,3)
+
+class LocalService(TestCase):
+    def test_elapsed_times_change_future_prices_only(self):
+        from research.flexed_v8.role_timing import recent_prices
+        profile={str(i):dict(center=6.,low=4.,high=9.,groups=4) for i in range(1,7)}
+        self.assertEqual(recent_prices(profile,[5.],[2,3,6]),[-.25]*3)
+        self.assertEqual(recent_prices(profile,[44.],[2]),[.75])
+        self.assertIsNone(recent_prices(profile,[float("nan")],[2]))
+        self.assertIsNone(recent_prices(profile,[],[2]))
+        self.assertIsNone(recent_prices(profile,[7.],[7]))
+        self.assertIsNone(recent_prices(profile,[7.],[2],minimum=5))
+        h=sample()
+        h.update(single_clock_profile=profile,front_release_delays=[LAG])
+        c=Costs(POSES,h)
+        original=deepcopy(h)
+        def estimate_with(duration):
+            c.feedback=[("S1",duration)]
+            x=propose(LATE,c,dict(OPT,adjust_live_services=True),"flexed",True)
+            return next(v for v in x["estimates"] if v["widths"]==[3])
+        fast,slow=estimate_with(4.),estimate_with(9.)
+        self.assertEqual(fast["common_slow_s"],0.)
+        self.assertEqual(fast["continuation_upper_s"],11.)
+        self.assertEqual(slow["common_slow_s"],.75)
+        self.assertEqual(slow["continuation_upper_s"],12.5)
+        self.assertNotEqual(fast["gain_s"],slow["gain_s"])
+        self.assertEqual(h,original)
+        c.feedback=[("S2",9.)]
+        self.assertFalse(propose(LATE,c,dict(OPT,adjust_live_services=True),"flexed",True)["estimates"])
+        self.assertEqual(priced(h,consent=False,adjust_live_services=True)["why"],"no-scope")

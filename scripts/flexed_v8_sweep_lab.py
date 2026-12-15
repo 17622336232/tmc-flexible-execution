@@ -178,6 +178,10 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             deferred=[v["site"] for v in log if v["event"]=="postponed"],
             attached=[v for v in log if v["event"].startswith("attached-")],
             checks=[v["compute_s"]*1000 for v in log if "compute_s" in v],
+            linked_steps=[dict(step=v["step"],cover=v["proof"]["tail"],sends=v["proof"]["sends"])
+                       for v in log if v["event"]=="survey-choice" and v["selected"]=="combine"
+                       and v["proof"].get("tail",{}).get("conditional_pair")],
+            shared_allowances=[(v["used"],v["remaining"]) for v in log if v["event"]=="shared-repair-budget"],
             follow_used=getattr(actor,"follow_used",None),
             exhausted=actor.calls==actor.request_budget.limit and not done)
 
@@ -290,6 +294,53 @@ def record_clock(history):
         yield dict(r,local=local,reserve=reserve,limit=limit,last=last,single_stress_s=12.)
 
 
+def detail_capacity_tasks(history,*,all_fields=False,legacy=False,corrected=False):
+    """Common budget and grant. Reveal cracks only in the observed response.
+
+    Complete first fronts followed by omissions of released identifiers are
+    the only cases in which the new reservation can be strictly necessary.
+    Also exercise unrelated omissions and unchanged 14-request controls.
+    """
+    base=read("config/flexed_v8_mobile_22.json")["policy"]
+    base=dict(base,price_record_followups=True,measured_front_cost=True,refresh_short_suffix=True,
+              reserve_terminal_order=True)
+    class WithPair(RecordLast):
+        def __init__(self,*args):
+            super().__init__(*args)
+            self.scope.update(on_order="any_released",on_pair="released_pair")
+    for n in (2,3):
+        for flags in product((False,True),repeat=n):
+            remaining=tuple("S%d"%(j+2) for j in range(n))
+            labels=tuple("D"+s[1:] for s,flag in zip(remaining,flags) if flag)
+            for missing in range(4):
+                for lost in combinations_with_replacement((remaining if all_fields else ())+labels,missing):
+                    if all_fields and not any(k.startswith("S") for k in lost):
+                        continue
+                    for method in ("flexed","without-history"):
+                        for linked in ((False,) if legacy else (True,) if corrected else (False,True)):
+                            class Limits(WithPair):
+                                limit=n+7
+                            raw=read("config/flexed_v8_mobile_22.json")["policy"]
+                            policy=raw if legacy else dict(base,link_detail_capacity=linked)
+                            sample=trial(history,(False,)+flags,actor_type=Limits,method=method,
+                                missed=lost,**policy)
+                            yield dict(sample,limit=Limits.limit,linked=linked,permission=True,legacy=legacy)
+    if all_fields or legacy or corrected:
+        return
+    # Same three-ID diagnostic as record-clock. No retroactive grant on
+    # the unlicensed branch, and no restriction on the fixed method.
+    for method,linked,last,grant,limit in product(("flexed","without-history"),
+                                                (False,True),(False,True),(False,True),(10,14)):
+        if limit==10 and grant:
+            continue
+        class Control(WithPair if grant else RecordLast):
+            pass
+        Control.limit=limit
+        task=trial(history,(False,True,True,last),actor_type=Control,method=method,
+              missed=("D2",)*3,**dict(base,link_detail_capacity=linked))
+        yield dict(task,limit=limit,linked=linked,permission=grant,control=True)
+
+
 def modified_clock(history,seconds):
     """Stress a single service class. Durations on disk remain unchanged."""
     if seconds is None:
@@ -325,6 +376,14 @@ def late_clock(history):
 
 
 def matrix(history,plan,renew=False):
+    if plan=="detail-corrected":
+        for include in (False,True):
+            yield from detail_capacity_tasks(history,all_fields=include,corrected=True)
+        return
+    if plan in ("detail-capacity","detail-omissions","detail-legacy","detail-legacy-omissions"):
+        yield from detail_capacity_tasks(history,all_fields=plan.endswith("-omissions"),
+                                         legacy=plan.startswith("detail-legacy"))
+        return
     if plan=="record-clock":
         yield from record_clock(history)
         return
@@ -362,13 +421,23 @@ def matrix(history,plan,renew=False):
 
 if __name__=="__main__":
     p=ArgumentParser()
-    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control","short","short-original","late-clock","record-clock"])
+    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control","short","short-original","late-clock","record-clock",
+        "detail-capacity","detail-omissions","detail-legacy","detail-legacy-omissions","detail-corrected"])
     p.add_argument("--prior",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--renew",action="store_true")
     args=p.parse_args()
     if args.out.exists():
         p.error("Existing results")
+    inputs={str(p):digest(p) for p in [
+                    args.prior,DEVELOPMENT,Path(__file__),Path("research/flexed_v8/intent.py"),
+                    Path("research/flexed_v8/pair_schedule.py"),Path("tests/test_flexed_v8_survey_loop.py"),Path(control.__file__),Path("research/flexed_v8/sweep.py"),
+                    Path("config/flexed_v8_pressure_08.json"),Path("scripts/flexed_v8_mobile_repair_loop.py"),
+                    Path("research/flexed_v8/role_timing.py"),Path("research/flexed_v8/survey_reserve.py"),
+                    Path("research/flexed_v8/packet_risk.py"),Path("research/flexed_v8/mobile.py"),
+                    Path("config/flexed_v8_mobile_22.json"),Path("research/flexed_v8/detail_pair.py"),
+                    Path("research/flexed_v8/detail_route.py"),Path("research/flexed_v8/inbound.py"),
+                    Path("research/flexed_v8/sweep_runtime.py"),Path("research/flexed_v8/frontier_batches.py")]}
     data=[]
     errors=[]
     try:
@@ -379,11 +448,6 @@ if __name__=="__main__":
         raise
     finally:
         write(args.out,dict(scope="Scripted observations and feedback. No measured flight or model time.",
-                script=digest(Path(__file__)),renew=args.renew,plan=args.plan,inputs={str(p):digest(p) for p in [
-                    args.prior,DEVELOPMENT,Path(control.__file__),Path("research/flexed_v8/sweep.py"),
-                    Path("config/flexed_v8_pressure_08.json"),Path("scripts/flexed_v8_mobile_repair_loop.py"),
-                    Path("research/flexed_v8/role_timing.py"),Path("research/flexed_v8/survey_reserve.py"),
-                    Path("research/flexed_v8/packet_risk.py"),Path("research/flexed_v8/mobile.py"),
-                    Path("config/flexed_v8_mobile_22.json"),
-                    Path("research/flexed_v8/sweep_runtime.py"),Path("research/flexed_v8/frontier_batches.py")]},rows=data,errors=errors))
+                script=inputs[str(Path(__file__))],renew=args.renew,plan=args.plan,inputs=inputs,
+                changed=[key for key,sha in inputs.items() if digest(Path(key))!=sha],rows=data,errors=errors))
         print(len(data),"complete",sum(r["complete"] for r in data),"exhausted",sum(r["exhausted"] for r in data))

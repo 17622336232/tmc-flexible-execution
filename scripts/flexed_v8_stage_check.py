@@ -14,7 +14,7 @@ from research.flexed_v8.history import digest
 from research.flexed_v8.mobile import Costs,State
 from research.flexed_v8.packet_risk import validated,counts,stress
 from research.flexed_v8.referee import read,lines
-from research.flexed_v8.role_timing import robust,indices
+from research.flexed_v8.role_timing import robust,indices,recent_prices
 from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_mobile_analysis import BASE
 from scripts.flexed_v8_mobile_prior import include_returned_packets,settled_turn
@@ -352,12 +352,16 @@ def prefix_updates():
     h=read(path)
     if any(root.name in Path(k).parts or digest(Path(k))!=v for k,v in h["sources"].items()):
         raise ValueError("Cannot verify prior observations")
-    h=dict(h,front_release_delays=followup_delays(h))
+    prior=prefix_records(ORDINARY[5:])
+    h=dict(h,front_release_delays=followup_delays(h),
+           single_clock_profile=registered_service_profile(h,prior,until=root.name))
     opt=cfg["policy"]
     variants=dict(old={},travel=dict(measured_front_cost=True),
                   refreshed=dict(measured_front_cost=True,refresh_short_suffix=True),
                   full=dict(measured_front_cost=True,refresh_short_suffix=True,price_record_followups=True,
-                            reserve_terminal_order=True))
+                            reserve_terminal_order=True),
+                  live=dict(measured_front_cost=True,refresh_short_suffix=True,price_record_followups=True,
+                            reserve_terminal_order=True,adjust_live_services=True))
     flight=iter(lines(check("private/flight/flight.jsonl")))
     start=next(flight)
     goals=start["goals"]
@@ -428,6 +432,8 @@ def prefix_updates():
         for k,overrides in variants.items():
             d=propose(state,costs,dict(opt,**overrides),"flexed",intent.on_owed)
             choices[k]=dict(projection(d),compute_s=d["compute_s"],
+                         single_shift_s=next((v["single_shift_s"] for v in d.get("estimates",())
+                                              if "single_shift_s" in v),None),
                          release_limits=[v.get("continuation_upper_s") for v in d.get("estimates",())])
         finished=next(v for v in log if v["event"]=="survey-choice")
         old=choices["old"]
@@ -502,6 +508,28 @@ def prefix_records(groups):
                        digest=digest(ep/"digests.json"),steps=rows)
 
 
+def registered_service_profile(h,rows,until=None):
+    """All ordinary first-pass observations present before the chosen cutoff."""
+    prior=defaultdict(lambda:defaultdict(list))
+    for earlier in rows:
+        name=earlier["group"]
+        if (not name.startswith("row-dev") or earlier["count"]!=6
+                or until and until.startswith("row-dev") and name>=until):
+            continue
+        file=BASE/name/earlier["arm"]/"private/robot/model_calls.jsonl"
+        if str(file) not in h["sources"]:
+            continue
+        if digest(file)!=h["sources"][str(file)]:
+            raise ValueError("Unregistered timing source")
+        for q in earlier["steps"]:
+            if q["status"]=="complete":
+                prior[q["stage"]][name].append(q["seconds"])
+    return {str(i):dict(low=min(min(v) for v in samples.values()),
+                       center=median(median(v) for v in samples.values()),
+                       high=max(max(v) for v in samples.values()),groups=len(samples),
+                       support=sorted(samples)) for i,samples in prior.items()}
+
+
 def service_update():
     """Prequential diagnostic with the same dispatch cutoff for all rules.
 
@@ -520,24 +548,10 @@ def service_update():
         if digest(path)!=reg["files"][str(path)]:
             raise ValueError("Different forecast file")
         h=read(path)
-        prior=defaultdict(lambda:defaultdict(list))
-        for earlier in rows:
-            name=earlier["group"]
-            if (not name.startswith("row-dev") or earlier["count"]!=6
-                    or group.startswith("row-dev") and name>=group):
-                continue
-            file=BASE/name/earlier["arm"]/"private/robot/model_calls.jsonl"
-            if str(file) not in h["sources"]:
-                continue
-            if digest(file)!=h["sources"][str(file)]:
-                raise ValueError("Unregistered timing source")
-            for q in earlier["steps"]:
-                if q["status"]=="complete":
-                    prior[q["stage"]][name].append(q["seconds"])
-        center={i:median(median(v) for v in samples.values())
-                for i,samples in prior.items() if len(samples)>=4}
+        profile=registered_service_profile(h,rows,until=group)
+        center={int(i):r["center"] for i,r in profile.items() if r["groups"]>=4}
         frozen[group]=dict(history=digest(path),centers=center,
-                           support={i:sorted(g) for i,g in prior.items()})
+                           support={i:r["support"] for i,r in profile.items()})
         for item in rows:
             if item["group"]!=group:
                 continue
@@ -552,6 +566,8 @@ def service_update():
                 if live:
                     forecast=dict(base=c,last=live[-1],updated=c+sum(residual)/(3+len(live)),
                                   pooled=(3*c+sum(live))/(3+len(live)))
+                    updates=recent_prices(profile,live,[key])
+                    forecast["clipped"]=c+updates[0] if updates else c
                     predictions.append(dict(group=group,arm=item["arm"],stage=i,
                             status=receipt["status"],seconds=receipt["seconds"],**forecast))
                 if receipt["status"]!="complete":
@@ -563,7 +579,7 @@ def service_update():
                         ("pressure",PRESSURE),("short",["row-dev22"])):
         subset=[r for r in predictions if r["group"] in cohort]
         scored=[dict(r,failed=r["status"]!="complete") for r in subset]
-        stats=cost_scores(scored,("base","last","pooled","updated"))
+        stats=cost_scores(scored,("base","last","pooled","updated","clipped"))
         parts[kind]=dict(stats,runs=cohort)
     return dict(source=digest(Path(__file__)),sends=0,episodes=rows,forecasts=predictions,parts=parts,
                 frozen=frozen,scope="Conditional next single service time. No imputation for outages, "

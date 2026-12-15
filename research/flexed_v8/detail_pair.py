@@ -408,9 +408,54 @@ class DetailContinuation:
         self.suffix_grant=None
         self.debt=()
         self.misses=3
+        self.last_front=None
         self.active=None
         self.blocked=False
         self.attached_grant=None
+
+    def track_front(self,group,grant):
+        if self.last_front or self.misses!=3:
+            raise ValueError("An active repair reservation cannot be issued twice")
+        self.last_front=(tuple(group),grant,0,0)
+
+    def front_receipt(self,loop,data,reply,before):
+        """One three-omission allowance for the linked packet and its return.
+
+        Count explicitly requested, unfilled fronts in the live loop, not
+        visits, successful repairs or the extra request for an instruction.
+        Do not transfer any credit until all the fronts have been bound.
+        """
+        if not self.last_front:
+            return
+        from .detail_route import same_scope
+        from .mobile_execution import shown_ids
+        group,grant,used,step=self.last_front
+        ledger=loop.ledger
+        action=reply.get("action") if isinstance(reply,dict) else None
+        if (not same_scope(grant,loop.robot.intent) or grant.order!=ledger.offer or not loop.robot.fresh()
+                or ledger.conflict or ledger.violations or loop.step<=step or not isinstance(action,dict)
+                or action.get("immediate") or action.get("type") not in ("move","record") or reply.get("report")):
+            self.last_front=None
+            return
+        jobs=data.get("pending_surveys") or [data.get("pending_recheck") or dict(
+                   station=data["geometry"]["station"],image_id=data["current_image_id"])]
+        asked=[j["station"] for j in jobs]
+        if (len(set(asked))!=len(asked) or not set(asked)<=set(group) or set(asked)&set(before)
+                or set(asked)!=set(group) and not step
+                or any(j.get("image_id") not in shown_ids(data) for j in jobs)):
+            self.last_front=None
+            return
+        used+=sum(k not in ledger.facts for k in asked)
+        if used>3:
+            self.last_front=None
+            self.misses=-1
+            return
+        self.last_front=(group,grant,used,loop.step)
+        if all(type(ledger.facts.get(k)) is bool for k in ledger.sites):
+            self.last_front=None
+            self.misses=min(self.misses,3-used)
+            loop.protected=min(loop.protected,self.misses)
+            loop.robot.log("shared-repair-budget",step=loop.step,used=used,remaining=self.misses)
 
     def clear(self):
         self.book=()

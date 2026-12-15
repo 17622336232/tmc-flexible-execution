@@ -116,7 +116,11 @@ def build(last,root):
     write(root/"qualified.json",commands.enrich(root/"packets.json"))
     final=clocks.include_joint(clocks.clocks(root/"qualified.json"),groups)
     if last>=22:
+        from scripts import flexed_v8_stage_check as stage
         final["front_release_delays"]=roles.followup_delays(final)
+        rows=stage.prefix_records(["row-dev%02d"%i for i in range(6,last+1)])
+        final["single_clock_profile"]=stage.registered_service_profile(final,rows)
+        final["sources"][str(Path(stage.__file__).resolve().relative_to(Path.cwd()))]=digest(Path(stage.__file__))
     if last>=19:
         append_calibration(final)
     if any("row-pressure" in p or "row-d17-" in p or "row-landing-" in p

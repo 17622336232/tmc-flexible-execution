@@ -373,7 +373,10 @@ class Loop:
                          and not self.survey_tail and not self.sweep and not self.front_repairs
                          and not self.repair_front and not self.retained and not self.ids.debt)):
                 from .frontier_batches import propose as variable_plan
-                trial=variable_plan(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
+                from .detail_route import authorized
+                trial=variable_plan(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed,
+                          released_pair=authorized(self.robot.intent) and self.ids.misses==3
+                          and not (self.ids.blocked or self.ids.debt or self.ids.book or self.ids.suffix))
                 if trial["selected"]=="combine":
                     choice=trial
                 else:
@@ -982,6 +985,7 @@ class Loop:
                         raise
             finally:
                 model.dispatch_signal=None
+        self.ids.front_receipt(self,data,reply,facts)
         if survey_move:
             from .pending_survey import settle
             settle(self,survey_move,reply,data["current_image_id"],prior)

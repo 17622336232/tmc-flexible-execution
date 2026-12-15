@@ -80,6 +80,10 @@ class Booking:
             loop.protected=3
 
     def valid(self,loop):
+        if self.proof.get("tail",{}).get("conditional_pair"):
+            from .detail_route import authorized
+            if not authorized(loop.robot.intent):
+                return False
         return (not self.cancelled and stable(loop,self.start.order)
                 and (not loop.options.get("reserve_terminal_order") or not self.start.local_detail
                      or local_grant(loop.options,loop.robot.intent)))
@@ -539,5 +543,7 @@ class VariableBooking(Booking):
                 or not self.bound(loop,False)["ok"] or loop.robot.active()!=shown[-2]):
             self.notice(loop,"changed-before-question")
             return False
+        if self.proof["tail"].get("conditional_pair"):
+            loop.ids.track_front(self.groups[self.i],loop.robot.intent)
         self.opened=monotonic()
         return True

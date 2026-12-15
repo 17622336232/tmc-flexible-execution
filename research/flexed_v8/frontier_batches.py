@@ -317,7 +317,69 @@ def valuation(s,costs,opt,rows,*,screened=False):
     return result
 
 
-def propose(s,costs,opt,method,authorized):
+def detail_bridge(state,costs,opt,plans):
+    """Prove one required *future* pair without releasing either identifier.
+
+    One ordinary packet remains. The existing certificate is short one
+    request only if every remaining front turns positive, none was omitted,
+    and the last response contains records but no next flight. All other
+    outcomes keep the old serial return and all three repairs. Enumerate the
+    two possible pair positions, remaining consent and separate home turn.
+    This local calculation cannot change the ledger or issue an action.
+    """
+    from dataclasses import replace
+    from .mobile import distance
+    from .detail_pair import layouts,witness,required_pairs
+    path=forward(state)
+    n=len(path)
+    if (not opt.get("reserve_terminal_order") or not opt.get("guarded_detail_route")
+            or not opt.get("pair_details") or n not in (2,3) or state.local_detail
+            or not opt.get("multi_detail") and n>2 or state.work()!=list(path)
+            or state.sends!=n+5 or any(v["ok"] for v in plans)):
+        return None
+    packet=next((v for v in plans if len(v["packets"])==1),None)
+    if (not packet or packet["why"]!="requests" or packet["sends"]!=state.sends+1
+            or not packet["tail"].get("complete_front_record")
+            or packet["recover_fields"]!=3 or not packet["extra_confirmation"]):
+        return None
+    due=tuple("D"+k[1:] for k in reversed(path))
+    goals=costs.goals
+    if (any(k not in goals for k in due) or not opt.get("leg_span")
+            or any(not 0<distance(goals[x],goals[y])<=opt["leg_span"]
+                   for x,y in zip((path[-1],)+due,due))):
+        return None
+    # The only critical branch. These bits are hypothetical here. No
+    # command uses this state, and no simulated fact is put in the proof.
+    all_hit=dict(state.facts,**{k:True for k in path})
+    m,p,a,_,c=figures(opt)
+    order_cost=p+a+2*c
+    first_move=m+p+c
+    tail=replace(state,at=due[0],facts=all_hit,images=3,sends=state.sends-2,
+           remaining=state.remaining-packet["first_bound"]-order_cost-first_move,
+           motion_left=state.motion_left-(n-1)*m-m)
+    # Use the same reliability and direct-span gate as the real executor at
+    # the last pair. If the first member was read alone, its time and motion
+    # are charged below by the three-site witness.
+    final=replace(tail,at=due[-2],order=path[:2],facts={k:True for k in path[:2]},sends=5)
+    pair=witness(final,(due[-2:],),opt)
+    if not required_pairs(final,costs,opt,pair,None):
+        return None
+    options=[witness(tail,groups,opt) for groups in layouts(due) if len(groups)==n-1]
+    if not options or any(not q["ok"] for q in options):
+        return None
+    cap=packet["tail"]
+    # Preserve even the former serial time and movement maxima. The
+    # pair can save a slot but may use *more* motion during a repair.
+    reserve=dict(cap,seconds=max(cap["seconds"],order_cost+first_move+max(q["seconds"] for q in options)),
+          motion=max(cap["motion"],m+max(q["motion"] for q in options)),sends=cap["sends"]-1,
+          conditional_pair=True,serial_slots=cap["sends"],detail_partitions=len(options))
+    revised=shape(state,opt,(n,),reserve)
+    if revised["ok"]:
+        return revised
+    return None
+
+
+def propose(s,costs,opt,method,authorized,*,released_pair=False):
     tick=perf_counter()
     choice=dict(selected="single",why="no-scope",at=s.at,proof=dict(ok=False))
     if authorized and method in ("without-history","flexed") and scope(s,opt):
@@ -325,6 +387,10 @@ def propose(s,costs,opt,method,authorized):
         feasible=[p for p in all_plans if p["ok"] and any(len(g)>1 for g in p["packets"])]
         choice.update(why="joint-budget",examined=len(all_plans),supported=len(feasible))
         selected=None
+        if (not feasible and released_pair and opt.get("link_detail_capacity")):
+            selected=detail_bridge(s,costs,opt,all_plans)
+            if selected:
+                choice.update(why="conditional-detail-reserve",supported=1)
         if feasible and method=="without-history":
             # Strong fixed grouping: minimize requests, then the fully
             # protected time. Do not remove a grouping from this reference.
