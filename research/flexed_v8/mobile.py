@@ -126,6 +126,8 @@ class Ledger:
             return None
         seen=set()
         for row in records:
+            if getattr(self.schema,"accept_asset_ref",False):
+                row=self.schema.submitted(row,self)
             fields=self.schema.fields(row,self.sites)
             if len(fields)!=1:
                 return None
@@ -179,6 +181,8 @@ class Ledger:
         old=self.facts
         accepted=[]
         for row in claims(reply):
+            if getattr(self.schema,"accept_asset_ref",False):
+                row=self.schema.source_row(row,shown)
             src=row.get("evidence_image_id")
             if not isinstance(src,str):
                 continue

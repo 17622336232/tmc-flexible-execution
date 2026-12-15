@@ -165,6 +165,7 @@ def score(folder,cfg):
     devices=read(world/"private/truth.json")["devices"]
     transfer=cfg.get("transfer")
     named=(transfer or {}).get("scope")=="one"
+    bind_name=named and transfer.get("reference")=="from_photo"
     if named:
         from .target_referee import named_reference,named_item
         required=named_reference(cfg,devices)
@@ -309,7 +310,7 @@ def score(folder,cfg):
             if not isinstance(block,dict) or not isinstance(block.get("records"),list):
                 continue
             for r in block["records"]:
-                item=parse(r,sites)
+                item=(named_item(r,sites,transfer["family"],linked=shown) if bind_name else parse(r,sites))
                 if isinstance(r,dict) and isinstance(r.get("facts"),dict) and second in r["facts"]:
                     if not item or item[0][0]!="D":
                         errors.append("invalid-id-record")
@@ -351,7 +352,7 @@ def score(folder,cfg):
     evidence={}
     final_time=min(home_starts) if home_starts else run["started"]+run["elapsed"]
     for r in report.get("records",[]) or []:
-        item=parse(r,sites)
+        item=(named_item(r,sites,transfer["family"],linked=bound) if bind_name else parse(r,sites))
         if item is None:
             errors.append("malformed-delivery")
             continue

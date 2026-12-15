@@ -124,6 +124,40 @@ def sequential_budget(row,jobs,body):
                 scope="Conditional clock sensitivity only, no inferred consent, score or real alternative.")
 
 
+def search_path(row,grade,jobs,body,started):
+    """What happened after taking the image that actually proved the target?
+
+    Never label one less station as time saved. Movement after the target
+    image can overlap an inference. Its effect on the route home is separate.
+    """
+    visits=[site for a,b,kind,site in body if kind=="move" and site.startswith("S")]
+    data=dict(visits=visits,distinct=len(set(visits)),passed=row["passed"])
+    if not row["passed"]:
+        return data
+    if grade["required"]!=1 or len(grade["evidence"])!=1:
+        raise ValueError("Expected one target delivery")
+    target,link=next(iter(grade["evidence"].items()))
+    j=next(q for q in jobs if q[3]==link["call"])
+    photo=next(q for q in body if q[0]==link["camera"] and q[2:]==("photo",target))
+    home=min(a for a,b,k,v in body if k=="move" and (v=="H" or v.startswith("home-leg-")))
+    if not started<=photo[0]<photo[1]<=j[0]<j[1]==link["returned"]<=home:
+        raise ValueError("Non-causal target support")
+    onward=[q for q in body if photo[1]<=q[0]<home]
+    distal=[(a,b,k,v) for a,b,k,v in onward if k=="move" and v!=target]
+    used_sec=sum(b-a for a,b,k,v in onward)
+    concurrent=sum(max(0.,min(b,t)-max(a,s)) for a,b,k,v in onward for s,t,_,_ in jobs)
+    if not 0<=concurrent<=used_sec+1.e-7 or photo[3] not in visits:
+        raise ValueError("Cannot reconcile onward work")
+    return dict(data,target=target,first_visit=visits.index(target)+1,
+                photo_end_s=photo[1]-started,found_s=j[1]-started,
+                onward_sites=[v for a,b,k,v in distal],
+                after_image_body_s=used_sec,after_image_overlap_s=concurrent,
+                after_image_uncovered_s=used_sec-concurrent,
+                during_read=[v for a,b,k,v in distal if j[0]<=a<j[1]],
+                target_from_advance=bool(grade["adopted"]),
+                home_start_s=home-started,home_and_report_s=started+row["elapsed_s"]-home)
+
+
 def single_pass_audit(groups,out):
     """Read-only causal diagnostics, including a missing grant or failure."""
     from scripts.flexed_v8_mobile_analysis import clock_data
@@ -147,7 +181,10 @@ def single_pass_audit(groups,out):
             offers=[r for r in decisions if r["event"]=="work-update" and r["scope"]]
             grants=[r for r in offers if r.get("on_survey") and r.get("finish")]
             prices=[r.get("decision",r) for r in decisions if r["event"] in ("whole-declined","survey-choice")]
-            result.append(dict(group=group,method=name,digest=digest(f/"digests.json"),strict=row["passed"],
+            extra={}
+            if cfg["transfer"].get("scope")=="one":
+                extra["single_target"]=search_path(row,grades,jobs,body,read(f/"result.json")["started"])
+            result.append(dict(group=group,method=name,digest=digest(f/"digests.json"),strict=row["passed"],**extra,
                 sources=[sorted(v) for _,v in sorted(uses.items())],complete_offer=bool(offers),
                 group_finish_grant=bool(grants),terminal_selection=[
                     {k:v.get(k) for k in ("selected","why","gain_s","latest_profitable_group_s")}
@@ -156,6 +193,77 @@ def single_pass_audit(groups,out):
                 timing=sequential_budget(row,jobs,body)))
     write(out,dict(model_sends=0,rows=result))
     return result
+
+
+def target_prefix(group,method):
+    """Test the original, unedited evidence through its first request to go home.
+
+    The later scorer checks the physical object. It cannot supply the station
+    to the decision. No alternate trajectory or successful score is created.
+    """
+    from dataclasses import replace
+    from .flexed_v8_row import public_controls
+    from research.flexed_v8.mobile import resolve_station
+    from research.flexed_v8.target_referee import named_item,named_reference
+    from .flexed_v8_mobile_analysis import clock_data
+    if group!="row-cross10" or method not in ("original","flexed"):
+        raise ValueError("Only already sealed, conflicting requests")
+    root=BASE/group
+    cfg=read(root/"registration.json")["config"]
+    folder=root/method
+    old=audit(folder,cfg)
+    arm=folder/"private/robot"
+    raw=folder/"private/flight"
+    origin=lines(raw/"flight.jsonl")[0]
+    sites=tuple(k for k in origin["goals"] if k.startswith("S"))
+    sensor=public_controls(cfg)["inspection"]
+    versions=[sensor,replace(sensor,accept_asset_ref=True)]
+    books=[Ledger(sites,origin["epoch"],schema=t) for t in versions]
+    calls=lines(arm/"model_calls.jsonl")
+    for i,req in enumerate(calls,1):
+        shown={}
+        ids=shown_ids(req["input"])
+        if len(ids)!=len(req["image_sha256"]) or len(set(ids))!=len(ids):
+            raise ValueError("Ambiguous attachment")
+        for name,h in zip(ids,req["image_sha256"]):
+            if not name.startswith("onboard_") or not name[8:].isalnum():
+                raise ValueError("Invalid frame")
+            meta=read(arm/(name+".json"))
+            key=meta["exposure"]
+            if not key.startswith("onboard_") or not key[8:].isalnum():
+                raise ValueError("Invalid shutter")
+            frame=read(raw/(key+".json"))
+            if (frame["received"]>req["dispatched_monotonic_seconds"] or frame["key"]!=meta["key"]
+                    or frame["epoch"]!=origin["epoch"] or
+                    {frame["sha256"],meta["sha256"],digest(arm/(name+".jpg")),digest(raw/(key+".jpg"))}!={h}):
+                raise ValueError("Unverified image")
+            shown[name]=frame
+        answer=req["output"]
+        when=req["return_monotonic_seconds"]
+        for book in books:
+            book.accept(answer,shown,when)
+        action=answer.get("action") or {}
+        if action.get("type")!="move" or resolve_station(action["goal"],origin["goals"])!="H":
+            continue
+        allowed=[book.permits("H") for book in books]
+        # The decision is now closed. Do not project subsequent replies.
+        expected=named_reference(cfg,read(folder/"simulation/private/truth.json")["devices"])
+        masks=read(folder/"masks.json")
+        source={name:dict(key=v["key"],valid=masks[name]["valid"]) for name,v in shown.items()}
+        row=answer["records"][0]
+        item=named_item(row,sites,cfg["transfer"]["family"],linked=source)
+        if not item or expected!={item[0]:item[1]} or allowed!=[False,True] or old["passed"]:
+            raise ValueError("Physical or historical check failed")
+        jobs,moves,_=clock_data(folder)
+        sent=jobs[i-1][0]
+        extra=[(a,b,k,v) for a,b,k,v in moves if sent<=a<b<=when]
+        return dict(group=group,method=method,sealed=digest(folder/"digests.json"),
+            first_home_request=i,before=allowed[0],after=allowed[1],
+            verified_id_and_fields=True,strict_actual=old["passed"],
+            subsequent_actual_calls=len(calls)-i,subsequent_actual_service_s=sum(b-a for a,b,_,_ in jobs[i:]),
+            concurrent_actions=[v for a,b,k,v in extra if k=="move"],
+            concurrent_seconds=sum(b-a for a,b,k,v in extra),new_sends=0)
+    raise ValueError("No evidenced return command")
 
 
 def decide(folder,cfg):
@@ -270,10 +378,16 @@ if __name__=="__main__":
     ap.add_argument("--public-check",type=Path)
     ap.add_argument("--prefix-out",type=Path)
     ap.add_argument("--survey-out",type=Path)
+    ap.add_argument("--named-prefix-out",type=Path)
     ap.add_argument("--summary",action="store_true",help="Also reconcile all-attempt and common-success cohorts")
     ap.add_argument("groups",nargs="*")
     args=ap.parse_args()
-    if args.survey_out and not args.prefix_out and not args.public_check and args.groups and not args.summary:
+    if args.named_prefix_out:
+        if args.groups or args.summary or args.survey_out or args.prefix_out or args.public_check:
+            ap.error("Choose only the named replay")
+        data=[target_prefix("row-cross10",m) for m in ("original","flexed")]
+        write(args.named_prefix_out,data)
+    elif args.survey_out and not args.prefix_out and not args.public_check and args.groups and not args.summary:
         data=single_pass_audit(args.groups,args.survey_out)
     elif args.public_check and not args.prefix_out and not args.groups and not args.survey_out:
         data=summary(args.public_check) if args.summary else validate(args.public_check)

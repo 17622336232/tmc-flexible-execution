@@ -204,12 +204,15 @@ def fixture(cfg):
         if t.get("scope")=="one":
             profile={"row-cross10":("campus","locate_access","CP-",("blocked",)),
                      "row-cross11":("warehouse","locate_boxes","BAY-",("box_count","color"))}
+            profile.update({"row-cross12":profile["row-cross11"],"row-cross13":profile["row-cross10"]})
+            updated=cfg["id"] in ("row-cross12","row-cross13")
             scene,family,prefix,fields=profile[cfg["id"]]
             sensor=public_controls(cfg)["inspection"]
             if (t.get("mode")!="survey" or t["scene"]!=scene or t["family"]!=family
                     or sensor.properties!=fields or sensor.registry!=tuple(prefix+"%02d"%n for n in range(1,5))
                     or t.get("explicit_choice") is not True or cfg["count"]!=4 or x is not None
-                    or set(t)!={"mode","scene","family","scope","properties","subject","public_names","explicit_choice"}
+                    or set(t)-{"reference"}!={"mode","scene","family","scope","properties","subject","public_names","explicit_choice"}
+                    or ("reference" in t)!=updated or updated and t["reference"]!="from_photo"
                     or "decision_clock_sha256" not in cfg or "whole_clock_sha256" in cfg
                     or cfg["study"]!="development" or set(cfg["order"])!={"srdrone","typefly","original","flexed"}):
                 raise ValueError("Unexpected named search")

@@ -23,7 +23,7 @@ from test_flexed_v8_cross import SITES,Flight,field
 from test_flexed_v8_mobile import Replies,REFERENCE,PYTHON,MAP
 from test_flexed_v8_survey_scope import history
 
-CASES=[read("config/flexed_v8_cross_%d.json"%i) for i in (10,11)]
+CASES=[read("config/flexed_v8_cross_%d.json"%i) for i in (10,11,12,13)]
 
 
 def setup(cfg,hit):
@@ -101,7 +101,8 @@ class Search(Replies):
         for t in tasks:
             key=t.get("station") or t["view"]
             r=reading(self.schema,self.devices[int(key[1:])-1])
-            rows.append(field(self.schema,key,r,t["image_id"]))
+            obj=r["asset_id"] if self.schema.accept_asset_ref else key
+            rows.append(dict(field(self.schema,key,r,t["image_id"]),object_id=obj))
         if self.method in ("srdrone","typefly"):
             return dict(records=rows)
         hit=any(r["facts"]["reading"]["selected"] for r in rows)
@@ -166,6 +167,39 @@ class Named(TestCase):
             changed["transfer"]["public_names"].reverse()
             with self.assertRaises(ValueError):
                 fixture(changed)
+
+    def test_aliases_require_a_real_attachment_and_exact_name(self):
+        for cfg in CASES[2:]:
+            t=public_controls(cfg)["inspection"]
+            item=reading(t,setup(cfg,2)[1])
+            row=dict(field(t,"S2",item,"pic"),object_id=t.target)
+            meta=dict(received=1,sha256="bound",key="S2",epoch="v",valid=True)
+            sources={"pic":meta}
+            for mod,images in [(dict(row,object_id=t.target+"x"),sources),
+                               (dict(row,evidence_image_id="other"),sources),
+                               (dict(row,object_id=next(n for n in t.registry if n!=t.target)),sources),
+                               (row,{}),(row,{"pic":dict(meta,received=3)}),
+                               (row,{"pic":dict(meta,epoch="earlier")}),
+                               (dict(row,object_id="S3"),sources)]:
+                b=Ledger(SITES,"v",schema=t)
+                self.assertFalse(b.accept(dict(records=[mod]),images,2))
+                self.assertFalse(b.permits("H"))
+            b=Ledger(SITES,"v",schema=t)
+            self.assertEqual(b.accept(dict(records=[row]),sources,2),["S2"])
+            self.assertTrue(b.permits("H"))
+            self.assertEqual(row["object_id"],t.target)
+            rep=dict(outcome="accepted",include_verified=True,records=[row])
+            self.assertIsNotNone(b.verified_records(rep))
+            wrong=dict(row,evidence_image_id="other")
+            self.assertIsNone(b.verified_records(dict(rep,records=[wrong])))
+            kind=cfg["transfer"]["family"]
+            self.assertIsNone(named_item(row,SITES,kind))
+            self.assertIsNone(named_item(row,SITES,kind,linked={"pic":dict(meta,valid=False)}))
+            self.assertEqual(named_item(row,SITES,kind,linked=sources)[0],"S2")
+            # Repeated delivery and fake rows are not silently erased.
+            self.assertEqual(len(target_records(b,[row,row])),2)
+            self.assertEqual(target_records(b,[wrong]),[wrong])
+            self.assertNotIn("S2",t.registry)
 
     def test_wait_or_advance_must_depend_on_possible_early_exit(self):
         for cfg in CASES:

@@ -12,7 +12,8 @@ NAMES={"srdrone":"SRDrone","typefly":"TypeFly","original":"原版 GPT","flexed":
 TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":"并列最少","row-cross04":"并列最多",
         "row-cross05":"校园禁停位","row-cross06":"按颜色找货",
         "row-cross07":"全仓盘点","row-cross08":"校园找车","row-cross09":"核对订单",
-        "row-cross10":"指定通道","row-cross11":"指定货位"}
+        "row-cross10":"指定通道","row-cross11":"指定货位",
+        "row-cross12":"指定货位","row-cross13":"指定通道复核"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -143,6 +144,8 @@ def behavior(row,folder):
         return "未通过"
     events=lines(folder/"private/robot/scheduler.jsonl")
     actions=[]
+    if any(e["event"]=="search-overrun" for e in events):
+        actions.append("已拍到目标，等待时多走一处")
     if row["adopted"]:
         actions.append("提前取证并采用 %d 张"%row["adopted"])
     if row["deferred"]:

@@ -391,7 +391,7 @@ class Collective(TestCase):
     def test_public_contrast(self):
         from scripts.flexed_v8_cross import validate
         result=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in range(1,10)})
+        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in range(1,11)})
         for key in result:
             self.assertEqual(set(result[key]),{"srdrone","typefly","original"})
         self.assertFalse(result["row-cross04"]["srdrone"]["both"])
@@ -400,8 +400,10 @@ class Collective(TestCase):
         self.assertAlmostEqual(result["row-cross04"]["typefly"]["saved_fraction"],.2151,places=4)
         from scripts.flexed_v8_cross import summary
         data=summary(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        self.assertEqual(data["development"]["dispatches"],179)
+        self.assertEqual(data["development"]["dispatches"],194)
         self.assertEqual(data["one_pass"]["dispatches"],68)
+        self.assertEqual(data["single_target"]["dispatches"],15)
+        self.assertFalse(result["row-cross10"]["srdrone"]["both"])
         self.assertEqual(data["one_pass"]["flexed_on_success"]["adopted"],0)
         self.assertEqual(len(data["development"]["all_four"]["all_succeeded"]["groups"]),5)
         self.assertIsNone(result["row-cross06"]["original"]["saved_fraction"])

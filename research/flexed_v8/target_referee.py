@@ -33,7 +33,21 @@ def named_reference(cfg,devices):
     return only
 
 
-def named_item(r,sites,family):
+def named_item(r,sites,family,*,linked=None):
+    """Resolve the optional name format independently of the controller.
+
+    A read can use only the supplied attachment. A final report can use a
+    previously registered image, and still needs a matching earlier receipt.
+    """
+    if (linked is not None and isinstance(r,dict) and type(r.get("object_id")) is str
+            and r["object_id"] not in sites):
+        pic=r.get("evidence_image_id")
+        f=r.get("facts")
+        v=f.get("reading") if isinstance(f,dict) else None
+        if (not isinstance(pic,str) or pic not in linked or not isinstance(v,dict)
+                or r["object_id"]!=v.get("asset_id") or not linked[pic].get("valid")):
+            return None
+        r=dict(r,object_id=linked[pic]["key"])
     if (not isinstance(r,dict) or not isinstance(r.get("object_id"),str) or r["object_id"] not in sites
             or not isinstance(r.get("evidence_image_id"),str) or not r["evidence_image_id"]
             or not isinstance(r.get("facts"),dict) or set(r["facts"])!={"reading"}):
