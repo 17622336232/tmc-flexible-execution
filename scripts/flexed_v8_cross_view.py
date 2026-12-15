@@ -16,7 +16,11 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross12":"指定货位","row-cross13":"指定通道复核",
         "row-cross14":"全排通道查堵","row-cross15":"指定货位查单",
         "row-cross16":"超过两箱","row-cross17":"只报畅通",
-        "row-cross18":"按订单查缺货","row-cross19":"按订单查超量"}
+        "row-cross18":"按订单查缺货","row-cross19":"按订单查超量",
+        "row-cross20":"校园禁停与车色","row-cross21":"查指定货位订单",
+        "row-cross22":"畅通后查挂架","row-cross23":"货位数量门槛",
+        "row-cross24":"查指定通道","row-cross25":"最多并列再查号",
+        "row-cross26":"整排查堵","row-cross27":"订单不符核查"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -108,6 +112,7 @@ def evidence(folder,meta,cap):
     start=run["started"]
     offered={a["key"]:a for a in g["adopted"]}
     photos=[]
+    receipts=lines(folder/"private/robot/scheduler.jsonl")
     for row in (run.get("report") or {}).get("records",[]) or []:
         if not isinstance(row,dict):
             continue
@@ -128,10 +133,15 @@ def evidence(folder,meta,cap):
         item=offered.get(site)
         earlier=item and item["exposure_before_return"]
         label=("等第 %d 问时拍摄"%item["step"] if earlier else "常规取证")
+        accepted=next((e["call"] for e in receipts if e["event"]=="receipt" and e["call"]>=proof["call"]
+                 and site in e.get("accepted",[]) and proof["source"] in e.get("source_ids",[])),None)
+        note=f'第 {proof["call"]} 问有证据'
+        if accepted and accepted!=proof["call"]:
+            note+=f'，第 {accepted} 问入账'
         text=f'{site} · {title(row)}'
         photos.append((proof["camera"],f"""<figure><img loading="lazy" alt="{text}" src="data:image/jpeg;base64,{jpg}">
 <figcaption class="{'early' if earlier else ''}"><strong>{text}</strong>
-<small>{proof["camera"]-start:.2f} 秒 · {label} · 第 {proof["call"]} 问确认</small></figcaption></figure>"""))
+<small>{proof["camera"]-start:.2f} 秒 · {label} · {note}</small></figcaption></figure>"""))
     def track(events,role):
         body=[]
         for a,b,k,v in events:
@@ -337,14 +347,14 @@ def filter_note(root,cfg):
     else:
         terms=[]
         for field,op,value in info["proposed"]:
-            label={"box_count":"箱数","blocked":"通道堵塞"}[field]
+            label={"box_count":"箱数","blocked":"通道堵塞","restricted":"禁停线","vehicle_present":"有车辆"}[field]
             text={True:"是",False:"否"}[value] if type(value) is bool else str(value)
             if value=="order_count":
                 text="该编号的订单箱数"
             terms.append(f"{label} {escape(op)} {escape(text)}")
         rule="首答提出“"+" 且 ".join(terms)+"”，已通过边界检查"
-    suffix=("首答同意委托" if info["issued"] else "未委托单图续行")
-    return f'<p class="hint">{rule}。{suffix}。实际按单图结果续行 {info["continuations"]} 次，交回普通决策 {info["handoffs"]} 次。</p>'
+    suffix=("首答的委托已生效" if info["issued"] else "首答未形成有效的判图委托")
+    return f'<p class="hint">{rule}。{suffix}。按委托结果续行 {info["continuations"]} 次，交回普通决策 {info["handoffs"]} 次。</p>'
 
 
 def section(key):
@@ -464,12 +474,54 @@ label{{cursor:pointer;color:#17566a}}.toggle:checked+label{{color:#934412}}
     print(out,len(cases))
 
 
+def continuation(groups):
+    """Show the source of the order decision separately from actual use."""
+    from scripts.flexed_v8_cohort_report import cohort
+    rows=cohort([int(k[-2:]) for k in groups])
+    body=[]
+    def cell(r):
+        if r["first_plan"]=="whole":
+            label="首答合问"
+        elif r["first_plan"]=="stop":
+            label="命中就停"
+        elif r["first_plan"]=="absent":
+            label="无有效程序"
+        else:
+            label="其他程序"
+        if r["whole_adopted"]:
+            label+=" · 采用四图"
+        elif r["whole_request"].startswith("whole_"):
+            label+=" · 未全用"
+        return label
+    for key in groups:
+        v={r["method"]:r for r in rows if r["group"]==key}
+        a=v["flexed"]
+        plan={"together":"整排合问","each":"逐处问","invalid":"格式未识别",
+              "unspecified":"未提供" if a["task_scope"]=="all" else "不适用"}[a["first_plan"]]
+        q={"changed":"改了顺序","kept":"保持首选","not_compared":"未作双向比价"}[a["selection"]]
+        if a["selection"]!="not_compared" and not a["choice_reached"]:
+            q+=" · 未走到判读"
+        delivery="四图采用" if a["whole_adopted"] else "其余执行"
+        if not a["passed"]:
+            delivery="未通过"
+        body.append(f'<tr><td><a href="#{key}">{escape(TITLES[key])}</a></td>'
+            f'<td>{cell(v["srdrone"])}</td><td>{cell(v["typefly"])}</td>'
+            f'<td>{plan}</td><td>{q}</td><td>{delivery}</td></tr>')
+    return f"""<section><h2>是哪一步选了这条路？</h2>
+<p>前两列核对原始程序与报告。后三列分开看 FlexED 收到的首选、调度器的决定和实际交付。</p>
+<div class="scroll"><table class="means"><tr><th>任务</th><th>SRDrone</th><th>TypeFly</th>
+<th>GPT 给出的首选</th><th>FlexED 比价</th><th>实际结果</th></tr>{''.join(body)}</table></div>
+<small>只有在同一次独立巡查可以交齐、获得完整授权的情况下才比较逐问与四图判读。查找与条件复核另看各自的行动记录。</small></section>"""
+
+
 def render(groups,out):
     if (out.suffix!=".html" or BASE.resolve() not in out.resolve().parents or not groups
             or len(set(groups))!=len(groups) or not set(groups)<=set(TITLES)):
         raise ValueError("Keep original photos in the private results area")
     nav="".join(f'<a href="#{k}">{v}</a>' for k,v in TITLES.items() if k in groups)
     parts="".join(section(k) for k in groups)
+    matched=all(read(BASE/k/"registration.json")["config"].get("cohort")=="role-and-continuation-01" for k in groups)
+    attribution=continuation(groups) if matched else ""
     page=f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
@@ -478,8 +530,12 @@ def render(groups,out):
 <h1>等待判断时，机器人做了哪些有用的事？</h1>
 <p>同一任务四种做法，从接令计时到返航交付。展开各方法，核对实际采用的照片和它对应的那一次判断。</p>
 <small>GPT-6.1 Terra medium　·　CPU 仿真飞行　·　SRDrone 与 TypeFly 为平台适配　·　仅本地查看</small>
-{populations(groups)}{by_requirement(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
+{populations(groups)}{attribution}{by_requirement(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
 </main></body></html>"""
+    if matched:
+        page=page.replace("开发期间有版本变化。","所有任务使用同一执行版本。").replace(
+            "各组为不同阶段的开发数据。","各组为同版开发数据。").replace(
+            "各组可能有接口版本差异，","每项仅一个新布局，")
     out.parent.mkdir(exist_ok=True,parents=True)
     with out.open("x") as f:
         f.write(page)

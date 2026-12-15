@@ -230,7 +230,7 @@ class TransferDesign(TestCase):
                 v["selected"]=not v["selected"]
                 self.assertFalse(agrees(pred,r,"f"))
 
-def test_replay_multifield_without_filling_missing_color(self):
+    def test_replay_multifield_without_filling_missing_color(self):
         from scripts.flexed_v8_cross import first_filter_checks
         from scripts.flexed_v8_generalization import config
         name="scripts.flexed_v8_cross.lines"

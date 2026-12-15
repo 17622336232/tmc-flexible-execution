@@ -1,5 +1,7 @@
 # FlexED V8 跨任务开发验证
 
+[同一版本 8 组新对照与选错原因](FLEXED_V8_CONTINUATION.md#同一版本八组完整任务实测) · [新对照逐趟数据](FLEXED_V8_TRANSFER_METRICS.csv)
+
 [十六组完整结果](#十六组完整结果) · [首答与现场筛选](FLEXED_V8_FILTER.md) · [单图委托](FLEXED_V8_COMMISSION.md) · [调度与判图成本](FLEXED_V8_SEARCH_COST.md) · [十二组完整结果](#十二组完整结果) · [指定目标与早停](FLEXED_V8_NAMED.md) · [九组开发实测](#九组开发实测) · [订单任务与时钟复核](FLEXED_V8_DECISION_CLOCKS.md) · [八组完整任务](#八组完整任务) · [六组开发任务汇总](#六组开发任务汇总) · [无需近拍的跨任务对照](FLEXED_V8_SURVEY.md) · [原 24 类任务的理解检查](FLEXED_V8_LANGUAGE.md) · [四组汇总与局限](#四组汇总与局限) · [两组首轮结果](#两个首轮任务的实测) · [并列比较和三组合计](#第三项结果与归因) · [逐趟数据](FLEXED_V8_CROSS_METRICS.csv)
 
 ## 18 组开发结果
