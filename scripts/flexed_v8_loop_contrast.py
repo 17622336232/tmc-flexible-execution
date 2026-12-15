@@ -115,7 +115,7 @@ def await_confirmation(loop,task,choice,data,prior,at,site,signal):
 
 def replay(ep,cfg,h,variant,*,held_survey=None):
     method=("without-history" if variant in ("fixed-fewest","fixed-separate")
-            else "flexed" if variant=="flexed" else ep.name)
+            else "prefetch" if variant=="prefetch" else "flexed" if variant=="flexed" else ep.name)
     hold_d=variant in ("hold-both","hold-number")
     hold_s=held_survey is not None or variant in ("hold-both","hold-front")
     class Conditional(Recorded):
@@ -361,7 +361,7 @@ def study(ep,*,fixed=False,confirmed=False):
                 bound.update(earlier_six_count=len(terminals),earlier_six_min_s=min(terminals,default=None))
                 out.update(conditional=bound)
         return out
-    modes=("unchanged","fixed-separate","fixed-fewest") if fixed else MODES
+    modes=("unchanged","fixed-separate","fixed-fewest","prefetch") if fixed else MODES
     results=[replay(ep,cfg,h,v) for v in modes]
     q,body,_=clock_data(ep)
     questions=lines(ep/"private/robot/model_calls.jsonl")

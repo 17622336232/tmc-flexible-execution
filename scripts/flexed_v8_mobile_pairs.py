@@ -100,6 +100,24 @@ def registration():
              max_sends=len(SLOTS))
 
 
+def source_trial(root,pair,registry):
+    """Resolve the donor independently of observed contents or grades."""
+    if root==ROOT:
+        return TRIAL
+    if "ordinary_group" in registry:
+        import re
+        name=registry["ordinary_group"]
+        if (not re.fullmatch("row-dev[0-9]{2}",name) or pair not in ("flexed","common")
+                or pair not in registry["order"]):
+            raise ValueError("Unregistered photo donor")
+        origin=BASE/name
+        manifest=origin/"registration.json"
+        if digest(manifest)!=registry["files"][str(manifest)]:
+            raise ValueError("Historical registration changed")
+        return origin/pair
+    return BASE/pair/"flexed"
+
+
 def verify_registration(frozen,root=ROOT):
     if root==ROOT and frozen["source"]!=digest(TRIAL/"digests.json"):
         raise ValueError("Changed raw archive")
@@ -118,7 +136,7 @@ def verify_registration(frozen,root=ROOT):
                 raise ValueError("Fixed receipt changed")
         r=rows[0]
         spec=frozen["inputs"][pair]
-        if root!=ROOT and spec["source"]!=digest(BASE/pair/"flexed"/"digests.json"):
+        if root!=ROOT and spec["source"]!=digest(source_trial(root,pair,frozen)/"digests.json"):
             raise ValueError("Changed source archive")
         if (r["instructions_sha256"],r["input"],r["image_sha256"])!=(spec["prompt"],spec["payload"],spec["images"]):
             raise ValueError("Input mismatch")
@@ -134,7 +152,7 @@ def assess(frozen,root=ROOT):
         raise ValueError("No sealed position")
     results=[]
     for pair,r in complete:
-        trial=TRIAL if root==ROOT else BASE/pair/"flexed"
+        trial=source_trial(root,pair,frozen)
         count=2 if root==ROOT else 3
         for file in ("masks.json","simulation/private/truth.json"):
             if digest(trial/file)!=read(trial/"digests.json")[file]:

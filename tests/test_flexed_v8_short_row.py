@@ -228,3 +228,36 @@ class ConfirmedDeparture(TestCase):
                     ("D2",24.5,body+[(23.,24.,"photo","S4")])):
             with self.assertRaises(ValueError):
                 bound(*bad)
+
+class FixedFrontPacket(TestCase):
+    def test_preserve_only_previously_known_records(self):
+        from copy import deepcopy
+        from scripts.flexed_v8_terminal_fronts import isolated_request
+        views=[dict(image_id="pic%d"%k) for k in range(5)]
+        packet=dict(view_history=views,recent_images=[views[0],*views[2:4]],current_image_id="pic4",
+              pending_surveys=[dict(station="S%d"%i,image_id="pic%d"%i,field="cracked") for i in (2,3,4)],
+              recent_actions=[dict(action=dict(type="move",goal=s)) for s in ("S1","S2")],
+              geometry=dict(station="S4"),memory="",
+              records=[dict(object_id="S1",facts=dict(cracked=False),evidence_image_id="pic1")])
+        isolated_request(packet)
+        for change in (lambda r:r["records"].append({"object_id":"S4"}),
+                       lambda r:r["pending_surveys"][1].update(field="asset_id"),
+                       lambda r:r["pending_surveys"][0].update(image_id="pic4"),
+                       lambda r:r["records"][0]["facts"].update(cracked=None),
+                       lambda r:r["records"][0].update(object_id="S2"),
+                       lambda r:r["view_history"][1].update(image_id="pic2"),
+                       lambda r:r.update(memory="later facts"),
+                       lambda r:r.update(pending_recheck={"station":"S3"}),
+                       lambda r:r["recent_actions"].append(dict(action=dict(type="observe")))):
+            modified=deepcopy(packet)
+            change(modified)
+            with self.assertRaises(ValueError):
+                isolated_request(modified)
+
+    def test_registration_rejects_redirection_of_source(self):
+        from scripts.flexed_v8_mobile_pairs import source_trial,BASE
+        root=BASE/"example"
+        self.assertEqual(source_trial(root,"row-dev06",{}),BASE/"row-dev06"/"flexed")
+        for name,arm in (("../row-dev06","flexed"),("row-dev06","original"),("row-dev03","../flexed")):
+            with self.assertRaises(ValueError):
+                source_trial(root,arm,dict(ordinary_group=name,order=[arm]))

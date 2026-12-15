@@ -29,18 +29,18 @@ def posed(group):
     return materials(group,GROUPS)
 
 
-def materials(group,cohort):
+def materials(group,cohort,*,arm="flexed",count=6,offsets=(0,1,3)):
     """Use the named development source, keeping the original registration fixed."""
-    if group not in cohort:
+    if group not in cohort or arm not in ("flexed","common") or count not in (4,6):
         raise ValueError("Development layout outside registration")
-    ep=BASE/group/"flexed"
+    ep=BASE/group/arm
     seals=read(ep/"digests.json")
     cfg=read(ep.parent/"registration.json")["config"]
     def check(p):
         if digest(p)!=seals[str(p.relative_to(ep))]:
             raise ValueError("Changed camera archive")
         return p
-    if (cfg["count"]!=6 or cfg["id"]!=group or cfg["study"]!="development"
+    if (cfg["count"]!=count or arm not in cfg["order"] or cfg["id"]!=group or cfg["study"]!="development"
             or cfg["model"]!="gpt-6.1-terra" or cfg["effort"]!="medium"
             or read(check(ep/"start.json"))["registration"]!=digest(ep.parent/"registration.json")):
         raise ValueError("Need ordinary matched equipment")
@@ -52,9 +52,9 @@ def materials(group,cohort):
     work={v["call"]:v for v in journal if v["event"]=="work-update"}
     order=work[1]["scope"]
     variants={}
-    if len(order)!=6 or set(order)!={"S"+str(k) for k in range(1,7)}:
+    if len(order)!=count or set(order)!={"S"+str(k) for k in range(1,count+1)}:
         return {}
-    for offset in (0,1,3):
+    for offset in offsets:
         index=1+offset
         if index+3>len(questions) or index not in receipts or not work.get(index,{}).get("on_owed"):
             continue
@@ -117,7 +117,7 @@ def materials(group,cohort):
         originals=[(origin,b0)]+items
         shown=[observation_attachment(m["image_id"],b,current=m is photos[-1]) for m,b in originals]
         cfg=dict(cfg,policy=dict(cfg["policy"],flexible_width=True))
-        prompt=Loop(SimpleNamespace(ledger=None),robot,"flexed",cfg).system+MANY_NOTICE
+        prompt=Loop(SimpleNamespace(ledger=None),robot,arm,cfg).system+MANY_NOTICE
         variants[offset]=(prompt,amended,shown)
     return variants
 
