@@ -148,7 +148,9 @@ def first_choice(group):
         if terminal:
             robot.intent=update(robot,answer,goal,first=True)
         else:
-            robot.intent=robot.intent.update(robot.ledger.sites,answer,{},False,rule=sensor.rule)
+            from research.flexed_v8.continuation import plan_references
+            offer=plan_references(answer,robot.ledger.sites)
+            robot.intent=robot.intent.update(robot.ledger.sites,offer,{},False,rule=sensor.rule)
         g=robot.intent
         robot.ledger.offer=g.order
         authorize(robot,answer,first=True)

@@ -24,6 +24,9 @@ STUDY="role-and-continuation-01"
 TRANSFER=(("clear_exit",0),("minimum",1),("local",2),("shortage",3))
 FOLLOW_UP=tuple(range(28,28+len(TRANSFER)))
 STAGED="separate-authority-01"
+TWO_VIEWS=("fire_safety","fire_and_access","locate_extinguisher")
+PAIRED=tuple(range(32,32+len(TWO_VIEWS)))
+PAIR_HASH="535e268aae779448088b6b090366af2560f71a27c7071d1241a6631ad30c4188"
 SOURCE_HASH="16c92fa03583fe50f9ad76bb8e59cf826cc72fa4028d73a569af5337c463d811"
 
 
@@ -41,7 +44,30 @@ def shared():
             *[path(n) for n in (2,4,5,14,16,18)],*[path(n) for n in GROUPS]]
 
 
+def paired(n):
+    # Remaining unmodified non-cabinet requests, selected by missing
+    # task coverage before inspecting any layout or model response.
+    ix=PAIRED.index(n)
+    family=TWO_VIEWS[ix]
+    names=sorted(read(path(14))["transfer"]["public_names"])
+    statement,spec,_=make_task(family,[dict(identity=k,temperature=0) for k in names],
+                               Random(920000+n))
+    cfg=read(path(18))
+    for key in ("read_clock_sha256","decision_clock_sha256","whole_clock_sha256"):
+        cfg.pop(key,None)
+    return dict(cfg,cohort="two-source-01",id="row-cross%02d"%n,seed=610840+n,
+                order=[ARM[i] for i in ORDERS[ix]],probe_clock_sha256=EXPECTED,
+                pair_clock_sha256=PAIR_HASH,
+                purpose="Remaining campus tasks. Either view first, both views for matches. No in-cohort changes.",
+                instruction=statement.partition(" 报告中以 object_id")[0],
+                transfer=dict(scene=SCENES[family],mode="paired",family=family,
+                              properties=spec["required"],public_names=names,
+                              scope="one" if spec.get("target") else "all"))
+
+
 def config(n):
+    if n in PAIRED:
+        return paired(n)
     if n not in GROUPS+FOLLOW_UP:
         raise ValueError("Outside this cohort")
     later=n in FOLLOW_UP
@@ -92,7 +118,7 @@ def validate(cfg):
     controls=public_controls(cfg)
     if any(k in controls for k in ("family","seed","cohort","purpose","id","order","target","tests")):
         raise ValueError("Design entered the robot")
-    if cfg["transfer"].get("mode")=="survey":
+    if cfg["transfer"].get("mode") in ("survey","paired"):
         inst=controls["inspection"]
         if inst.single_target!=(cfg["transfer"]["scope"]=="one"):
             raise ValueError("Wrong public task scope")
@@ -125,9 +151,11 @@ def check(group_ids=GROUPS):
 if __name__=="__main__":
     parser=ArgumentParser()
     parser.add_argument("mode",choices=("new","verify","registered"))
-    parser.add_argument("--follow-up",action="store_true")
+    selection=parser.add_mutually_exclusive_group()
+    selection.add_argument("--follow-up",action="store_true")
+    selection.add_argument("--paired",action="store_true")
     opt=parser.parse_args()
-    selected=FOLLOW_UP if opt.follow_up else GROUPS
+    selected=PAIRED if opt.paired else (FOLLOW_UP if opt.follow_up else GROUPS)
     if opt.mode=="registered":
         print(check(selected))
     else:

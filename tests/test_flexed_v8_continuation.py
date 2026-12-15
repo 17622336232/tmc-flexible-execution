@@ -34,6 +34,8 @@ class Reply(Synthetic):
             assert len(images)==len(self.asks[-1])
             assert "question_photos" in prompt
             result={"records":r["records"]}
+            if self.damage=="advice":
+                result.update(status="Info only",action=dict(type="move",goal="H"))
             if self.calls==2 and self.damage=="omit":
                 result["records"]=r["records"][1:]
                 self.observed.pop("S1",None)
@@ -69,7 +71,7 @@ def run(cfg,values,mode,*,group="group",after=SITES,damage=None,prior=None,leg="
                 model=actor,trace=Timeline(root/"timeline.jsonl"),method="flexed",settings=settings,started=monotonic())
         log=lines(root/"scheduler.jsonl")
         assert not robot.ledger.violations and not robot.ledger.conflict
-        if damage:
+        if damage in ("revoke","omit"):
             assert not any(e["event"]=="stage-follow" for e in log)
             assert not any(e["event"]=="standing-finish" and e["step"]==2 for e in log)
         if actor.spec.collective:
@@ -101,6 +103,25 @@ class Continuation(TestCase):
                 self.assertFalse(robot.probe_basis or robot.camera_order)
                 self.assertFalse(update(robot,dict(r,work=None),"S1",first=False).order)
 
+    def test_normalization_preserves_order_but_cannot_complete_a_partial_list(self):
+        from research.flexed_v8.continuation import plan_references
+        from itertools import permutations
+        for mode in ("each","together"):
+            for ordering in permutations(SITES):
+                instructions=dict(work=dict(on_read=mode,after_survey=["D"+k[1:] for k in ordering]))
+                self.assertEqual(plan_references(instructions,SITES)["work"]["after_survey"],list(ordering))
+                self.assertTrue(all(k.startswith("D") for k in instructions["work"]["after_survey"]))
+        for seq in (None,"D1,D2,D3,D4",["D1","D1","D3","D4"],["S3","D2","D4","D1"],
+                    ["D2","D3","D4"],["D2","D3","D4",{}],["D2","D3","D4","D5"]):
+            inp=dict(work=dict(on_read="together",after_survey=seq))
+            self.assertIs(plan_references(inp,SITES),inp)
+        for cfg in GATED:
+            values=(2,2,2,2) if cfg in GATED[2:] else (True,True,True,True)
+            packet,path,log=run(cfg,values,"together",after=("D4","D3","D2","D1"))
+            self.assertTrue(any(v["event"]=="recheck-alias-resolved" for v in log))
+            self.assertEqual(path,list(SITES)+["D4","D3","D2","D1","H"])
+            self.assertEqual(packet[0],list(SITES))
+
     def test_gated_including_ties_and_negative_findings(self):
         for cfg in GATED:
             values=(2,3,3,2) if cfg in GATED[2:] else (True,False,False,True)
@@ -115,6 +136,18 @@ class Continuation(TestCase):
                 self.assertTrue(decision["proof"]["ok"])
                 self.assertEqual(decision["proof"]["tail"]["declared_cases"],15 if cfg in GATED[2:] else 16)
                 self.assertEqual(decision["why"],"preserve-authorized-stage-plan")
+
+    def test_reading_metadata_never_sets_the_goal(self):
+        for cfg in GATED:
+            values=(2,3,3,2) if cfg in GATED[2:] else (True,False,False,True)
+            for mode in ("each","together"):
+                tasks,route,log=run(cfg,values,mode,damage="advice")
+                self.assertEqual(route[-1],"H")
+                self.assertEqual(route.count("H"),1)
+                self.assertEqual(len(tasks),3 if mode=="together" else 6)
+                self.assertEqual(sum(e["event"]=="stage-follow" for e in log),len(tasks))
+                self.assertEqual(sum(e["event"]=="sensor-advice-ignored" for e in log),len(tasks))
+                self.assertFalse(any(e["event"]=="stage-control-returned" for e in log))
 
     def test_group_is_not_required_for_separate_reading(self):
         for cfg in GATED:

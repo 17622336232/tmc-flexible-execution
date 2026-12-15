@@ -46,11 +46,17 @@ class RowRobot:
         self.stage_plan=None
         self.separate_grants=False
         self.probe_basis=None
-        self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
+        self.dual_reader=getattr(self.inspection,"pair_sources",False)
+        self.packet_ok=None
+        book=Ledger
+        if getattr(self.inspection,"pair_sources",False):
+            from .dual_sensor import PairLedger
+            book=PairLedger
+        self.ledger=book(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
         self.presented=set()
         self.intent=Intention()
-        self.update_work=settings['policy'].get('reconcile_updates',False)
+        self.update_work=settings['policy'].get('reconcile_updates',False) and book is Ledger
         self.many_order=bool(settings["policy"].get("many_order") and settings["policy"].get("released_order"))
         self.dispatch_clock=settings['policy'].get('dispatch_clock',False)
         self.costs=Costs(flight.goals,history)
@@ -111,6 +117,8 @@ class RowRobot:
             self.log("denied",requested=k,missing=[v.name for v in self.ledger.outstanding])
             if getattr(self.inspection,"survey_only",False):
                 raise ValueError("Finish the independent survey before returning. Only Sn and H exist.")
+            if getattr(self.inspection,"pair_sources",False):
+                raise ValueError("Before returning, resolve outstanding observations "+str([w.name for w in self.ledger.outstanding]))
             if self.inspection:
                 raise ValueError("The matching survey must have returned and triggered review. Finish all evidence before H.")
             raise ValueError("Position is not released. Check this cabinet's returned positive or finish all readings before H.")
@@ -172,19 +180,22 @@ class RowRobot:
             # receipt and let only the earlier explicit grant supply an action.
             stage=self.stage_plan is not None and bool(data.get("question_photos"))
             reader=self.read_access and bool(data.get("question_photos"))
-            if (reader or stage) and self.separate_grants:
+            dual=self.dual_reader and bool(data.get("question_photos"))
+            if dual or (reader or stage) and self.separate_grants:
                 from .continuation import sensor_only
                 observation=sensor_only(result,self.ledger.sites)
                 if observation is not result:
                     self.log("sensor-advice-ignored",call=model.calls)
                     result=observation
-            a={} if reader or stage else ((result.get("action") or {}) if isinstance(result,dict) else {})
+            a={} if reader or stage or dual else ((result.get("action") or {}) if isinstance(result,dict) else {})
             self.last_return=dict(step=model.calls,at=data.get("geometry",{}).get("station"),
                 id=data.get("current_image_id"),type=a.get("type"),to=self.resolve(a.get("goal")),
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             accept=now<self._end and self.fresh()
             group=reader and len(data["question_photos"])>1
-            if stage:
+            if dual:
+                self.packet_ok=(model.calls,accept and self.ledger.matches_question(result,data["question_photos"],shown))
+            elif stage:
                 from .continuation import checked,stop
                 accept=accept and checked(self,result,data,shown)
                 if not accept:
@@ -206,6 +217,10 @@ class RowRobot:
                 if accept and isinstance(self.inspection,FilterSurvey):
                     accept=self.read_filter is not None and agrees(self.read_filter,result,data["current_image_id"])
             observation=dict(records=result["records"]) if (reader or stage) and accept else result
+            if dual:
+                # All three camera clients keep valid partial answers.
+                # An incomplete envelope never grants program continuation.
+                observation={"records":result.get("records")} if isinstance(result,dict) else {}
             added=self.ledger.accept(observation,shown,now) if accept else []
             if self.update_work and not group and not stage and now<self._end and self.fresh():
                 if self.read_access:
@@ -219,7 +234,13 @@ class RowRobot:
                           self.intent,self.ledger.facts,self.ledger.conflict or self.ledger.violations,
                           first=model.calls==1)
                 else:
-                    self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict,
+                    proposal=result
+                    if self.separate_grants and model.calls==1:
+                        from .continuation import plan_references
+                        proposal=plan_references(result,self.ledger.sites)
+                        if proposal is not result:
+                            self.log("recheck-alias-resolved",call=model.calls)
+                    self.intent=self.intent.update(self.ledger.sites,proposal,self.ledger.facts,self.ledger.conflict,
                         rule=self.inspection.rule if self.inspection else "cracked")
                 self.ledger.offer=self.intent.order
                 if self.separate_grants:
@@ -232,7 +253,7 @@ class RowRobot:
             self.presented.update((v["key"],v["received"],v["sha256"]) for v in shown.values())
             source=shown.get(data.get("current_image_id"))
             seconds=None
-            if (not group and not stage and source and source["key"] in added and not data.get("pending_surveys")
+            if (not group and not stage and not dual and source and source["key"] in added and not data.get("pending_surveys")
                     and not data.get("pending_recheck") and not data.get("pending_details")):
                 if not self.dispatch_clock:
                     seconds=now-t
@@ -368,8 +389,14 @@ class Loop:
         if schema:
             self.system=base_system+"\n"+schema.offer()
             self.pair_prompt=self.system+"\n"+schema.query()
+        self.linked=None
+        if getattr(schema,"pair_sources",False):
+            from .paired_execution import PairedWork
+            self.linked=PairedWork(self)
 
     def release(self):
+        if getattr(self,"linked",None):
+            return self.linked.release()
         if self.paused:
             from .survey_pause import restart
             restart(self)
@@ -922,6 +949,8 @@ class Loop:
 
     def decide(self,model,data,images,*,execute,trace,step,image_sha256):
         self.step=step
+        if getattr(self,"linked",None):
+            return self.linked.decide(model,data,images,execute,trace)
         if self.options.get("match_image_width"):
             self.native_views=tuple(data.get("view_history",()))
         paired=None

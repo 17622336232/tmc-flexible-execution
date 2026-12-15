@@ -49,14 +49,26 @@ def sensor_only(reply,sites):
     """
     if not isinstance(reply,dict) or "records" not in reply:
         return reply
-    extra=set(reply)-{"records"}
+    # The camera returns measurements. Explanatory text is never a
+    # permission, motion, condition or report. Reject structured changes,
+    # interruptions and undeclared fields before projecting the envelope.
+    narrative={"status","reason","purpose","description","note","explanation"}
+    if any(type(reply[k]) is not str for k in set(reply)&narrative):
+        return reply
+    extra=set(reply)-{"records"}-narrative
+    if extra in ({"pending"},{"next_action"}) and type(reply[next(iter(extra))]) is str:
+        # Pure commentary on the read endpoint, never a structured work
+        # update. The indicated sites cannot choose any subsequent action.
+        return {"records":reply["records"]}
+    if not extra:
+        return {"records":reply["records"]} if len(reply)>1 else reply
     if extra not in ({"action"},{"next_action"}):
         return reply
     a=reply[next(iter(extra))]
     if not isinstance(a,dict):
         return reply
     targets=set(a)&{"move_to","move","goal"}
-    labels={"reason","purpose","description","note"}
+    labels=narrative
     if (len(targets)!=1 or not set(a)<=targets|labels|{"type","op","immediate"}
             or a.get("immediate",False) is not False or len(set(a)&{"op","type"})>1
             or a.get("type",a.get("op","move")) not in ("move","v","g")
@@ -66,6 +78,27 @@ def sensor_only(reply,sites):
     if type(target) is not str or target not in set(sites)|{detail(k) for k in sites}|{"H"}:
         return reply
     return {"records":reply["records"]}
+
+
+def plan_references(reply,sites):
+    """Normalize a complete permutation of known recheck names to its keys.
+
+    Each published station has exactly one recheck pose. No missing source
+    or unspecified order may be filled in by this conversion. Use only on
+    the first response to a public one-to-one, two-stage instrument.
+    """
+    if not isinstance(reply,dict) or not isinstance(reply.get("work"),dict):
+        return reply
+    w=reply["work"]
+    order=w.get("after_survey")
+    if (not sites or not isinstance(order,list) or len(order)!=len(sites)
+            or any(type(k) is not str for k in order)
+            or w.get("on_read") not in ("each","together")):
+        return reply
+    index={detail(k):k for k in sites}
+    if len(index)!=len(sites) or set(order)!=set(index) or set(index)&set(sites):
+        return reply
+    return dict(reply,work=dict(w,after_survey=[index[k] for k in order]))
 
 
 def camera_choice(reply,robot,*,first):

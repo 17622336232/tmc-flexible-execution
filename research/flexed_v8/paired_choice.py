@@ -1,0 +1,261 @@
+"""One conditional continuation over two complementary observations per location.
+
+Plan and condition bits come from the user's controller and returned measurements.
+No simulation truth, scenario label, future clock, or grade is an argument here.
+"""
+from dataclasses import dataclass
+from itertools import product
+from statistics import median
+from time import perf_counter
+
+from .dual_sensor import opposite
+from .experience import Sample,Price,choose,windows,survival
+from .mobile import distance
+from .proof import Limits,Load,Segment,certify
+
+
+@dataclass(frozen=True)
+class Plan:
+    order: tuple
+    follow: tuple
+    batch: bool
+    combine_follow: bool
+    advance: bool
+    delay: bool
+    finish: bool
+    named: bool
+    filters: tuple
+    epoch: str
+
+    def next(self,facts,delayed=False):
+        """Choose only from the declared order given the *visible* prefix."""
+        if self.named:
+            hit=next((k for k,v in facts.items() if k.startswith("S") and v),None)
+            if hit:
+                return () if opposite(hit) in facts else (opposite(hit),)
+        pending=[k for k in self.order if k not in facts]
+        due=[k for k in self.follow if k not in facts and facts.get(opposite(k)) is True]
+        if pending:
+            if due and not delayed:
+                return tuple(due[:1])
+            return tuple(pending if self.batch else pending[:1])
+        return tuple(due if self.combine_follow else due[:1])
+
+    def active_bits(self,facts):
+        """Exhaustive outcomes needed for movement. Other bits change
+        the report only. They never authorize skipping a missing source."""
+        if self.named:
+            fronts=[k for k in self.order+self.follow if k.startswith("S")]
+            hit=next((k for k in fronts if facts.get(k) is True),None)
+            for match in ([hit] if hit else [k for k in fronts if k not in facts]+[None]):
+                yield {k:(k==match if k.startswith("S") else True) for k in self.order+self.follow}
+            return
+        absent=[k for k in self.order if k not in facts]
+        for bits in product((True,False),repeat=len(absent)):
+            yield dict(facts,**dict(zip(absent,bits)))
+
+    def route(self,facts,values,delayed):
+        """A test witness. Never expose the simulated route to execution."""
+        seen=dict(facts)
+        batches=[]
+        for _ in range(9):
+            group=self.next(seen,delayed)
+            if not group:
+                return tuple(batches)
+            if set(group)&set(seen):
+                raise ValueError("Repeated material")
+            batches.append(group)
+            seen.update({k:values.get(k,True) for k in group})
+        raise ValueError("Continuation does not terminate")
+
+
+def authorize(robot,reply):
+    """Resolve roles by the public camera vocabulary, not by task family."""
+    if not isinstance(reply,dict):
+        return None
+    work=reply.get("work")
+    move=reply.get("action")
+    book=robot.ledger
+    if (not isinstance(work,dict) or not isinstance(move,dict) or move.get("type")!="move"
+            or move.get("immediate",False) is not False or work.get("finish")!="H"
+            or reply.get("report") is not None or reply.get("records") or book.rows
+            or not robot.fresh() or book.conflict or book.violations
+            or robot.scene["catalog"]["scene_conditions"].get("dynamic") is not False):
+        return None
+    first,second=work.get("sweep"),work.get("after_survey")
+    a=set(book.sites)
+    if (any(type(lst) is not list or len(lst)!=4 or any(type(k) is not str for k in lst)
+            or len(set(lst))!=4 for lst in (first,second))
+            or set(first) not in (a,{opposite(k) for k in a}) or set(second)!={opposite(k) for k in first}
+            or robot.resolve(move.get("goal"))!=first[0] or work.get("on_read") not in ("each","together")):
+        return None
+    group=work.get("on_survey")=="group"
+    batch=work["on_read"]=="together"
+    if batch and not group:
+        return None
+    hint=work.get("keep_if")
+    hints=tuple((k,v) for k,v in hint.items() if k in book.schema.properties and type(v) is bool
+                ) if type(hint) is dict else ()
+    return Plan(tuple(first),tuple(second),batch,group and work.get("on_follow")=="together",
+                work.get("on_pair_leg")=="released_leg",work.get("on_owed")=="on_return",
+                work.get("on_finish")=="return_verified",bool(book.schema.single_target),hints,robot.epoch)
+
+
+def steps(goals,a,b):
+    # via_observed can use each previously visited S pose only once,
+    # and each must decrease distance by >.5 m. Include both endpoint
+    # tolerances. This bound does not assume the next pose is observed.
+    if a==b:
+        return 0
+    return 1+sum(k not in (a,b) and k.startswith("S")
+                 and distance(p,goals[b])+.5<=distance(goals[a],goals[b])+.21
+                 for k,p in goals.items())
+
+
+@dataclass(frozen=True)
+class Window:
+    at: str
+    seconds: float
+    motion: float
+    sends: int
+    pending: bool=False
+
+
+def certificate(plan,facts,delayed,frame,goals,options,*,advance=None):
+    """Max over outcomes of the SAME causal program, including missed
+    observation, restoration, one repair, one handback and home reserve.
+    Do not expose an unknown result as a key visible before dispatch.
+    """
+    m,p,s,h,c=[options[k+"_bound"] for k in ("move","photo","service","home","check")]
+    routes=set()
+    for outcome in plan.active_bits(facts):
+        tour=plan.route(facts,outcome,delayed)
+        if not tour or frame.at!=tour[0][-1 if frame.pending else 0]:
+            return {"ok":False,"reason":"pose-or-work"}
+        routes.add(tour)
+    loads=[]
+    extra=1+steps(goals,advance,frame.at) if advance else 0
+    legs={}
+    for tour in routes:
+        future=[k for batch in (tour[1:] if frame.pending else tour) for k in batch]
+        moves=extra
+        for edge in zip([frame.at]+future,future):
+            if edge not in legs:
+                legs[edge]=steps(goals,*edge)
+            moves+=legs[edge]
+        # A single lost answer may involve four already captured sources.
+        # Restore first, retain all those sources and reserve one retry.
+        sends=len(tour)+2
+        photos=len(future)+int(advance is not None)+2
+        motion=moves*m+h
+        seconds=motion+sends*s+photos*p+(moves+2*sends+photos)*c
+        loads.append(Load(seconds,motion,sends))
+    worst=Load(max(r.seconds for r in loads),max(r.energy for r in loads),max(r.sends for r in loads))
+    proof=certify((Segment("same-physical-endpoint",(),{():worst}),),{}, {},
+                  Limits(frame.seconds,frame.motion,frame.sends))
+    return dict(ok=proof.admitted,reason=proof.reason,paths=len(routes),sends=worst.sends,
+                seconds=worst.seconds,motion=worst.energy,extra_steps=extra)
+
+
+def history(rows,field,width,age,options):
+    support=[Sample(str(i),r["block"],r["duration"],tuple(r["outcome"]),r["status"])
+             for i,r in enumerate(rows) if r["field"]==field and r["n"]==width]
+    live,unknown=survival(support,age)
+    blocks=len({r.block for r in live})
+    minimum=options["min_rows"]
+    groups=windows(live,n=options["resamples"],minimum=minimum) if blocks>=minimum and not unknown else {}
+    return groups,blocks,len(live)
+
+def decide(plan,facts,delayed,frame,schema,costs,options,age):
+    """Price an early leg against waiting at the same decision.
+
+    Compare identical remaining jobs, camera types and terminal poses on
+    every possible future. Cancel only identical service and shutter costs.
+    If the tentative photo is not needed next, charge both the wasted leg
+    and a return to the exact original pose. Never pick an action based on
+    which unseen branch will occur. Failure pays the horizon on both sides.
+    """
+    start=perf_counter()
+    group=plan.next(facts,delayed)
+    result=dict(selected="wait",at=frame.at,age_s=age,views=list(group),proof={"ok":False})
+    def done(why):
+        result.update(why=why,compute_s=perf_counter()-start)
+        if result["compute_s"]>options["compute_ms"]/1000.:
+            result.update(selected="wait",why="calculation-limit")
+        return result
+    if not group or not plan.advance or not frame.pending or group[-1]!=frame.at:
+        return done("no-pending-grant")
+    if group[0].startswith("D"):
+        field="extinguisher_present"
+    elif "blocked" in schema.properties and not plan.named:
+        field="blocked"
+    else:
+        return done("no-matching-field")
+    groups,blocks,n=history(costs.prior.get("two_views",[]),field,len(group),age,options)
+    result.update(blocks=blocks,support=n,field=field)
+    if not groups:
+        return done("no-history-support")
+    hint=dict(plan.filters).get(field)
+    # Compare all futures, not just outcomes in the clock sample. Only
+    # current observation signs can be associated with that sample.
+    worlds=tuple(plan.active_bits(facts))
+    plans={}
+    def future(bits,later):
+        tour=plan.route(facts,bits,later)
+        if tour[0]!=group:
+            raise ValueError("Unreleased reordering")
+        rest=tour[1:]
+        keys=[k for part in rest for k in part]
+        price=sum(costs.travel(a,b) for a,b in zip([frame.at]+keys,keys+["H"]))
+        return keys[:1],sorted(rest),price
+    incumbent=[future(bits,delayed) for bits in worlds]
+    alternatives={}
+    # A delayed second observation cannot accidentally create a different
+    # read width. No extrapolation between unlike model services.
+    can_delay=(not delayed and plan.delay and not plan.named and not plan.batch
+               and not plan.combine_follow and group[0] in plan.order)
+    for later in ((delayed,True) if can_delay else (delayed,)):
+        scenario=[future(bits,later) for bits in worlds]
+        if any(a[1]!=b[1] for a,b in zip(incumbent,scenario)):
+            continue
+        proposals=sorted({next_[0] for next_,_,_ in scenario if next_})
+        for site in proposals:
+            key=("delay:" if later and not delayed else "move:")+site
+            witness=certificate(plan,facts,later,frame,costs.goals,options,advance=site)
+            if witness["ok"]:
+                alternatives[key]=(site,later,witness)
+                plans[key]=scenario
+    if not alternatives:
+        return done("no-joint-continuation")
+    shot=median(costs.shots)
+    # Shift all samples by the same constant so Price can represent
+    # signed path differences without changing any paired gain.
+    def evaluate(mode,sample):
+        if sample.status not in ("complete","unresolved"):
+            return Price(frame.seconds,frame.seconds,1.,1.)
+        anchor=frame.seconds
+        if mode=="wait":
+            return Price(anchor,anchor)
+        dest=alternatives[mode][0]
+        forward=costs.travel(frame.at,dest)+shot
+        back=costs.travel(dest,frame.at)
+        uncovered=max(0.,forward-max(0.,sample.duration-age))
+        if sample.status!="complete":
+            return Price(anchor+uncovered+back,anchor+uncovered+back)
+        gains=[]
+        for ix,bits in enumerate(worlds):
+            if hint is not None and field in schema.properties and group[0] in plan.order and not plan.named:
+                if tuple(bits[k] for k in group)!=tuple(v is hint for v in sample.outcome):
+                    continue
+            next_,_,cost=plans[mode][ix]
+            delta=incumbent[ix][2]-cost
+            gains.append(delta+(forward-uncovered if next_==[dest] else -uncovered-back))
+        worst=min(gains) if gains else -uncovered-back
+        return Price(max(0.,anchor-worst),max(0.,anchor-worst))
+    vote=choose("wait",sorted(alternatives),groups,evaluate,margin=options["margin"],
+                overhead=options["compute_ms"]/1000.)
+    result.update(scores=vote["scores"],alternatives=list(alternatives))
+    if vote["selected"]!="wait":
+        target,later,proof=alternatives[vote["selected"]]
+        result.update(target=target,delayed=later,proof=proof,selected=vote["selected"])
+    return done(vote["why"])

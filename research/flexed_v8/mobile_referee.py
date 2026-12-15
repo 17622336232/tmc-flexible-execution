@@ -38,7 +38,8 @@ def geometry(ep,robot,*,transfer=None):
             if re.fullmatch("[SD][1-6]",key):
                 if transfer:
                     valid,areas=visibility(registry,mask,key,truth["devices"][int(key[1:])-1],transfer["scene"],
-                                           survey=transfer.get("mode")=="survey")
+                                           survey=(transfer.get("mode")=="survey" or
+                                                   transfer.get("mode")=="paired" and key.startswith("S")))
                     frames[src.stem]=dict(frame,areas=areas,valid=bool(valid and agreement>=.90))
                     continue
                 station="equipment_station_%02d"%int(key[1:])
@@ -166,7 +167,14 @@ def score(folder,cfg):
     transfer=cfg.get("transfer")
     named=(transfer or {}).get("scope")=="one"
     bind_name=named and transfer.get("reference")=="from_photo"
-    if "read_clock_sha256" in cfg:
+    paired=(transfer or {}).get("mode")=="paired"
+    if paired:
+        from .dual_referee import reference
+        required,all_truth,parse=reference(cfg,devices,run.get("report"))
+        is_release=lambda value:False
+        second=None
+        bind_name=False
+    elif "read_clock_sha256" in cfg:
         from .commission_referee import reference,item as named_item
         required=reference(cfg,devices)
         bind_name=True
@@ -201,7 +209,7 @@ def score(folder,cfg):
                 required["D"+str(i)]=d["identity"]
     aggregate=(transfer or {}).get("condition",{}).get("op")
     collective=aggregate in ("all_min","all_max")
-    sites=({"S%d"%(i+1) for i in range(cfg["count"])} if named else {k for k in required if k[0]=="S"})
+    sites=({"S%d"%(i+1) for i in range(cfg["count"])} if named or paired else {k for k in required if k[0]=="S"})
     errors=[]
     sends=lines(robot/"sends.jsonl")
     requests=lines(robot/"model_calls.jsonl")
@@ -285,7 +293,9 @@ def score(folder,cfg):
                         start=camera[src][1],finish=camera[src][2],exposure=src)
     services=[]
     support={}
-    affirmative={}
+    # The two publicly unrestricted views are open at the start. All
+    # other protocols retain the release barrier for the actual reply.
+    affirmative=({k:origin["t"] for k in sites} if paired else {})
     readings={}
     for index,req in enumerate(requests,1):
         if "dispatched_monotonic_seconds" not in req or "return_monotonic_seconds" not in req:
@@ -333,7 +343,10 @@ def score(folder,cfg):
                     continue
                 if not collective and k.startswith("S") and is_release(v):
                     affirmative.setdefault(k,received)
-                if named:
+                if paired:
+                    if all_truth.get(k)!=v:
+                        errors.append("inconsistent-reading:"+k)
+                elif named:
                     # Even an optional search trace cannot silently declare the
                     # wrong physical target or mark the target as a non-match.
                     if dict(v)["asset_id"]!=devices[int(k[1:])-1]["identity"] or dict(v)["selected"]!=(k in required):
@@ -366,7 +379,8 @@ def score(folder,cfg):
         if item not in support or support[item][0]>final_time:
             errors.append("unsupported:"+key)
             continue
-        if key not in required or v!=required[key] or type(v)!=type(required[key]):
+        expected_values=all_truth if paired else required
+        if key not in expected_values or v!=expected_values[key] or type(v)!=type(expected_values[key]):
             errors.append("wrong:"+key)
             continue
         if transfer and key in delivered:
@@ -377,11 +391,21 @@ def score(folder,cfg):
     for k in required:
         if k not in delivered:
             errors.append("missing:"+k)
+    extra={}
+    if paired:
+        from .dual_referee import result_list,necessary
+        if run.get("findings")!=result_list(all_truth):
+            errors.append("user-result")
+        indispensable=necessary(required,all_truth,delivered,named)
+        extra=dict(audit_rows=len(delivered),secondary_rows=len(set(delivered)-set(required)),
+                   indispensable=sorted(indispensable & set(delivered)))
     # An early leg is only adopted when its own exposure has a later
     # evidenced judgment, and the exact source survived final delivery.
     used=[]
     advances=[r for r in timeline if r["event"] in ("advance","advance-followup")]
     for r in advances:
+        if paired and r["site"] not in indispensable:
+            continue
         picked=evidence.get(r["site"])
         span=next((q for q in services if q[3]==r["step"]),None)
         first=next((m for m in movement if m[0]>=r["t"]),None)
@@ -401,8 +425,8 @@ def score(folder,cfg):
     return dict(method=run["method"],strict=not errors,failures=sorted(set(errors)),elapsed_s=run["elapsed"],
                 restricted_s=cfg["deadline"] if errors else run["elapsed"],sends=len(sends),
                 service_s=sum(b-a for a,b,_,_ in services),movement_s=travel,shots=len(camera),
-                route=endpoints,return_home=returned,delivered=len(delivered),required=len(required),
+                route=endpoints,return_home=returned,delivered=len(set(delivered)&set(required)),required=len(required),**extra,
                 eligible=len(decisions),advances=len(advances),adopted=used,evidence=evidence,
                 postponements=sum(e["event"]=="postponed" for e in timeline),
                 choices=dict(Counter(q["selected"] for q in decisions)),
-                compute_s=sum(q["compute_s"] for q in timeline if q["event"] in ("selection","arrival-choice","survey-choice","transit-choice","return-protection","detail-choice","id-leg-choice","survey-continuation","sweep-renew","sweep-reprice","survey-transfer-choice")),**metrics(spans))
+                compute_s=sum(q["compute_s"] for q in timeline if q["event"] in ("selection","arrival-choice","survey-choice","transit-choice","return-protection","detail-choice","id-leg-choice","survey-continuation","sweep-renew","sweep-reprice","survey-transfer-choice","pair-delegation")),**metrics(spans))

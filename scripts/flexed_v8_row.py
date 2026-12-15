@@ -292,6 +292,10 @@ def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
+        if cfg["transfer"].get("mode")=="paired":
+            from research.flexed_v8.dual_sensor import TwoViews
+            return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
+                        inspection=TwoViews.public(cfg["transfer"],cfg["instruction"]))
         if "read_clock_sha256" in cfg:
             from research.flexed_v8.commission import Camera,FilterSurvey
             kind=FilterSurvey if cfg["transfer"].get("first_turn_filter") is True else Camera
@@ -352,6 +356,13 @@ def registration(path,cfg):
         if digest(PRIOR)!=cfg["probe_clock_sha256"]:
             raise ValueError("Changed earlier evidence-only role history")
         package.extend(shared())
+        if "pair_clock_sha256" in cfg:
+            from scripts.flexed_v8_generalization import PAIRED,path as case_path
+            from scripts.flexed_v8_pair_history import SOURCE as pair_source
+            if digest(pair_source)!=cfg["pair_clock_sha256"]:
+                raise ValueError("Changed prior observation services")
+            package.extend([pair_source,Path("scripts/flexed_v8_pair_history.py"),
+                            *[case_path(n) for n in PAIRED]])
         if "stage_history_sha256" in cfg:
             from scripts.flexed_v8_generalization import FOLLOW_UP,path as case_path
             from scripts.flexed_v8_stage_history import SOURCE
@@ -429,6 +440,11 @@ def controller_run(folder,reg,method):
         if digest(PRIOR)!=cfg["probe_clock_sha256"] or digest(PRIOR)!=reg["files"][str(PRIOR)]:
             raise ValueError("Changed matched service source")
         history=dict(history,probe_blocks=read(PRIOR))
+    if "pair_clock_sha256" in cfg:
+        from scripts.flexed_v8_pair_history import SOURCE as pair_source
+        if digest(pair_source)!=cfg["pair_clock_sha256"] or digest(pair_source)!=reg["files"][str(pair_source)]:
+            raise ValueError("Missing observation history")
+        history=dict(history,two_views=read(pair_source))
     if "stage_history_sha256" in cfg:
         from scripts.flexed_v8_stage_history import SOURCE
         if digest(SOURCE)!=cfg["stage_history_sha256"] or digest(SOURCE)!=reg["files"][str(SOURCE)]:
@@ -525,9 +541,13 @@ def controller_run(folder,reg,method):
             model=client(robot,{k:cfg[k] for k in ("per_arm","per_request")})
             report,stats=run(public,cfg["instruction"],robot,record,timeout,model=model,
                 trace=Timeline(robot/"timeline.jsonl"),method=run_method,settings=controls,started=started)
-            if getattr(public.inspection,"single_target",False) and isinstance(report,dict) and "records" in report:
+            if (getattr(public.inspection,"single_target",False) and not getattr(public.inspection,"pair_sources",False)
+                    and isinstance(report,dict) and "records" in report):
                 from research.flexed_v8.target_scope import target_records
                 report=dict(report,records=target_records(public.ledger,report["records"]))
+            if getattr(public.inspection,"pair_sources",False):
+                from research.flexed_v8.dual_sensor import findings
+                outcome.update(findings=findings(public.ledger,report))
             outcome.update(report=report,stats=stats)
         except Exception as exc:
             outcome["error"]=dict(type=type(exc).__name__,code=getattr(exc,"code",None),

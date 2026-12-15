@@ -1,0 +1,229 @@
+"""Attach a two-view camera to the existing move / observe / decide loop.
+
+Only an ordinary controller can issue the initial work. A dedicated camera
+request has no action authority. Every next step is computed from accepted
+rows, and abandoning the delegation restores normal GPT turns.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic,perf_counter
+
+from .attachments import shown_ids
+from .departure import launch,Pending
+from .mobile_baselines import read_instruction
+from .native import Dispatch
+from .paired_choice import authorize,certificate,decide,Window
+
+
+class PairedWork:
+    def __init__(self,loop):
+        self.loop=loop
+        self.robot=loop.robot
+        self.book=loop.ledger
+        self.plan=None
+        self.group=()
+        self.prior=()
+        self.delayed=False
+
+    def stop(self,reason):
+        self.robot.log("pair-handback",step=self.loop.step,reason=reason)
+        self.group=()
+        self.plan=None
+
+    def valid(self):
+        r=self.robot
+        return (self.plan and self.plan.epoch==r.epoch==self.book.epoch and r.fresh()
+                and not self.book.conflict and not self.book.violations
+                and r.scene["catalog"]["scene_conditions"].get("dynamic") is False)
+
+    def frame(self,pending=False):
+        r=self.robot
+        m=self.loop.model
+        return Window(r.active(),r.execution_deadline_monotonic-monotonic(),
+                      r.motion_limit-r.flight.motion,m.request_budget.limit-m.calls,pending)
+
+    def check(self,frame,step):
+        start=perf_counter()
+        proof=certificate(self.plan,self.book.facts,self.delayed,frame,self.robot.flight.goals,self.loop.options)
+        duration=perf_counter()-start
+        if duration>self.loop.options["compute_ms"]/1000.:
+            proof.update(ok=False,reason="calculation-limit")
+        self.robot.log("selection",step=step,selected="continue" if proof["ok"] else "handback",
+                       why="remaining-resources",proof=proof,compute_s=duration)
+        return proof["ok"]
+
+    def release(self):
+        loop,r=self.loop,self.robot
+        self.group=()
+        self.prior=()
+        if not self.plan:
+            return []
+        if not self.valid():
+            self.stop("expired-or-conflicting")
+            return []
+        group=self.plan.next(self.book.facts,self.delayed)
+        if (not group or r.active()!=group[0] or not self.check(self.frame(),loop.step+1)
+                or not all(self.book.permits(k) for k in group)):
+            self.stop("not-reachable-or-unfunded")
+            return []
+        self.group=group
+        # The original loop will take the last picture. Earlier pictures
+        # retain their actual frame IDs, poses and camera timestamps.
+        for target in group[1:]:
+            if not loop.held:
+                loop.held=r.observe()
+            loop.archive()
+            if not self.valid() or not self.book.permits(target):
+                self.stop("stale-during-collection")
+                break
+            r.move(target)
+        items,loop.releases=loop.releases,[]
+        self.prior=tuple(row["image_id"] for row in items)
+        return items
+
+    def question(self,data,images):
+        ids=shown_ids(data)
+        wanted=self.prior+(data["current_image_id"],)
+        if (not self.valid() or len(ids)!=len(images) or len(set(ids))!=len(ids)
+                or not set(wanted)<=set(ids) or len(wanted)!=len(self.group)
+                or self.robot.active()!=self.group[-1] or self.plan.next(self.book.facts,self.delayed)!=self.group):
+            return None
+        meta={r["image_id"]:r for r in data["recent_images"]}
+        selected=[images[ids.index(k)] for k in wanted]
+        schema=self.book.schema
+        q=schema.questions(self.group,wanted)
+        payload=dict(data,recent_images=[meta[k] for k in self.prior],question_photos=q)
+        if shown_ids(payload)!=list(wanted):
+            return None
+        return read_instruction(schema),payload,selected
+
+    def ordinary(self,model,data,images,execute,trace):
+        loop,r=self.loop,self.robot
+        with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
+            reply=model.request(loop.system,data,images)
+        if loop.step==1:
+            t=perf_counter()
+            self.plan=authorize(r,reply)
+            r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
+                  order=self.plan.order if self.plan else (),follow=self.plan.follow if self.plan else (),
+                  batch=self.plan.batch if self.plan else None)
+        if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
+            return reply,None
+        act=reply["action"]
+        records=self.book.verified_records(reply.get("report"))
+        if records is not None and r.fresh():
+            if act.get("type")=="move" and r.resolve(act.get("goal"))=="H":
+                return self.finish(reply,execute)
+            if act.get("type")=="submit" and r.active()=="H":
+                return dict(reply,report=dict(reply["report"],records=records)),None
+        return reply,None
+
+    def finish(self,decision,execute):
+        r=self.robot
+        if not self.book.permits("H") or not r.fresh():
+            return decision,None
+        fb=execute(decision["action"])
+        if not fb.get("ok") or r.active()!="H" or not r.fresh():
+            self.stop("failed-home")
+            return decision,fb
+        rows=list(self.book.rows.values())
+        r.log("standing-finish",step=self.loop.step,count=len(rows))
+        return dict(decision,action={"type":"submit"},report=dict(outcome="accepted",records=rows)),None
+
+    def during(self,ask,model,frame,known):
+        r,loop=self.robot,self.loop
+        step=loop.step
+        signal=Dispatch()
+        model.dispatch_signal=signal
+        target=None
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(ask)
+                while not future.done() and not signal.wait(.005):
+                    pass
+                task=Pending(loop,future)
+                def pending():
+                    return not task.done()
+                if signal.is_set() and pending():
+                    choice=decide(self.plan,known,self.delayed,frame,self.book.schema,r.costs,
+                                  loop.options,monotonic()-signal.sent_at)
+                    candidate=choice.get("target")
+                    if choice["selected"]!="wait":
+                        if not pending() or not r.single_leg(candidate) or not self.valid() or self.book.facts!=known:
+                            choice.update(selected="wait",why="changed-or-unavailable")
+                    r.log("selection",step=step,**choice)
+                    if (choice["selected"]!="wait" and choice["proof"]["ok"]
+                            and monotonic()-signal.sent_at<=loop.options["compute_ms"]/1000. and pending()):
+                        proof=dict(choice["proof"],valid_until=signal.sent_at+loop.options["compute_ms"]/1000.)
+                        if (frame.sends-1==model.request_budget.limit-model.calls
+                                and proof["sends"]<=frame.sends and r.ledger.facts==known):
+                            issued,_=launch(loop,task,lambda:r.move(candidate,single=True),
+                                    proof=proof,event="advance",step=step,site=candidate,
+                                    origin=frame.at,selected=choice["selected"],sent=signal.sent_at)
+                            if issued:
+                                target=candidate
+                                # Recheck after the physical arrival. The
+                                # response may already have arrived in transit.
+                                if pending() and self.valid():
+                                    loop.held=r.observe()
+                                self.delayed=choice["delayed"]
+                return future.result(),target
+        finally:
+            model.dispatch_signal=None
+
+    def restore(self,origin):
+        r=self.robot
+        self.loop.held=None
+        if r.active()!=origin:
+            r.log("restore-after-advance",step=self.loop.step,site=origin)
+            r.move(origin)
+
+    def decide(self,model,data,images,execute,trace):
+        loop,r,b=self.loop,self.robot,self.book
+        if not self.group:
+            return self.ordinary(model,data,images,execute,trace)
+        question=self.question(data,images)
+        frame=self.frame(pending=True)
+        if not question or not self.check(frame,loop.step):
+            self.stop("unbound-pictures-or-expired-budget")
+            return self.ordinary(model,data,images,execute,trace)
+        def ask():
+            with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
+                return model.request(*question)
+        known=b.facts
+        if self.plan.advance and loop.method=="flexed":
+            answer,early=self.during(ask,model,frame,known)
+        else:
+            answer,early=ask(),None
+        receipt={q["view"]:q["image_id"] for q in question[1]["question_photos"]}
+        if (not self.valid() or r.packet_ok!=(model.calls,True)
+                or not isinstance(answer,dict) or set(answer)!={"records"}
+                or any(b.rows.get(k,{}).get("evidence_image_id")!=pic for k,pic in receipt.items())):
+            self.stop("missing-or-inconsistent-observations")
+            if early and r.fresh():
+                self.restore(frame.at)
+            retained=[b.rows[k] for k,pic in receipt.items() if k in b.rows and k not in b.conflict
+                      and b.rows[k]["evidence_image_id"]==pic]
+            return dict(action={"type":"record"},records=retained),dict(ok=False,
+                   note="Resume normal control. Only valid observations retained.",
+                   missing=[item.name for item in b.outstanding])
+        records=[b.rows[k] for k in self.group]
+        nxt=self.plan.next(b.facts,self.delayed)
+        dest=nxt[0] if nxt else "H"
+        if early and dest!=early:
+            self.restore(frame.at)
+        if not b.permits(dest) or not r.fresh() or dest=="H" and not self.plan.finish:
+            self.stop("ordinary-completion-required")
+            return dict(action={"type":"record"},records=records),None
+        if self.delayed and nxt and nxt[0] in self.plan.order:
+            direct=self.plan.next(b.facts,False)
+            if direct!=nxt:
+                r.log("postponed",step=loop.step,site=direct[0],until="after-primary")
+        action=dict(type="move",goal=dest)
+        result=dict(records=records,action=action)
+        r.log("pair-follow",step=loop.step,served=list(self.group),next=dest,early=early,
+              remaining=[item.name for item in b.outstanding])
+        if dest=="H":
+            return self.finish(result,execute)
+        if dest==early:
+            return result,dict(ok=True,**r.snapshot())
+        return result,None

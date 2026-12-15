@@ -104,6 +104,8 @@ class MobileSkills(Skills):
         return super().step(op,args)
 
     def state(self):
+        if getattr(self.contract.schema,"pair_sources",False):
+            return self.contract.facts
         if getattr(self.contract.schema,"single_target",False):
             match=self.contract.schema.match(self.contract)
             return {k:k==match for k in self.contract.facts}
@@ -146,7 +148,8 @@ class MobileSkills(Skills):
                                  remaining_seconds=self.model.deadline_monotonic-monotonic()),
             records=list(self.records.values()),recent_actions=self.history[-8:],last_tool_feedback=self.last_error)
         if requested:
-            data["question_photos"]=probe_questions(requested,[latest[k][0]["image_id"] for k in requested])
+            probe=self.contract.schema.questions if getattr(self.contract.schema,"pair_sources",False) else probe_questions
+            data["question_photos"]=probe(requested,[latest[k][0]["image_id"] for k in requested])
         if (getattr(self.contract.schema,"local_reader",False) and requested
                 and len(sources)==1 and photos[0]["view"]==self.view()
                 and photos[0]["image_id"]==data["view_history"][-1]["image_id"]):
@@ -164,7 +167,7 @@ class MobileSkills(Skills):
         if schema:
             if prompt==READ_ROW:
                 prompt=read_instruction(schema)
-            if getattr(schema,"survey_only",False):
+            if getattr(schema,"pair_sources",False) or getattr(schema,"survey_only",False):
                 return super().request(schema.paper_prompt(prompt,TYPE_ROW),parameters,attachments)
             if prompt==TYPE_ROW:
                 prompt=TYPE_ROW.replace("正面检查返回是否有裂纹，近照返回是否读到编号。iv('正面工位') 查询先前的裂纹结果。",
@@ -188,7 +191,10 @@ class MobileSkills(Skills):
         answer=self.request(READ_ROW,data,images)
         self.accept(answer,data)
         self.reads.append((arg,sorted(self.records)))
-        if getattr(self.contract.schema,"single_target",False):
+        if getattr(self.contract.schema,"pair_sources",False) and self.robot.packet_ok!=(self.model.calls,True):
+            raise SkillError("Some observations unresolved. Prior valid records have been retained.")
+        if (getattr(self.contract.schema,"single_target",False)
+                and not getattr(self.contract.schema,"pair_sources",False)):
             if self.contract.schema.match(self.contract) in keys:
                 return True
         if not all(k in self.state() for k in keys):
