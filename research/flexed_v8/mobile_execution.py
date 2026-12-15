@@ -196,10 +196,12 @@ class RowRobot:
             reader=self.read_access and bool(data.get("question_photos"))
             dual=self.dual_reader and bool(data.get("question_photos"))
             if dual and self.separate_outstanding and self.timing_scope:
-                from .task_constraints import scoped_measurements
-                observed=scoped_measurements(result,data["question_photos"],self.ledger,shown)
+                from .task_constraints import safe_observations
+                observed=safe_observations(result,data["question_photos"],self.ledger,shown)
                 if observed is not result:
-                    self.log("verified-disjoint-work",call=model.calls,remaining=len(result["incomplete"]))
+                    dropped=len(result["records"])-len(observed["records"])
+                    self.log("uncertain-reading" if dropped else "verified-disjoint-work",
+                             call=model.calls,withheld=dropped)
                     result=observed
             if dual or (reader or stage) and self.separate_grants:
                 from .continuation import sensor_only

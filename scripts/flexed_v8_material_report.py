@@ -10,7 +10,8 @@ from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
-from scripts.flexed_v8_material_protocol import GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,files
+from scripts.flexed_v8_material_protocol import (GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,
+                                                CONTINUATIONS,EXECUTED_SHARED,files)
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
@@ -22,9 +23,22 @@ TYPED_PROTOCOL="f09a2034ed766a36b2e7c97d15056742fc37f2c301d4c35b9208e41023cf8aa7
 TYPED_PUBLIC=Path("docs/FLEXED_V8_TYPED_METRICS.csv")
 SHARED_PROTOCOL="a3057b2fbbcef8c5d9441e24ebb819af639a7b18e398e23e7289bf28832580ed"
 SHARED_PUBLIC=Path("docs/FLEXED_V8_SHARED_METRICS.csv")
+GUARDED_PROTOCOL="18260f021dc6fbe4f9c1ae827c6afba47a679d3e547b8aab9538fe1f5b8a0b0f"
 
 
 def verify_protocol(groups,protocol):
+    if groups==EXECUTED_SHARED:
+        if protocol!=GUARDED_PROTOCOL:
+            raise ValueError("Missing stage-specific registration")
+        verify_protocol(SHARED_GROUPS,SHARED_PROTOCOL)
+        verify_protocol(tuple(CONTINUATIONS),GUARDED_PROTOCOL)
+        for n,(old,_) in CONTINUATIONS.items():
+            lhs,rhs=[read(BASE/config(j)["id"]/"registration.json") for j in (old,n)]
+            if any(lhs[k]!=rhs[k] for k in ("world","settings","goals")):
+                raise ValueError("World or hardware changed during the pre-launch correction")
+            if dict(lhs["config"],id=rhs["config"]["id"],amends=config(n)["amends"])!=rhs["config"]:
+                raise ValueError("Changed prospective task")
+        return
     manifests=[read(BASE/config(n)["id"]/"registration.json") for n in groups]
     if code_id(manifests)!=protocol or len(set(m["world"] for m in manifests))!=len(groups):
         raise ValueError("Unmatched code or world")
@@ -413,7 +427,8 @@ def record(n,method,version="material-01"):
 
 def build(groups=GROUPS,protocol=PROTOCOL,version="material-01"):
     verify_protocol(groups,protocol)
-    return [record(n,m,version) for n in groups for m in config(n)["order"]]
+    return [record(n,m,"guarded-01" if n in CONTINUATIONS else version)
+            for n in groups for m in config(n)["order"]]
 
 
 def public(file=PUBLIC,groups=GROUPS,version="material-01"):
@@ -431,7 +446,8 @@ def public(file=PUBLIC,groups=GROUPS,version="material-01"):
                     or (r["method"]!="flexed" and (r["offer_status"] or qty("offer_call")))):
                 raise ValueError("Invalid ordinary handoff")
         widths=list(map(int,r["question_widths"].split()))
-        if (r["version"]!=version or not 0<=qty("priced_jobs")<=qty("eligible_jobs")<=qty("checked_jobs")
+        expected="guarded-01" if int(r["group"][-2:]) in CONTINUATIONS else version
+        if (r["version"]!=expected or not 0<=qty("priced_jobs")<=qty("eligible_jobs")<=qty("checked_jobs")
                 or not 0<=qty("second_legs")<=min(qty("local_legs"),qty("next_legs"))
                 or not 0<=qty("archived_delivered")<=qty("archived_reads")
                 or not 0<=qty("local_adopted")<=qty("local_legs")
@@ -492,7 +508,7 @@ def main():
     if args.typed:
         groups,signature,version,default=STRUCTURED_GROUPS,TYPED_PROTOCOL,"typed-01",TYPED_PUBLIC
     if args.shared:
-        groups,signature,version,default=SHARED_GROUPS,SHARED_PROTOCOL,"shared-01",SHARED_PUBLIC
+        groups,signature,version,default=EXECUTED_SHARED,GUARDED_PROTOCOL,"shared-01",SHARED_PUBLIC
     if args.choices:
         from csv import DictReader
         if (not args.typed and not args.shared) or args.clocks or args.table:

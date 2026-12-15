@@ -142,8 +142,7 @@ def scoped_measurements(reply,questions,book,shown):
     """
     from .dual_sensor import PairLedger
     if (type(reply) is not dict or "incomplete" not in reply
-            or set(reply)-{"records","incomplete","note"}
-            or "note" in reply and type(reply["note"]) is not str
+            or set(reply)-{"records","incomplete"}
             or type(reply.get("records")) is not list or not questions
             or book.violations or book.conflict):
         return reply
@@ -165,6 +164,79 @@ def scoped_measurements(reply,questions,book,shown):
     if PairLedger.matches_question(book,only,questions,shown):
         return only
     return reply
+
+
+def safe_observations(reply,questions,book,shown):
+    """Keep the unambiguous readings of a dedicated request.
+
+    Any dispute is resolved BEFORE ledger ingestion. A free-form caveat
+    has no typed scope and cannot be certified by a substring test. Only
+    the ordinary one-shot repair may fill such gaps. Explicit instructions,
+    malformed envelopes and stops must keep the normal handback instead.
+    """
+    if not isinstance(reply,dict) or not isinstance(reply.get("records"),list):
+        return reply
+    requested={q["view"]:q["image_id"] for q in questions}
+    known={v.name for v in book.outstanding}|set(requested)
+    unknown=[]
+    uncertain=set()
+    lists=("incomplete","missing","pending","unresolved","未完成")
+    for key in lists:
+        if key not in reply:
+            continue
+        names=reply[key]
+        if (type(names) is not list or any(type(v) is not str for v in names)
+                or len(set(names))!=len(names) or not set(names)<=known):
+            unknown.append(key)
+        else:
+            uncertain.update(names)
+    # The one lossless form states which *other* observations are
+    # missing, without qualifying any of the facts just returned.
+    pure=scoped_measurements(reply,questions,book,shown)
+    if pure is not reply:
+        return pure
+    prose={"note","reason","explanation","description","comment","confidence","status","uncertain"}
+    if unknown or any(k in reply and reply[k]!="" for k in prose):
+        uncertain.update(requested)
+    # Nonstandard structured data must not turn a valid-looking fact
+    # into a permit. Keep explicit control tags so repair cannot execute
+    # through a revoked offer.
+    unexpected=set(reply)-set(lists)-prose-{"records","action","next_action"}
+    if unexpected:
+        uncertain.update(requested)
+    # A second claim or caveat on the same source cannot be hidden by
+    # projecting away an invalid duplicate. Keep unrelated fields intact.
+    seen=set()
+    by_image={v:k for k,v in requested.items()}
+    for item in reply["records"]:
+        if type(item) is not dict:
+            continue
+        key=item.get("object_id")
+        pic=item.get("evidence_image_id")
+        if type(key) is str and key in requested:
+            if key in seen:
+                uncertain.add(key)
+            seen.add(key)
+        if type(pic) is str and pic in by_image and by_image[pic]!=key:
+            uncertain.add(by_image[pic])
+    retained=[]
+    for item in reply["records"]:
+        if type(item) is not dict:
+            continue
+        key=item.get("object_id")
+        if (type(key) is not str or key not in requested or key in uncertain
+                or set(item)!={"object_id","evidence_image_id","facts"}
+                or item.get("evidence_image_id")!=requested[key]):
+            continue
+        retained.append(item)
+    if len(retained)==len(reply["records"]):
+        return reply
+    reduced=dict(reply,records=retained)
+    if set(reply)<={"records","incomplete","note"} and not unknown:
+        # This is a missing reading. Do not preserve a contradictory
+        # value, and never carry an inferred permission into a repair.
+        return {"records":retained}
+    return reduced
 
 
 def repair(robot,model,request,reply,invoke):

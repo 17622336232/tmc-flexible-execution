@@ -1,0 +1,22 @@
+group,step,when,age_origin,lag_s,from_site,legal_instrument,joint_feasible,priced,history_layouts,decision,cause,cost_ms,dispatched,task_pass,prior_defer,applied_defer,expected_gain_s,risk_delta,movement_after_write_s,lead_at_departure_s,destination,class_at_issue,used,strict_use,shutter_before_reply,capture_lead_s,reading_lag_s
+row-cross51,2,pending,reservation,1.067813,S1,P P+G G G-defer,P P+G G G-defer,P G G-defer,22,G,paired-bound,13.069206,True,True,False,False,0.892965,0.0,0.016424,3.757737,S2,reordered,True,True,False,-0.179769,0.18557
+row-cross51,3,pending,reservation,1.165249,S2,P P+G G G-defer,P P+G G G-defer,P G G-defer,22,G,paired-bound,9.549285,True,True,False,False,0.893988,0.0,0.011543,2.949632,S3,reordered,False,False,,,
+row-cross51,4,pending,reservation,0.992508,D2,G,G,G,22,G,paired-bound,2.036267,True,True,False,False,2.335987,0.0,0.006303,2.870688,S3,known,True,True,False,-1.139237,1.143131
+row-cross51,5,pending,reservation,1.110025,S3,P P+G G G-defer,P P+G G G-defer,P G G-defer,22,G-defer,paired-bound,7.557414,True,True,False,True,2.070165,0.0,0.011383,2.903499,S4,reordered,True,True,False,-1.448791,1.453076
+row-cross51,6,pending,reservation,1.077386,S4,P-defer,P-defer,P-defer,22,P-defer,paired-bound,2.929078,True,True,True,True,0.446285,0.0,0.008763,2.86784,D4,optional,False,False,,,
+row-cross55,2,pending,local-write,0.000141,S1,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G,paired-bound,5.104829,True,True,False,False,1.492704,0.0,0.00667,2.721698,S2,reordered,True,True,False,-1.5837,1.588451
+row-cross55,3,pending,local-write,0.00464,S2,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G,paired-bound,6.904682,True,True,False,False,1.688183,0.0,0.013312,2.813676,S3,reordered,True,True,False,-1.815765,1.81999
+row-cross55,4,pending,local-write,0.001499,S3,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G-defer,paired-bound,6.183458,True,True,False,True,2.895666,0.0,0.009085,2.931069,S4,reordered,True,True,False,-1.412246,1.417278
+row-cross55,5,pending,local-write,0.004437,S4,G-defer,G-defer,G-defer,8,G-defer,paired-bound,1.913235,True,True,True,True,3.055837,0.0,0.007334,3.641492,D3,known,True,True,False,-1.935324,1.940403
+row-cross55,6,pending,,0.004959,D3,,,,0,W,no-authorized-change,0.630245,False,True,True,True,,,,,,,False,False,,,
+row-cross56,2,pending,local-write,0.001357,S1,G,G,G,6,G,paired-bound,4.835647,True,True,False,False,2.133352,0.0,0.007353,2.812099,S2,known,True,True,False,-1.484146,1.489161
+row-cross56,3,pending,local-write,0.000436,S2,G,G,G,6,G,paired-bound,4.046113,True,True,False,False,2.321144,0.0,0.005237,2.941762,S3,known,True,True,False,-1.0872,1.09347
+row-cross56,4,pending,local-write,0.004857,S3,G,G,G,6,G,paired-bound,3.502796,True,True,False,False,2.504778,0.0,0.009637,3.113864,S4,known,True,True,False,-0.574769,0.579486
+row-cross56,5,pending,,0.001896,S4,,,,0,W,no-authorized-change,1.293821,False,True,False,False,,,,,,,False,False,,,
+row-cross56,6,pending,local-write,0.001853,D1,G,G,G,7,G,paired-bound,1.665003,True,True,False,False,2.985947,0.0,0.00582,2.868331,D2,known,True,True,False,-1.242302,1.246617
+row-cross56,7,pending,,0.001815,D2,,,,0,W,no-authorized-change,0.379016,False,True,False,False,,,,,,,False,False,,,
+row-cross57,2,pending,local-write,0.000668,S1,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G,paired-bound,6.262172,True,True,False,False,1.492279,0.0,0.00803,2.929899,S2,reordered,True,True,False,-1.534696,1.539296
+row-cross57,3,pending,local-write,0.003934,S2,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G,paired-bound,5.811303,True,True,False,False,1.688958,0.0,0.010891,2.956204,S3,reordered,True,True,False,-1.53999,1.545016
+row-cross57,4,pending,local-write,0.000611,S3,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G-defer,paired-bound,4.180351,True,True,False,True,2.896683,0.0,0.005868,3.523178,S4,reordered,True,True,False,-1.130806,1.135767
+row-cross57,5,pending,local-write,0.004151,S4,P-defer,P-defer,P-defer,8,W,preserve,1.581715,False,True,True,True,,,,,,,False,False,,,
+row-cross57,5,pending,local-write,3.452456,S4,P-defer,P-defer,P-defer,6,W,preserve,1.175666,False,True,True,True,,,,,,,False,False,,,

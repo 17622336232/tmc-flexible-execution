@@ -15,7 +15,13 @@ GROUPS=(39,40,41,42)
 RELATION_GROUPS=(43,44,45,46)
 STRUCTURED_GROUPS=(47,48,49,50)
 SHARED_GROUPS=(51,52,53,54)
-ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS
+# Only the receiver is amended. Retain unused sealed manifests and reuse
+# the exact same instructions, seeds, sequence, budget and hardware limits.
+CONTINUATIONS={55:(52,"b2f829224efb4f4c4fdaec97c1fb5a56fcc9f66157ea5d0776c79adde5de1f00"),
+               56:(53,"7191a4b27a6c2214524e638c707f168b268e5bf1b98d9f8192dfc0d8432c3fde"),
+               57:(54,"5a26b098d425770817e536fcebff805cbffa801691e0afc7e5b7e19ed75ee217")}
+EXECUTED_SHARED=(51,*CONTINUATIONS)
+ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 WRITES=CLOCK.parent/"local_writes.json"
@@ -162,6 +168,9 @@ ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有�
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
+    if n in CONTINUATIONS:
+        old,seal=CONTINUATIONS[n]
+        return dict(trial(old),id="row-cross%02d"%n,amends=seal)
     shared_reader=n in SHARED_GROUPS
     typed=n in STRUCTURED_GROUPS or shared_reader
     compact=n in RELATION_GROUPS
@@ -258,6 +267,14 @@ def files(cfg,reg=None):
         if digest(OLDER)!=OLDER_HASH or reg and reg["files"][str(OLDER)]!=OLDER_HASH:
             raise ValueError("Historical equipment receipts changed")
         extra.extend([OLDER,path(29),path(35)])
+    if "amends" in cfg:
+        for replacement,(old,seal) in CONTINUATIONS.items():
+            home=BASE/trial(old)["id"]
+            prior=home/"registration.json"
+            if (digest(prior)!=seal or read(prior)["config"]!=trial(old)
+                    or any((home/m).exists() for m in ARM) or reg and reg["files"][str(prior)]!=seal):
+                raise ValueError("Original position changed or previously started")
+            extra.extend([prior,path(replacement)])
     return [CLOCK,PAIRS,Path(__file__),*[path(n) for n in batch],*extra]
 
 

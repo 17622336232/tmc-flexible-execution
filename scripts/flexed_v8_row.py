@@ -659,6 +659,10 @@ def commands(args,directory):
     if cfg["id"]!=directory.name:
         raise ValueError("Registration id mismatch")
     manifest=directory/"registration.json"
+    if args.mode in ("run","worker","register") and cfg.get("separate_outstanding"):
+        from scripts.flexed_v8_material_protocol import CONTINUATIONS
+        if any(cfg["id"]=="row-cross%02d"%n for n,_ in CONTINUATIONS.values()):
+            raise ValueError("Unstarted prior receiver superseded. Only use its verified replacement")
     if args.mode=="status":
         for method in cfg["order"]:
             ep=directory/method

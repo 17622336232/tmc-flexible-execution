@@ -27,7 +27,7 @@ class SharedReader(TestCase):
                     value=False if schema.first=="blocked" else 1
                 record=dict(facts={schema.name("S1"):value},object_id="S1",evidence_image_id=pic)
                 missing=["S2","S3","S4"]
-                raw=dict(records=[record],incomplete=missing,note="Other views have not returned")
+                raw=dict(records=[record],incomplete=missing)
                 def validate(reply):
                     filtered=scoped_measurements(reply,q,book,shown)
                     return PairLedger.matches_question(book,filtered,q,shown)
@@ -35,7 +35,7 @@ class SharedReader(TestCase):
                 self.assertTrue(validate(raw))
                 for bad in (None,["S1"],["S2","S3"],missing+["S4"],"S2",[False],missing+["S1"]):
                     self.assertFalse(validate(dict(raw,incomplete=bad)))
-                for bad in (dict(note=False),dict(records=[]),dict(action={}),dict(status="cancel"),
+                for bad in (dict(note=False),dict(note="uncertain"),dict(records=[]),dict(action={}),dict(status="cancel"),
                             dict(work=None),dict(report={}),dict(stop=True)):
                     self.assertFalse(validate(dict(raw,**bad)))
                 for bad in (dict(evidence_image_id="other"),dict(object_id="S2"),dict(facts={}),

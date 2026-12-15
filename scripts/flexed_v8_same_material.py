@@ -2,8 +2,8 @@
 
 Donor controls must have bound singleton returns in this same task. Use
 only the pre-existing photo bytes and the observation that was attached to
-those bytes. Never supply a value on a missing image. Travel is modeled,
-not measured here. The grader and service are never present in execution.
+those bytes. Never supply a value on a missing image. Travel uses either
+an explicit clock model or medians of recorded legs on the same layout. The grader and service are never present in execution.
 """
 from argparse import ArgumentParser
 from copy import deepcopy
@@ -18,7 +18,7 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_material_ablation import run
 from scripts.flexed_v8_material_control import MODES
 from scripts.flexed_v8_material_protocol import (CLOCK,WRITES,WRITE_HASH,RELATION_GROUPS,STRUCTURED_GROUPS,
-                                                SHARED_GROUPS,history_path,controls,trial,files,ARM,BASE)
+                                                EXECUTED_SHARED as SHARED_GROUPS,history_path,controls,trial,files,ARM,BASE)
 
 
 class Unsupported(Exception):
@@ -99,14 +99,20 @@ class Measured:
                     observed["photo",k,k].append(b-a)
                 else:
                     raise ValueError("Unbound stop")
-            used={(k,a) for a,b,kind,k in spans if kind=="photo"}
-            for p in sorted(flight.glob("onboard_*.json")):
+            # The physical timer starts immediately before the start log.
+            # Bind by the actual close event, not floating clock equality.
+            closed={v["name"]:v for v in lines(flight/"flight.jsonl") if v["event"]=="camera_end"}
+            shots={(k,b):a for a,b,kind,k in spans if kind=="photo"}
+            if len(shots)!=len(closed):
+                raise ValueError("Missing camera clock")
+            for name,end in closed.items():
+                p=flight/(name+".json")
                 meta=read(p)
                 k=meta["key"]
-                if (k,meta["camera_begin"]) not in used:
-                    continue
                 jpeg=p.with_suffix(".jpg")
-                if digest(jpeg)!=meta["sha256"]:
+                if (meta["image_id"]!=name or end["key"]!=k or not meta["ros_stamp"]>meta["after"]
+                        or not meta["camera_begin"]<=shots[k,end["t"]]<=meta["received"]<=end["t"]
+                        or digest(jpeg)!=meta["sha256"] or end["sha256"]!=meta["sha256"]):
                     raise ValueError("Changed photograph")
                 self.frames.setdefault(k,jpeg)
         self.costs={k:median(v) for k,v in observed.items()}
@@ -290,7 +296,8 @@ def join_receipts(n,donor):
         for name in ("material","sensors","submit","messages","setup"):
             getattr(tape,name)[key]=getattr(own,name)[key]
     observations=[]
-    history=dict(read(cfg["history"]),two_views=read(WRITES))
+    source=history_path(cfg) if n in SHARED_GROUPS else WRITES
+    history=dict(read(cfg["history"]),two_views=read(source))
     for kind,flags in (("as-run",{}),("scoped",dict(separate_outstanding=True))):
         clock.missing=None
         try:
@@ -311,9 +318,18 @@ def paired_execution(n,history,tape,mode):
     from research.flexed_v8 import material_execution as executor
     incumbent=executor.select
     veto=[]
+    active=[]
+    def replay(env):
+        actor=tape(env)
+        active.append(actor)
+        return actor
+    replay.measured=tape.measured
     def choose(*args,**kwargs):
         choice=incumbent(*args,**kwargs)
-        if mode in ("hold-P","hold-G") and choice["selected"][0]==mode[-1]:
+        name,_,key=mode.partition("@")
+        position=active[0].calls if active else 0
+        matched=(not key or choice.get("target")==key or key=="step"+str(position))
+        if name in ("hold-P","hold-G") and choice["selected"][0]==name[-1] and matched:
             veto.append(choice["selected"])
             # The real code takes no action, and keeps the existing
             # deferral status. All subsequent inputs are still checked.
@@ -321,12 +337,15 @@ def paired_execution(n,history,tape,mode):
         return choice
     with patch.object(executor,"select",choose):
         settings={"protect_next_wait":mode!="no-protection","observed_rate":mode=="local-rate"}
-        result=run(n,(),0.,mode if mode in MODES else "full",history,recording=tape,extras=settings)
+        result=run(n,(),0.,mode if mode in MODES else "full",history,recording=replay,extras=settings)
     return dict(result,holds=len(veto))
 
 
-def audit(n,*,measured=False):
+def audit(n,*,measured=False,by_site=False,by_step=False):
+    if (by_site and by_step) or ((by_site or by_step) and not measured):
+        raise ValueError("Choose a single intervention with measured clocks")
     cfg=trial(n)
+    files(cfg)
     if n in STRUCTURED_GROUPS+SHARED_GROUPS and not measured:
         raise ValueError("Write-gated controller requires a written clock")
     clock=Measured(cfg) if measured else None
@@ -343,6 +362,12 @@ def audit(n,*,measured=False):
             continue
         variants=((*MODES,"hold-P","hold-G","no-protection","local-rate") if measured else
                   (*MODES,"protected","local-rate"))
+        if by_site:
+            variants=("full",)+tuple("hold-"+leg+"@"+view+str(i)
+                         for leg in ("P","G") for view in ("S","D") for i in range(1,cfg["count"]+1))
+        if by_step:
+            variants=("full",)+tuple("hold-"+p+"@step"+str(i)
+                         for i in range(2,len(tape.sensors)+2) for p in ("P","G"))
         for mode in variants:
             extra=mode in ("protected","local-rate")
             if measured:
@@ -369,9 +394,11 @@ if __name__=="__main__":
     ap=ArgumentParser()
     ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS)
     ap.add_argument("--measured",action="store_true")
+    ap.add_argument("--by-site",action="store_true")
+    ap.add_argument("--by-step",action="store_true")
     ap.add_argument("file",type=Path)
     args=ap.parse_args()
-    results=audit(args.group,measured=args.measured)
+    results=audit(args.group,measured=args.measured,by_site=args.by_site,by_step=args.by_step)
     write(args.file,results)
     for item in results:
         print(item["source"],item.get("mode",""),item["status"],item.get("elapsed"),item.get("calls"))
