@@ -22,7 +22,8 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross24":"查指定通道","row-cross25":"最多并列再查号",
         "row-cross26":"整排查堵","row-cross27":"订单不符核查",
         "row-cross28":"整排查畅通","row-cross29":"最少并列复核",
-        "row-cross30":"通行后查灭火器","row-cross31":"只报缺货"}
+        "row-cross30":"通行后查灭火器","row-cross31":"只报缺货",
+        "row-cross32":"整排缺灭火器","row-cross33":"有灭火器且畅通","row-cross34":"查指定点的灭火器"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -97,8 +98,14 @@ def title(row):
             parts.append("订单 %d 箱"%r["order_count"])
         if "color" in r:
             parts.append({"red":"红色","blue":"蓝色","white":"白色"}.get(r["color"],r["color"]))
-        parts.append("入选" if r["selected"] else "未入选")
+        if "possible" in r:
+            parts.append("本图未排除" if r["possible"] else "本图可排除")
+        else:
+            parts.append("入选" if r["selected"] else "未入选")
         return escape(" · ".join(parts),quote=True)
+    if "fixture" in f:
+        return ("有灭火器" if f["fixture"]["extinguisher_present"] else "空挂架")+(
+            " · 本图未排除" if f["fixture"]["possible"] else " · 本图可排除")
     if "box_count" in f:
         return str(f["box_count"])+" 箱"
     if "blocked" in f:
@@ -138,6 +145,8 @@ def evidence(folder,meta,cap):
         accepted=next((e["call"] for e in receipts if e["event"]=="receipt" and e["call"]>=proof["call"]
                  and site in e.get("accepted",[]) and proof["source"] in e.get("source_ids",[])),None)
         note=f'第 {proof["call"]} 问有证据'
+        if "indispensable" in g:
+            note+=("，必需" if site in g["indispensable"] else "，有替代或辅助检查")
         if accepted and accepted!=proof["call"]:
             note+=f'，第 {accepted} 问入账'
         text=f'{site} · {title(row)}'
@@ -189,6 +198,15 @@ def behavior(row,folder):
         return "未通过"
     events=lines(folder/"private/robot/scheduler.jsonl")
     actions=[]
+    grant=next((e for e in events if e["event"]=="pair-delegation"),None)
+    if grant:
+        if grant["accepted"]:
+            first="正面" if grant["order"][0].startswith("S") else "挂架"
+            actions.append("沿用 GPT 首选，先查"+first+("并合问" if grant["batch"] else "并逐问"))
+            if not any(e["event"]=="advance" for e in events):
+                actions.append("没有提前移动")
+        else:
+            actions.append("首答未委托，保留普通控制")
     n=sum(e["event"]=="commissioned-read" for e in events)
     if n:
         actions.append("按首答委托单独判图 %d 次"%n)
@@ -205,7 +223,7 @@ def behavior(row,folder):
     width=max((len(v) for v in actual.values()),default=0)
     if width>1:
         actions.append("同一问核对 %d 处"%width)
-    if any(e["event"]=="authorized-home-submit" for e in events):
+    if any(e["event"] in ("authorized-home-submit","standing-finish") for e in events):
         actions.append("返航即提交")
     if actions:
         return "，".join(actions)
@@ -239,7 +257,7 @@ def overview(groups):
 def populations(groups):
     """Keep the unmodified instructions visible, separate from condition rewrites."""
     tasks={k:read(BASE/k/"registration.json")["config"]["transfer"] for k in groups}
-    raw=[k for k,t in tasks.items() if t.get("mode")=="survey"]
+    raw=[k for k,t in tasks.items() if t.get("mode") in ("survey","paired")]
     variants=[k for k in groups if k not in raw]
     if not raw or not variants:
         return overview(groups)
@@ -270,7 +288,7 @@ def by_requirement(groups):
     buckets={}
     for key in groups:
         t=read(BASE/key/"registration.json")["config"]["transfer"]
-        goal=("找到即停" if t.get("scope")=="one" else "查完整排" if t.get("mode")=="survey"
+        goal=("找到即停" if t.get("scope")=="one" else "双视角整排筛选" if t.get("mode")=="paired" else "查完整排" if t.get("mode")=="survey"
               else "全排比较后复核" if t["condition"]["op"].startswith("all_") else "单点条件复核")
         buckets.setdefault(goal,[]).append({name:read(BASE/key/name/"grade.json") for name in NAMES})
     if len(buckets)<2:
@@ -305,7 +323,7 @@ def matrix(groups):
             if k=="flexed":
                 description=behavior(row,root/k)
         scope=cfg["transfer"]
-        goal=("找到即停" if scope.get("scope")=="one" else "查完整排" if scope.get("mode")=="survey"
+        goal=("找到即停" if scope.get("scope")=="one" else "双视角整排筛选" if scope.get("mode")=="paired" else "查完整排" if scope.get("mode")=="survey"
               else "全排比较后复核" if scope["condition"]["op"].startswith("all_") else "单点条件复核")
         content.append(f'<tr><td><a href="#{key}">{TITLES[key]}</a><small>{goal}</small></td>{"".join(cells)}<td>{description}</td></tr>')
     labels="".join("<th>"+v+"</th>" for v in NAMES.values())
@@ -319,6 +337,14 @@ def matrix(groups):
 
 def stop_info(cfg,folder,row):
     """Show what a real early stop did independently of whether it was fast."""
+    if cfg["transfer"].get("mode")=="paired":
+        grade=read(folder/"grade.json")
+        route=" → ".join(escape(k) for k in grade["route"])
+        user=read(folder/"result.json").get("findings",[])
+        names="、".join(escape(r["asset_id"])+("（有）" if r["extinguisher_present"] else "（无）") for r in user)
+        return (f'<p class="record">实际路线　{route}。通过证据核验的记录共 {grade["audit_rows"]} 项，'
+                f'其中超出最低数量 {grade["secondary_rows"]} 项。'
+                f'从实际提交内容中得到的清单为 {names or "空"}。有、无指灭火器。</p>')
     if cfg["transfer"].get("scope")!="one":
         return ""
     from scripts.flexed_v8_cross import search_path
@@ -529,6 +555,7 @@ def render(groups,out):
     revisions={read(BASE/k/"registration.json")["config"].get("cohort") for k in groups}
     matched=len(revisions)==1 and revisions<={"role-and-continuation-01","separate-authority-01"}
     attribution=continuation(groups) if matched else ""
+    matched=matched or revisions=={"two-source-01"}
     page=f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
