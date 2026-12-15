@@ -296,7 +296,16 @@ def record(root,cfg,blobs):
         prices=[segment(a,z,b,g["method"]=="typefly") for a,z,_,_ in q]
         if abs(g["elapsed_s"]-g["wait_s"]+sum(blocked(e,6.) for e in prices)-summary["fixed_6s"])>1e-5:
             raise ValueError("Mismatched illustration cost")
+    # Count final accepted front judgments per request. Context, extra
+    # shutters and repeated questions with no new evidence do not count.
+    fronts={}
+    for k,item in g["evidence"].items():
+        if k.startswith("S"):
+            fronts[item["call"]]=fronts.get(item["call"],0)+1
+    if g["strict"] and sum(fronts.values())!=cfg["count"]:
+        raise ValueError("Incomplete front coverage")
     return dict(name=name,key=g["method"],pass_ok=g["strict"],seconds=g["elapsed_s"],approvals=approvals,
+                widths=[fronts[j] for j in sorted(fronts)],
                 prices=prices,
                 other=summary["other_s"],home_s=go_home,order_updates=len(revised),
                 reserves=len(reserves),reserve_used=len(reserves.intersection(used)),partial=partial,combined=bundled,pair_option=bool(cfg["policy"].get("pair_survey")),joint=joint,switches=switches,
@@ -402,7 +411,7 @@ td button{padding:1px 0;background:transparent;border:0;font-weight:650}td butto
 <p class="memo" id="cap"></p>
 <div class="hgroup" style="border-top:1px solid #d8e2e6;padding-top:12px;margin-top:12px"><label>选两种方法比较　<select id="left" aria-label="第一个方法"></select></label>
 <label>与　<select id="right" aria-label="比较方法"></select></label></div>
-<p class="memo" id="contrast"></p>
+<p id="widths"></p><p class="memo" id="contrast"></p>
 <div id="clockPanel"><div class="controls"><label for="clock">假如每问都用 <b id="speed">6.0</b> 秒</label>
 <input type="range" min="3.5" step="0.1" value="6" max="9" style="min-width:28px;flex:1;accent-color:var(--teal)" id="clock">
 <button type="button" id="resetClock">恢复 6 秒</button></div>
@@ -439,7 +448,9 @@ function chooseGroup(i){
    (page.runs.length<page.registered?'另有 '+(page.registered-page.runs.length)+' 个位置未派发。':'');
   const focal=page.runs.find(r=>r.key==='flexed'),serial=page.runs.find(r=>r.key==='common');
   const aligned=focal?.pass_ok&&serial?.pass_ok&&focal.calls===serial.calls&&focal.route.join()===serial.route.join();
-  for(const [id,key] of [['left','flexed'],['right',aligned?'common':page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
+  const groupsDiffer=page.runs.some(r=>r.key==='early-group'&&r.pass_ok&&focal?.pass_ok&&
+       r.widths.join()!==focal.widths.join()&&r.route.join()===focal.route.join());
+  for(const [id,key] of [['left','flexed'],['right',groupsDiffer?'early-group':aligned?'common':page.runs.some(r=>r.key==='original')?'original':page.runs.some(r=>r.key==='nearest-release')?'nearest-release':'without-history']]){
     const select=by(id);
     select.replaceChildren(...page.runs.map(v=>new Option(v.name,v.key)));
     select.value=(page.runs.find(v=>v.key===key)||page.runs[id==='left'?0:page.runs.length-1]).key;
@@ -472,6 +483,9 @@ function compare(){
   const percent=b.seconds>0&&Math.abs(a.seconds-b.seconds)>=.005?'（'+(100*Math.abs(a.seconds-b.seconds)/b.seconds).toFixed(1)+'%）':'';
   const route=r=>r.route.filter(v=>v.startsWith('D')).map(v=>v.slice(1)).join(' → ')||'无';
   const order=r=>r.route.filter(x=>x.startsWith('S')||x.startsWith('D')).map(label).join(' → ');
+  const bundle=r=>r.name+' '+r.widths.join(' + ')+' 台（整趟 '+r.calls+' 次请求）';
+  by('widths').textContent=a.pass_ok&&b.pass_ok&&a!==b?
+    '按每次答复能交付几台正面来数，'+bundle(a)+'，'+bundle(b)+'。总请求数还包括出发、读号等环节。':'';
   const same=a!==b&&a.pass_ok&&b.pass_ok&&a.route.join()===b.route.join()&&a.calls===b.calls;
   const intro=same?'两趟路线相同，都问了 '+a.calls+' 次。'+a.name+' 模型请求总耗时'+delta(a.service-b.service)+'，与动作重叠的时间'+delta(a.shared-b.shared)+'。':
     a!==b&&a.pass_ok&&b.pass_ok&&route(a)===route(b)&&order(a)!==order(b)?

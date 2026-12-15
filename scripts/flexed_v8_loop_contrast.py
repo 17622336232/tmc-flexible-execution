@@ -38,6 +38,65 @@ class Rejoin(OnPath):
             self.pose=pose
 
 
+class ObservedPrices(control.RowRobot):
+    """Expose only completed, bound clocks during an otherwise accelerated replay.
+
+    The private record is an input to the replay engine. The live controller
+    sees neither the next image nor the duration of an outstanding request.
+    Eligibility and actual-slot checks still use the original controller code.
+    """
+    def bind(self,model):
+        super().bind(model)
+        original=model.request
+        update=self.costs.update
+        flight=self.flight
+        prior_motion=flight.motion
+        self.consumed=[]
+        def price(a,b,seconds,photo=None):
+            nonlocal prior_motion
+            if not flight.step:
+                raise ValueError("No completed action to price")
+            event=flight.trace[flight.step-1]
+            if photo is not None:
+                if event["event"]!="camera_end" or a!=b or event["key"]!=b:
+                    raise ValueError("Unmatched camera receipt")
+                actual=read(model.check("private/flight/"+event["name"]+".json"))
+                elapsed=actual["received"]-actual["camera_begin"]
+                if (actual["key"]!=b or actual["epoch"]!=self.epoch or actual["received"]>event["t"]
+                        or actual["sha256"]!=event["sha256"] or not elapsed>0):
+                    raise ValueError("Wrong original shutter clock")
+                update(a,b,0.,photo=elapsed)
+            elif a!=b and b!="H":
+                if (event["event"]!="move_end" or event["key"] not in (b,"via-"+b)
+                        or not flight.motion>prior_motion):
+                    raise ValueError("Unmatched movement receipt")
+                update(a,b,flight.motion-prior_motion)
+                prior_motion=flight.motion
+        def observed(instructions,data,images,*args,**kw):
+            old=self.ledger.facts
+            result=original(instructions,data,images,*args,**kw)
+            # Only after the normal request has checked prompt, attachments
+            # and dialogue and the ledger has accepted the real evidence.
+            n=model.calls
+            key=data["geometry"]["station"]
+            if (key not in old and key in self.ledger.facts and
+                    not any(data.get(k) for k in ("pending_surveys","pending_details","pending_recheck"))):
+                q=model.tape[n-1]
+                record,=[v for v in lines(model.check("private/robot/scheduler.jsonl"))
+                           if v["event"]=="receipt" and v["call"]==n]
+                d=q["return_monotonic_seconds"]-q["dispatched_monotonic_seconds"]
+                if (record["accepted"]!=[key] or record.get("feedback_s") is None or
+                        not q["return_monotonic_seconds"]<=record["t"] or not d>0 or
+                        abs(record["feedback_s"]-d)>1.e-7 or
+                        self.ledger.rows[key]["evidence_image_id"]!=data["current_image_id"]):
+                    raise ValueError("Different service at a released observation")
+                self.costs.feedback.append((key,d))
+                self.consumed.append(n)
+            return result
+        self.costs.update=price
+        model.request=observed
+
+
 def held_order_boundary(proposal,journal,request,body):
     """Post-hoc timing cut for a new check that retained an old command.
 
@@ -176,9 +235,12 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
             Booking,"answer",receipt),patch.object(departure,"advance",single):
         root=Path(name)
         flight=Rejoin(tape,root/"flight",None)
-        robot=control.RowRobot(flight,dict(h,leg_span=opt["leg_span"]),settings,root)
-        # Do not let compressed replay durations enter an estimate.
-        robot.costs.update=lambda *args,**kw:None
+        use_observed=bool(opt.get("adjust_live_services") and opt.get("dispatch_clock"))
+        robot=(ObservedPrices if use_observed else control.RowRobot)(
+                       flight,dict(h,leg_span=opt["leg_span"]),settings,root)
+        if not use_observed:
+            # Preserve legacy controls. Never use the accelerated local durations.
+            robot.costs.update=lambda *args,**kw:None
         try:
             report,stats=control.run(robot,cfg["instruction"],root,lambda *a,**kw:None,cfg["deadline"],
                    model=tape,trace=Timeline(root/"timeline.jsonl"),method=method,settings=settings,started=monotonic())
@@ -194,6 +256,8 @@ def replay(ep,cfg,h,variant,*,held_survey=None):
             row.update(supported=True,fields=len(report["records"]))
         except (ValueError,RuntimeError) as e:
             row.update(reason=str(e)[:160])
+        if use_observed:
+            row.update(feedback_calls=robot.consumed)
         journal=lines(root/"scheduler.jsonl")
         active=[(x["step"],x.get("site") or x.get("via")) for x in journal
                if x["event"] in ("advance","advance-followup","transit-start","packet-stage-start","id-leg-start","common-route-start")]
