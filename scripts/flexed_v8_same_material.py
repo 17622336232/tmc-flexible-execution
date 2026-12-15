@@ -135,6 +135,12 @@ class Recording:
             raise Unsupported("no-opening-offer")
         self.start=ordinary[0]
         self.first=pixels(source,self.start,"H")
+        departure=lines(source.parent/"flight/flight.jsonl")[0]
+        if (departure["event"]!="start" or not departure.get("goals",{}).get("H")
+                or {k:v for k,v in departure["goals"].items() if k!="H"}!=read(
+                    BASE/cfg["id"]/"registration.json")["goals"]):
+            raise ValueError("Mismatched starting geometry")
+        self.goals=departure["goals"]
         root,calls=verified_run(cfg,donor)
         receipts={r["call"]:r for r in lines(root/"scheduler.jsonl") if r["event"]=="receipt"}
         self.material={}
@@ -185,6 +191,7 @@ class Playback:
         self._tape=tape
         self.env.pixels=self.pixels
         if tape.measured:
+            self.env.goals=deepcopy(tape.goals)
             self.env.action_clock=tape.clock
         self.submissions={}
         self.calls=0

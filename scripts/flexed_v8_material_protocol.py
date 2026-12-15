@@ -21,7 +21,9 @@ CONTINUATIONS={55:(52,"b2f829224efb4f4c4fdaec97c1fb5a56fcc9f66157ea5d0776c79adde
                56:(53,"7191a4b27a6c2214524e638c707f168b268e5bf1b98d9f8192dfc0d8432c3fde"),
                57:(54,"5a26b098d425770817e536fcebff805cbffa801691e0afc7e5b7e19ed75ee217")}
 EXECUTED_SHARED=(51,*CONTINUATIONS)
-ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)
+RECEIPT_GROUPS=(58,59,60,61)
+RECEIPT_SOURCES=(51,47,57,50)
+ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 WRITES=CLOCK.parent/"local_writes.json"
@@ -168,6 +170,23 @@ ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有�
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
+    if n in RECEIPT_GROUPS:
+        i=RECEIPT_GROUPS.index(n)
+        source=trial(RECEIPT_SOURCES[i])
+        source.pop("amends",None)
+        info=source["transfer"]
+        if info.get("mode")=="paired":
+            # Start a fresh natural task from the same public generator.
+            # No target location, surface condition or license is sampled here.
+            text,spec,_=make_task(info["family"],[dict(identity=k,temperature=0)
+                                   for k in info["public_names"]],Random(920000+n))
+            if info["properties"]!=spec["required"]:
+                raise ValueError("Wrong public observation field")
+            source["instruction"]=text.partition(" 报告中以 object_id")[0]+FORMAT
+        return dict(source,id="row-cross%02d"%n,seed=610840+n,
+                    receipt_exchange=True,separate_outstanding=True,cohort="execution-receipt-01",
+                    order=[ARM[j] for j in ORDERS[i]],
+                    purpose="Mobile camera schedules at legal receipt boundaries. No within-cohort edits.")
     if n in CONTINUATIONS:
         old,seal=CONTINUATIONS[n]
         return dict(trial(old),id="row-cross%02d"%n,amends=seal)
@@ -239,7 +258,25 @@ def controls(cfg):
         ctrl["policy"].update(typed_guards=True,protect_next_wait=True,require_write=True)
     if cfg.get("separate_outstanding") is True:
         ctrl["policy"].update(separate_outstanding=True,use_older_clocks=True,reuse_intervals=True)
+    if cfg.get("receipt_exchange") is True:
+        ctrl["policy"].update(exchange_at_receipt=True,transfer_setup=True,schedule_historical=True,
+                              match_batch_writes=True,return_sweep=True,reopen_local=True,serve_known=True)
     return ctrl
+
+
+def mission_costs(cfg,history):
+    """Mirror the public platform calibration in event runs and the vehicle."""
+    costs=dict(history)
+    span=cfg["policy"].get("leg_span")
+    if span:
+        if costs.get("leg_span",span)!=span:
+            raise ValueError("Mismatched registered leg calibration")
+        costs["leg_span"]=span
+    if cfg.get("receipt_exchange"):
+        if digest(WRITES)!=WRITE_HASH:
+            raise ValueError("Changed transport pool")
+        costs["one_image_transport"]=read(WRITES)
+    return costs
 
 
 def history_path(cfg):
@@ -267,6 +304,9 @@ def files(cfg,reg=None):
         if digest(OLDER)!=OLDER_HASH or reg and reg["files"][str(OLDER)]!=OLDER_HASH:
             raise ValueError("Historical equipment receipts changed")
         extra.extend([OLDER,path(29),path(35)])
+    if cfg.get("receipt_exchange") is True:
+        batch=RECEIPT_GROUPS
+        extra.extend(path(n) for n in RECEIPT_SOURCES)
     if "amends" in cfg:
         for replacement,(old,seal) in CONTINUATIONS.items():
             home=BASE/trial(old)["id"]

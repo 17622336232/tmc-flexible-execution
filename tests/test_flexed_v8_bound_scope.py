@@ -62,6 +62,25 @@ class EvidenceScope(TestCase):
             self.assertFalse(r.ledger.rows)
             self.assertFalse(r.ledger.permits("D1"))
 
+    def test_caveat_cannot_hide_in_advice_before_projection(self):
+        for command in ("S1 not clear, repeat",{"type":"move","goal":"S2","note":"S1 doubtful"},
+                        {"move":"H","reason":"cannot read S1"},{"type":"stop"},
+                        {"type":"move","goal":"S1 uncertain"},{"type":"move","goal":"S2","immediate":True}):
+            for k in ("action","next_action"):
+                r,out=self.exercise(lambda raw:raw.update({k:command}))
+                self.assertFalse(r.packet_ok[1])
+                self.assertFalse(r.ledger.permits("D1"))
+                self.assertFalse(r.ledger.rows)
+                self.assertTrue(out.get("unverified_advice"))
+
+    def test_exact_advice_is_inert_and_never_changes_the_flight(self):
+        for name in ("action","next_action"):
+            r,out=self.exercise(lambda raw:raw.update({name:{"type":"move","goal":"S3"}}))
+            self.assertTrue(r.packet_ok[1])
+            self.assertTrue(r.ledger.permits("D1"))
+            self.assertEqual(r.active(),"S2")
+            self.assertEqual(set(out),{"records"})
+
     def test_limited_local_doubt_never_erases_other_photos(self):
         r,_=self.exercise(lambda raw:raw["records"][0].update(note="guess"))
         self.assertFalse(r.ledger.permits("D1"))

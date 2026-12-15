@@ -15,7 +15,7 @@ from research.flexed_v8.mobile import Costs
 from research.flexed_v8.paired_choice import Plan,Window
 from research.flexed_v8.referee import read
 from scripts.flexed_v8_diagnostics import write
-from scripts.flexed_v8_material_protocol import EXECUTED_SHARED,controls,trial,files,history_path,OLDER,PAIRS
+from scripts.flexed_v8_material_protocol import EXECUTED_SHARED,controls,trial,files,history_path,OLDER,PAIRS,mission_costs
 
 
 def samples(n):
@@ -26,7 +26,7 @@ def samples(n):
     a=tuple("S%d"%i for i in range(1,5))
     b=tuple("D%d"%i for i in range(1,5))
     goals=dict(stations(cfg["transfer"]["scene"],4),H=dict(x=-6.,y=-3.,z=1.2,yaw=.74))
-    costs=Costs(goals,dict(read(cfg["history"]),two_views=read(history_path(cfg)),series=read(PAIRS)))
+    costs=Costs(goals,mission_costs(cfg,dict(read(cfg["history"]),two_views=read(history_path(cfg)),series=read(PAIRS))))
     dual=getattr(schema,"pair_sources",False)
     filt=(("blocked",False),("extinguisher_present",True)) if dual else ()
     # Every already resolved positive either has a real secondary in this

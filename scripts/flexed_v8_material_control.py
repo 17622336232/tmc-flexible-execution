@@ -12,7 +12,7 @@ from research.flexed_v8.paired_choice import Plan,Window,first_batch
 from research.flexed_v8.referee import read
 from research.flexed_v8.schedule import (Camera,Scenario,Route,camera_proof,camera_run,
                                         itinerary,route_options)
-from scripts.flexed_v8_material_protocol import CLOCK,GROUPS,PAIRS,controls,files,trial
+from scripts.flexed_v8_material_protocol import CLOCK,GROUPS,PAIRS,controls,files,trial,mission_costs
 from scripts.flexed_v8_diagnostics import write
 
 
@@ -71,7 +71,7 @@ def probes():
         b=tuple("D"+str(i) for i in range(1,5))
         # Same nominal launch pose for all controls. No new world or observation.
         goals=dict(stations(cfg["transfer"]["scene"],4),H=dict(x=-6.,y=-3.,z=1.2,yaw=.74))
-        cost=Costs(goals,dict(read(cfg["history"]),two_views=read(CLOCK),series=read(PAIRS)))
+        cost=Costs(goals,mission_costs(cfg,dict(read(cfg["history"]),two_views=read(CLOCK),series=read(PAIRS))))
         dual=getattr(spec,"pair_sources",False)
         hints=(("blocked",False),) if dual and "blocked" in spec.properties else ()
         plan=Plan(a,b,False,False,True,True,True,getattr(spec,"single_target",False),
@@ -104,7 +104,7 @@ def interval_checks():
         a=tuple("S"+str(i) for i in range(1,5))
         b=tuple("D"+str(i) for i in range(1,5))
         goals=dict(stations(cfg["transfer"]["scene"],4),H=dict(x=-6.,y=-3.,z=1.2,yaw=.74))
-        cost=Costs(goals,dict(read(cfg["history"]),two_views=read(history_path(cfg)),series=read(PAIRS)))
+        cost=Costs(goals,mission_costs(cfg,dict(read(cfg["history"]),two_views=read(history_path(cfg)),series=read(PAIRS))))
         dual=getattr(spec,"pair_sources",False)
         hints=(("blocked",False),) if dual and "blocked" in spec.properties else ()
         plan=Plan(a,b,False,False,True,True,True,getattr(spec,"single_target",False),

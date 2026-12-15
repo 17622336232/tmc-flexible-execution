@@ -20,14 +20,16 @@ class Prefix:
     mode: str
     visits: tuple=()
     later: bool=False
+    follow: tuple=()
+    released_first: bool=False
 
     @property
     def label(self):
-        return self.mode+("-defer" if self.later else "")
+        return self.mode+("-defer" if self.later else "")+("-known" if self.released_first else "-return" if self.follow else "")
 
 
 def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=False,
-            until=float("inf"),legs=None):
+            until=float("inf"),legs=None,restore_at=None,approach_first=False):
     """Prove one causal program, independent of how rare a continuation is.
 
     frame.sends is the real balance just BEFORE dispatch. The same running
@@ -40,7 +42,9 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
         if (a,b) not in legs:
             legs[a,b]=steps(goals,a,b)
         return legs[a,b]
-    if (not tours or not all(tours) or (not frame.pending and program.visits)
+    if (approach_first and frame.pending or historical and frame.pending and program.visits and restore_at is None
+            or restore_at is not None and (not frame.pending or not historical or restore_at not in goals)
+            or not tours or not all(tours) or (not frame.pending and program.visits)
             or frame.seconds<=0. or frame.motion<=0. or frame.sends<=0):
         return dict(ok=False,reason="pose-or-work")
     m,p,s,h,c=[opt[k+"_bound"] for k in ("move","photo","service","home","check")]
@@ -55,7 +59,7 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
         peak[2]=max(peak[2],calls)
     for route in tours:
         origin=route[0][-1 if frame.pending else 0]
-        if not historical and not stored and origin!=frame.at:
+        if not historical and not stored and not approach_first and origin!=frame.at:
             return dict(ok=False,reason="pose-or-work")
         for length in range(len(program.visits)+1):
             if perf_counter()>=until:
@@ -67,8 +71,11 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
             # On failure of both original and clarification, the ordinary
             # receiver can restore to the real point of dispatch. A previous
             # local shutter is already paid when the second leg is priced.
-            if frame.pending and not historical:
-                back=moved+edge(pose,origin)
+            if frame.pending and (not historical or restore_at is not None):
+                # A remote read may have been submitted nowhere near its
+                # original viewpoint. A failed delegation restores to the
+                # point of dispatch, including after a second-leg quote.
+                back=moved+edge(pose,restore_at if restore_at is not None else origin)
                 rescue=max(rescue,back*m+h)
                 charge(back,length+spare,1+spare)
             # Only the already acquired local source can be spent as a
@@ -271,7 +278,11 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
     # Batched primary questions can also leave a legal camera at the
     # last stop. The last photograph is not itself a released reading.
     local=opposite(group[-1]) if group and group[-1] in plan.order else None
-    if local not in next_sites or local not in allowed or local==current or local in stored:
+    flexible=(later and plan.delay and not options.get("disable_defer") and not plan.named
+              and not plan.collective and not plan.batch and not plan.combine_follow
+              and options.get("reopen_local") and len(group)==1 and local in plan.follow
+              and any((local,) in route[1:] for route in routes))
+    if (local not in next_sites and not flexible or local not in allowed or local==current or local in stored):
         local=None
     # B must be actual future work from this same proposal, not merely a
     # nearby pose. An unreleased second view of some other object is not B.
@@ -281,17 +292,36 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
     can_forward=not options.get("disable_forward")
     if local and not options.get("disable_material"):
         out.append(Prefix("P",(local,),later))
-        if can_forward and not options.get("disable_second_leg") and not later:
+        if can_forward and not options.get("disable_second_leg") and (not later or flexible):
             for target in sorted(forward):
                 out.append(Prefix("P+G",(local,target),later))
     for target in sorted(forward):
         if not can_forward:
             continue
         out.append(Prefix("G",(target,),later))
+        # A known return visit can be made the next check irrespective of
+        # the last primary verdict. Do not reserve an unconfirmed answer.
+        if (options.get("serve_known") and plan.follow_implicit and plan.delay and later
+                and not plan.named and not plan.collective and not plan.combine_follow
+                and not options.get("disable_defer") and not stored and target in plan.follow
+                and group[0] in plan.order and set(plan.order)<=set(facts)|set(group)
+                and facts.get(opposite(target)) is True and any(
+                    len(t)>1 and t[1]!=(target,) for t in routes)):
+            ordered=(target,)+tuple(k for k in plan.follow if k!=target)
+            out.append(Prefix("G",(target,),later,ordered,True))
         if (plan.delay and not later and not options.get("disable_defer") and not plan.named
                 and not plan.collective and not plan.combine_follow and group[0] in plan.order
-                and plan.next(facts,True)==group and not stored):
+                and plan.next(facts,True)==group and not stored and group!=(plan.priority,)):
             out.append(Prefix("G",(target,),True))
+            # An omitted follow-up preference must not silently pin a
+            # forward pass to the same order on the way home. Compare a
+            # second *conditional* program, not an oracle route picked
+            # after learning which stations will need extra evidence.
+            if (options.get("return_sweep") and plan.follow_implicit
+                    and target in plan.order and target not in facts):
+                back=tuple(opposite(k) for k in reversed(plan.order))
+                if back!=plan.follow and set(back)==set(plan.follow):
+                    out.append(Prefix("G",(target,),True,back))
     return tuple(out)
 
 
@@ -626,6 +656,25 @@ def local_order(plan,group,program,options):
     can lead the follow-up acquisition order if it becomes required.
     Preserve the original grouping, coverage and reporting obligations.
     """
+    if (program.mode.startswith("P") and program.later and len(group)==1 and plan.delay
+            and options.get("reopen_local") and not options.get("disable_defer")
+            and not plan.named and not plan.collective and not plan.batch and not plan.combine_follow
+            and group[0] in plan.order and opposite(group[0])==program.visits[0]):
+        return replace(plan,immediate_follow=program.visits[0])
+    if program.follow:
+        if program.released_first:
+            expected=program.visits+tuple(k for k in plan.follow if k not in program.visits)
+            enabled=options.get("serve_known")
+        else:
+            expected=tuple(opposite(k) for k in reversed(plan.order))
+            enabled=options.get("return_sweep")
+        if (program.mode!="G" or not program.later or not plan.delay or plan.named
+                or not plan.follow_implicit or not enabled or options.get("disable_defer")
+                or plan.collective or plan.combine_follow
+                or sorted(program.follow)!=sorted(plan.follow)
+                or program.follow!=expected):
+            raise ValueError("Unverified deferred order")
+        return replace(plan,follow=program.follow)
     if (program.mode=="P" and plan.delay and not options.get("disable_defer")
             and len(group)>1 and not plan.named
             and set(group)<=set(plan.order) and program.visits[0] in plan.follow):
@@ -634,7 +683,7 @@ def local_order(plan,group,program,options):
     return plan
 
 
-def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),until=None):
+def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),until=None,remote=None):
     """The answer is advisory until revalidated at the real departure gate."""
     start=perf_counter()
     limit=start+options["compute_ms"]*.001 if until is None else until
@@ -647,7 +696,10 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             result.update(selected="W",why="calculation-limit",delayed=later)
         return result
     if (not frame.pending or not group or not plan.advance or not costs.shots or
-            (not stored and frame.at!=group[-1]) or (stored and frame.at not in stored)):
+            (remote is not None and (not options.get("schedule_historical") or
+             len(group)!=1 or group[0]==remote or remote not in costs.goals or remote=="H"))
+            or (not stored and frame.at!=(group[-1] if remote is None else remote))
+            or (stored and frame.at not in stored)):
         return finish("unbound-or-not-pending")
     field=role(plan,schema,group)
     worlds=tuple(plan.active_bits(facts))
@@ -656,7 +708,8 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     result["alternatives"]=[k.label for k in choices]
     edges={}
     def check(program,paths):
-        witness=reserve(set(paths),frame,costs.goals,options,program,stored,until=limit,legs=edges)
+        witness=reserve(set(paths),frame,costs.goals,options,program,stored,until=limit,legs=edges,
+                        historical=remote is not None,restore_at=remote)
         result["checks"][program.label]=witness
         return witness["ok"]
     if not check(ref,tours):
@@ -677,7 +730,7 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
         # exactly the same generated and certified interventions.
         first=next(iter(valid))
         result.update(selected=first.label,target=first.visits[0],visits=first.visits,
-                      delayed=first.later,proof=result["checks"][first.label])
+                      delayed=first.later,proof=result["checks"][first.label],return_order=first.follow)
         return finish("fixed-priority")
     groups,diagnostic=support(plan,facts,group,field,costs.prior.get("two_views",()),age,options)
     result.update(diagnostic)
@@ -699,8 +752,9 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
                 leg=calendar.move(frame.at,local)
                 first=leg+calendar.shot
                 projected=replace(frame,at=local,motion=frame.motion-leg,seconds=frame.seconds-first)
-                successor=select(plan,facts,later,projected,schema,costs,options,
-                                 age+first,allowed,stored=(local,),until=limit)
+                successor=select(local_order(plan,group,program,options),facts,later,
+                                 projected,schema,costs,options,
+                                 age+first,allowed,stored=(local,),until=limit,remote=remote)
                 projections[local]=successor
             second=projections[local]
             result.update(after_local=dict(selected=second["selected"],why=second["why"],
@@ -718,7 +772,7 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
         return finish("preserve")
     winner=min(accepted,key=lambda k:(-result["scores"][k.label]["gain_s"],len(k.visits),k.label))
     result.update(selected=winner.label,target=winner.visits[0],visits=winner.visits,
-                  delayed=winner.later,proof=result["checks"][winner.label])
+                  delayed=winner.later,proof=result["checks"][winner.label],return_order=winner.follow)
     return finish("paired-bound")
 
 def request_envelope(statuses,H,repair_available,*,same=True):

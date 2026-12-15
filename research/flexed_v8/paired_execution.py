@@ -71,7 +71,8 @@ class PairedWork:
             quote=first_batch(self.plan,self.frame(),self.book.schema,r.costs,loop.options,r.timing_scope)
             r.log("selection",step=loop.step+1,stage="grouping",**quote)
             if quote.get("changed"):
-                self.plan=replace(self.plan,batch=quote["selected"]=="together")
+                self.plan=replace(self.plan,batch=quote["selected"]=="together",
+                                  follow=quote.get("return_order",self.plan.follow))
         group=self.plan.next(self.book.facts,self.delayed)
         if (not group or r.active()!=group[0] or not self.check(self.frame(),loop.step+1)
                 or not all(self.book.permits(k) for k in group)):
@@ -290,7 +291,8 @@ class PairedWork:
             with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
                 return model.request(*question)
         known=b.facts
-        if self.plan.advance and loop.method=="flexed" and not getattr(self,"historical",None):
+        if (self.plan.advance and loop.method=="flexed" and
+                (not getattr(self,"historical",None) or loop.options.get("schedule_historical"))):
             answer,early=self.during(ask,model,frame,known)
         else:
             answer,early=ask(),None
@@ -323,6 +325,11 @@ class PairedWork:
                 self.delayed=True
                 nxt=self.plan.next(b.facts,True)
                 dest=nxt[0]
+            elif policy=="here-first":
+                nxt=self.plan.next(b.facts,self.delayed)
+                if nxt!=(early,):
+                    raise ValueError("Unverified local continuation")
+                dest=early
             elif policy=="release-stored":
                 dest=early
             elif policy=="direct":

@@ -460,9 +460,9 @@ def controller_run(folder,reg,method):
         frozen(cfg,reg)
         history=dict(history,two_views=read(same_view),series=read(SERIES))
     if "material_sha256" in cfg:
-        from scripts.flexed_v8_material_protocol import history_path,PAIRS,files
+        from scripts.flexed_v8_material_protocol import history_path,PAIRS,files,mission_costs
         files(cfg,reg)
-        history=dict(history,two_views=read(history_path(cfg)),series=read(PAIRS))
+        history=mission_costs(cfg,dict(history,two_views=read(history_path(cfg)),series=read(PAIRS)))
     if "pair_clock_sha256" in cfg:
         from scripts.flexed_v8_pair_history import SOURCE as pair_source
         if digest(pair_source)!=cfg["pair_clock_sha256"] or digest(pair_source)!=reg["files"][str(pair_source)]:

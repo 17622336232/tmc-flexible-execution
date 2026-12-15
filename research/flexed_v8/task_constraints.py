@@ -201,6 +201,19 @@ def safe_observations(reply,questions,book,shown):
     # Nonstandard structured data must not turn a valid-looking fact
     # into a permit. Keep explicit control tags so repair cannot execute
     # through a revoked offer.
+    commands={"action","next_action"}&set(reply)
+    if commands:
+        # Never strip an unscoped caveat nested inside an action. The
+        # older projection also discards *all* strings in next_action.
+        # Only an exact, inert move suggestion is known to be independent
+        # of the read. Unchecked suffixes must not reach partial ingestion
+        # or automatically trigger a paid correction after a possible stop.
+        from .continuation import sensor_only
+        command=reply[next(iter(commands))]
+        if (len(commands)!=1 or type(command) is not dict
+                or not set(command)<={"goal","move","move_to","type","op","immediate"}
+                or sensor_only(reply,book.sites) is reply):
+            return dict(reply,records=[],unverified_advice=True)
     unexpected=set(reply)-set(lists)-prose-{"records","action","next_action"}
     if unexpected:
         uncertain.update(requested)
@@ -358,7 +371,12 @@ def partial_plan(robot,reply,task,*,continuation=False,anchor=None):
     work.setdefault("on_follow","each")
     plan=compile_plan(robot,dict(reply,work=work),task,continuation=continuation,anchor=anchor)
     if plan:
+        from dataclasses import replace
+        plan=replace(plan,follow_implicit="after_survey" not in reply["work"],
+                     width_implicit="on_read" not in reply["work"])
         robot.log("authorized-prefix",specified=len(first),roster=len(a),
+                  read_preference=reply["work"].get("on_read","omitted"),
+                  follow_preference=reply["work"].get("on_follow","omitted"),
                   supplied_secondary=len(reply["work"].get("after_survey",[])),
                   leading=first[0],aggregate=plan.collective,single=plan.named)
     return plan

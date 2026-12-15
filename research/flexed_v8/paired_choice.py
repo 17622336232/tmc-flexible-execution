@@ -28,9 +28,28 @@ class Plan:
     epoch: str
     collective: bool=False
     gated: bool=False
+    priority: str=""
+    follow_implicit: bool=False
+    width_implicit: bool=False
+    immediate_follow: str=""
+
+    def __post_init__(self):
+        if self.immediate_follow and (self.immediate_follow not in self.follow or self.named or self.batch
+                or self.collective or self.combine_follow or not self.delay or not self.advance):
+            raise ValueError("Invalid conditional follow-up")
+        if self.priority and (self.priority not in self.order or self.named or self.batch
+                or self.collective or self.combine_follow or not self.delay or not self.advance):
+            raise ValueError("Invalid local priority")
 
     def next(self,facts,delayed=False):
         """Choose only from the declared order given the *visible* prefix."""
+        if self.priority and self.priority not in facts:
+            return (self.priority,)
+        # Changing the time of ONE locally approved follow-up never
+        # releases its judgment or cancels an older obligation.
+        if (self.immediate_follow and self.immediate_follow not in facts
+                and facts.get(opposite(self.immediate_follow)) is True):
+            return (self.immediate_follow,)
         if self.named:
             hit=next((k for k,v in facts.items() if k.startswith("S") and v),None)
             if hit:
@@ -333,6 +352,31 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
         result.update(target=target,delayed=later,proof=proof,selected=vote["selected"])
     return done(vote["why"])
 
+def service_after_write(series,field,block,job,envelope):
+    """Bind the entire historical primary clock, including its local send.
+
+    Never align readings by position alone. A repeated duration with an
+    ambiguous phase, or an absent matched entry, cannot justify a switch.
+    Terminal failures are tested before this price is considered.
+    """
+    from .conditional_choice import post_write
+    index={}
+    for r in series:
+        if r["field"]==field and r["block"]==block and r["status"]=="complete":
+            key=r["n"],r["duration"]
+            index.setdefault(key,[]).append(r)
+    def remaining(width,seconds,outcome=None):
+        rows=index.get((width,seconds),[])
+        if len(rows)!=1 or (outcome is not None and rows[0]["outcome"]!=[outcome]):
+            return None
+        return post_write(rows[0])
+    if job=="together":
+        values=[remaining(len(envelope["outcome"]),envelope["group"])]
+    else:
+        values=[remaining(1,t,v) for t,v in zip(envelope["single"],envelope["outcome"])]
+    return values if values and all(v is not None for v in values) else None
+
+
 def first_batch(plan,frame,schema,costs,options,scope):
     """One proposed reading schedule versus the other feasible reading order.
 
@@ -379,6 +423,29 @@ def first_batch(plan,frame,schema,costs,options,scope):
     answer.update(proof=proof)
     if not proof["ok"]:
         return finish("joint-limit")
+    written=options.get("match_batch_writes") and options.get("require_write")
+    if written:
+        # A change of service shape must admit the full reserved program,
+        # including every compatible follow-up, common recovery and home.
+        from .conditional_choice import reserve
+        available={alt.route({},world,False) for world in alt.active_bits({})}
+        checked=reserve(available,frame,costs.goals,options,until=start+options["compute_ms"]*.001)
+        answer.update(proof=checked,credit_origin="local-write")
+        if not checked["ok"]:
+            return finish("joint-limit")
+    # For a missing order preference the same return-sweep option
+    # belongs to the grouped policy. Certify one fixed sequence now.
+    reverse=None
+    if (written and options.get("return_sweep") and plan.follow_implicit and alt.batch
+            and plan.delay and not plan.combine_follow and not options.get("disable_defer")):
+        tail=tuple(opposite(k) for k in reversed(plan.order))
+        if tail!=plan.follow and set(tail)==set(plan.follow):
+            variant=replace(alt,follow=tail)
+            tours={variant.route({},w,False) for w in variant.active_bits({})}
+            extra=reserve(tours,frame,costs.goals,options,until=start+options["compute_ms"]*.001)
+            answer["return_proof"]=extra
+            if extra["ok"]:
+                reverse=variant
     shot=median(costs.shots)
     def path(schedule,witness):
         route=schedule.route({},witness,False)
@@ -392,7 +459,13 @@ def first_batch(plan,frame,schema,costs,options,scope):
                 here=position
             if i+1<len(route):
                 advance=costs.travel(here,route[i+1][0])+shot
-                potential.append((group[0] in schedule.order,advance))
+                primary=group[0] in schedule.order
+                if (written and primary and schedule.gated and route[i+1][0] in schedule.follow
+                        and not getattr(schema,"precollect",False)):
+                    # A still-pending primary or all-row barrier cannot
+                    # authorize a physically gated secondary visit.
+                    advance=0.
+                potential.append((primary,advance))
         return tail,body+costs.travel(here,"H"),potential
     samples=[]
     cache={}
@@ -410,29 +483,48 @@ def first_batch(plan,frame,schema,costs,options,scope):
             # Population counts, never historical locations. Bound every
             # arrangement of the same count using the planned coordinates.
             gains=[]
+            returning=[]
             # Transport time belongs to a specific observed answer. Never
             # permute its release bit independently of that service clock.
-            bundles=tuple(zip(outcomes,e["single"]))
+            credited=service[incumbent]
+            if written:
+                credited=service_after_write(costs.prior.get("two_views",()),field,row["block"],incumbent,e)
+                other_windows=service_after_write(costs.prior.get("two_views",()),field,row["block"],other,e)
+                if not credited or not other_windows:
+                    return finish("missing-width-submission")
+            # Only the credited window may shrink. All setup and service
+            # time is still charged to both complete-task calendars.
+            bundles=tuple(zip(outcomes,credited if incumbent=="each" else e["single"]))
             for permutation in sorted(set(permutations(bundles))):
                 outcome,aligned=zip(*permutation)
                 if outcome not in cache:
                     witness=dict(zip(plan.order,outcome))
-                    cache[outcome]=(path(plan,witness),path(alt,witness))
-                cur,new=cache[outcome]
-                if cur[0]!=new[0]:
+                    cache[outcome]=(path(plan,witness),path(alt,witness),
+                                    path(reverse,witness) if reverse else None)
+                cur,new,back=cache[outcome]
+                if cur[0]!=new[0] or back and cur[0]!=back[0]:
                     return finish("different-secondary-requests")
-                available=iter(aligned if incumbent=="each" else service[incumbent])
+                available=iter(aligned if incumbent=="each" else credited)
                 overlap=sum(min(next(available),leg) if primary else leg
                             for primary,leg in cur[2]) if scope.parallel else 0.
                 gains.append(cur[1]+sum(service[incumbent])-overlap-new[1]-sum(service[other]))
+                if back:
+                    returning.append(cur[1]+sum(service[incumbent])-overlap-back[1]-sum(service[other]))
             samples.append(Sample("%s-%d"%(row["block"],j),row["block"],max(e["group"],sum(e["single"])),
-                                  (min(gains),),weight=1./len(row["envelopes"])))
+                                  (min(gains),min(returning) if returning else min(gains)),
+                                  weight=1./len(row["envelopes"])))
     groups=windows(samples,n=options["resamples"],minimum=options["min_rows"])
     def price(mode,sample):
-        gain=sample.outcome[0]
-        val=abs(gain)-(gain if mode==other else 0.)
-        return Price(val,val)
-    vote=choose(incumbent,[other],groups,price,margin=options["margin"],
+        # All alternatives use one common reference in each history cell.
+        base=max(abs(x) for x in sample.outcome)
+        gain=0. if mode==incumbent else sample.outcome[int(mode=="together-return")]
+        return Price(base-gain,base-gain)
+    choices=[other]+(["together-return"] if reverse else [])
+    vote=choose(incumbent,choices,groups,price,margin=options["margin"],
                 overhead=options["compute_ms"]/1000.)
-    answer.update(selected=vote["selected"],changed=vote["selected"]!=incumbent,scores=vote["scores"])
+    name=vote["selected"]
+    if name=="together-return":
+        name="together"
+        answer.update(return_order=reverse.follow,proof=answer["return_proof"])
+    answer.update(selected=name,changed=name!=incumbent,scores=vote["scores"])
     return finish(vote["why"])

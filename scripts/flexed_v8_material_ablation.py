@@ -184,6 +184,11 @@ class Answers:
             # controlled conditional offer, not spontaneous detection.
             job=dict(sweep=["S1","S2","S3","S4"],after_survey=["D4","D3","D2","D1"],
                      on_read="each",on_follow="each",finish="H")
+            if getattr(self.env,"forward_follow",False):
+                job["after_survey"].reverse()
+            if getattr(self.env,"omit_order",False):
+                for name in ("after_survey","sweep","on_read","on_follow"):
+                    job.pop(name)
             if not getattr(self.schema,"pair_sources",False):
                 job.update(detail_if=self.schema.rule)
             elif not self.schema.single_target:
@@ -215,8 +220,11 @@ def masks(n):
             continue
         yield bits
 
-def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2):
+def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
+        forward_follow=False,examine=None,omit_order=False):
+    from scripts.flexed_v8_material_protocol import mission_costs
     cfg=trial(n)
+    history=mission_costs(cfg,history)
     setup=controls(cfg)
     if recording is not None:
         setup["policy"].update(typed_guards=True)
@@ -226,7 +234,8 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2):
     # isolate physical scheduling. The online comparisons allow grouping.
     setup["policy"].update(disable_grouping=True,**MODES[mode])
     if extras:
-        if set(extras)-{"protect_next_wait","observed_rate","separate_outstanding"}:
+        if set(extras)-{"protect_next_wait","observed_rate","separate_outstanding",
+                        "exchange_at_receipt","transfer_setup","schedule_historical","return_sweep","reopen_local","serve_known"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
     with TemporaryDirectory() as tmp,ExitStack() as stack:
@@ -234,6 +243,8 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2):
         body=BodyClock(root,cfg["transfer"]["scene"])
         body.structured=setup["policy"].get("typed_guards",False)
         body.upload=upload
+        body.forward_follow=forward_follow
+        body.omit_order=omit_order
         clock=lambda:body.now
         for module in (control,native,departure,paired_execution,material_execution,sweep_runtime):
             stack.enter_context(patch.object(module,"monotonic",clock))
@@ -262,6 +273,8 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2):
                 or robot.ledger.violations or robot.ledger.conflict or body.active!="H"):
             raise ValueError("Incomplete or unsourced control")
         log=lines(root/"scheduler.jsonl")
+        if examine is not None:
+            examine(log)
         actions=[v for v in log if v["event"]=="advance"]
         if setup["policy"].get("require_write"):
             def write_clock(a):

@@ -202,13 +202,17 @@ class MaterialWork(PairedWork):
         # Do not probe maps or issue a body action on speculative sites.
         allowed=tuple(k for k in r.flight.goals if k!="H" and r.may_capture(k))
         limit=start+loop.options["compute_ms"]*.001
+        remote=frame.at if self.historical else None
         result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,loop.options,
-                      now-origin,allowed,stored=stored,until=limit)
+                      now-origin,allowed,stored=stored,until=limit,remote=remote)
+        if remote is not None:
+            result["remote_origin"]=remote
         result.update(compute_s=perf_counter()-start,at=current.at,preserved=list(stored),
                       setup_s=getattr(signal,"written_at",signal.sent_at)-signal.sent_at,
                       incumbent=dict(order=self.plan.order,follow=self.plan.follow,batch=self.plan.batch,
                                      combine=self.plan.combine_follow,delayed=self.delayed,
-                                     group=self.group,visible=known))
+                                     group=self.group,visible=known,priority=self.plan.priority,
+                                     immediate_follow=self.plan.immediate_follow))
         if perf_counter()>=limit:
             result.update(selected="W",why="calculation-limit")
         return result,now+max(0.,limit-start)
@@ -217,6 +221,14 @@ class MaterialWork(PairedWork):
         loop,r=self.loop,self.robot
         if self.saved:
             return ask(),None
+        if self.historical:
+            # The current view is not the historical question. Never
+            # abandon a current picture that still has work to support.
+            src,item=self.historical
+            if (not src.check(r,item,for_read=True) or self.group!=(src.site,)
+                    or frame.at!=r.active() or frame.at not in known
+                    or loop.held and loop.held[0]["key"]!=frame.at):
+                return ask(),None
         step=loop.step
         signal=WrittenDispatch() if loop.options.get("require_write") else Dispatch()
         model.dispatch_signal=signal
@@ -255,6 +267,10 @@ class MaterialWork(PairedWork):
                                  local_write=getattr(signal,"written_at",None))
                     if not issued:
                         break
+                    if self.historical and not stored:
+                        # The physical location has changed. The historical
+                        # source remains attached to its immutable request.
+                        loop.held=None
                     if stored:
                         # Source was checked before leaving. It is still
                         # private even if the answer arrived during movement.
@@ -263,8 +279,13 @@ class MaterialWork(PairedWork):
                         r.log("retained-material",step=step,site=source.site,exposure=source.token,at=site)
                     target=site
                     self.delayed=choice["delayed"]
+                    if choice.get("return_order"):
+                        proposal=Prefix("G",(site,),self.delayed,tuple(choice["return_order"]),
+                                        choice["selected"].endswith("-known"))
+                        self.plan=local_order(self.plan,self.group,proposal,loop.options)
+                        r.log("return-sweep",step=loop.step,order=self.plan.follow)
                     if choice["selected"].startswith("P"):
-                        alt=local_order(self.plan,self.group,Prefix("P",(site,)),loop.options)
+                        alt=local_order(self.plan,self.group,Prefix("P",(site,),self.delayed),loop.options)
                         if alt.follow!=self.plan.follow and alt.combine_follow:
                             self.question_order=self.plan.follow
                         self.plan=alt
@@ -310,12 +331,48 @@ class MaterialWork(PairedWork):
             self.discard("not-due-after-actual-return")
         return early
 
+    def reprice_at_stop(self,early,destination):
+        """Try a local exchange after the ledger and actual pose are current."""
+        loop,b,r=self.loop,self.book,self.robot
+        opt=loop.options
+        if (not opt.get("exchange_at_receipt") or not r.timing_scope or not r.timing_scope.defer
+                or self.delayed or self.saved or self.historical or early!=r.active()
+                or self.plan.next(b.facts,True)!=(early,) or early not in self.plan.order
+                or destination not in self.plan.follow or not b.permits(early)
+                or not r.may_capture(early) or not r.single_leg(destination)):
+            return False
+        from .receipt_swap import exchange
+        start=perf_counter()
+        deadline=start+opt["compute_ms"]*.001
+        known=dict(b.facts)
+        frame=self.frame()
+        if loop.held:
+            try:
+                capture=Source.capture(r,loop.held)
+                if capture.site!=early or not capture.check(r,loop.held,for_read=True):
+                    return False
+            except ValueError:
+                return False
+        quote=exchange(self.plan,known,frame,b.schema,r.costs,opt,held=bool(loop.held),until=deadline)
+        if (perf_counter()>=deadline or not self.valid() or b.facts!=known
+                or r.active()!=early or not b.permits(early) or not b.permits(destination)
+                or self.frame().sends!=frame.sends):
+            quote.update(selected="direct",why="changed-or-expired")
+        r.log("selection",step=loop.step,stage="receipt-exchange",compute_s=perf_counter()-start,**quote)
+        if quote["selected"]=="here-first":
+            self.plan=replace(self.plan,priority=early)
+            r.log("postponed",step=loop.step,site=destination,until="after-current",current=early)
+            return True
+        return False
+
     def on_receipt(self,origin,early,destination):
         r,b,loop=self.robot,self.book,self.loop
         if self.saved and self.saved[0].site==destination:
             return "release-stored"
         if not self.valid() or not b.permits(destination):
             return "restore"
+        if self.reprice_at_stop(early,destination):
+            return "here-first"
         if loop.held:
             # A confirmed local check may interrupt an early visit to
             # the next primary. Keep that primary only when it is actually

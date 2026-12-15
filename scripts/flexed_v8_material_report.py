@@ -90,6 +90,9 @@ def possibilities_at(cfg,events,request,event,selection=None):
     for combine in ((state["combine"],) if state else (False,True)):
         plan=Plan(tuple(grant["order"]),tuple(grant["follow"]),bool(grant["batch"]),combine,
                   True,True,True,getattr(schema,"single_target",False),(),"prefix",ledger.collective,not dual)
+        if state and (state.get("priority") or state.get("immediate_follow")):
+            from dataclasses import replace
+            plan=replace(plan,priority=state.get("priority",""),immediate_follow=state.get("immediate_follow",""))
         for delayed in ((state["delayed"],) if state else (False,True)):
             if plan.next(ledger.facts,delayed)!=asked:
                 continue
