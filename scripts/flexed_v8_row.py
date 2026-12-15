@@ -206,9 +206,12 @@ def fixture(cfg):
             contracts={"row-cross05":("campus","parking",("restricted","vehicle_present"),"vehicle_present"),
                        "row-cross06":("warehouse","color_search",("box_count",),"box_count"),
                        "row-cross07":("warehouse","inventory",("box_count",),"box_count"),
-                       "row-cross08":("campus","vehicle_search",("restricted","vehicle_present"),"vehicle_present")}
+                       "row-cross08":("campus","vehicle_search",("restricted","vehicle_present"),"vehicle_present"),
+                       "row-cross09":("warehouse","order_check",("box_count",),"box_count")}
             if (contracts.get(cfg["id"])!=(t["scene"],t["family"],spec.properties,spec.color_when)
-                    or t.get("explicit_choice",False) is not (cfg["id"] in ("row-cross07","row-cross08"))
+                    or t.get("explicit_choice",False) is not (cfg["id"] in ("row-cross07","row-cross08","row-cross09"))
+                    or ("provided_counts" in t)!=(cfg["id"]=="row-cross09")
+                    or ("decision_clock_sha256" in cfg)!=(cfg["id"]=="row-cross09")
                     or cfg["count"]!=4 or cfg["study"]!="development" or x is not None
                     or "whole_clock_sha256" in cfg
                     or set(cfg["order"])!={"srdrone","typefly","original","flexed"}):
@@ -246,6 +249,10 @@ def public_controls(cfg):
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
         controls=platform(cfg)
+        if "provided_counts" in cfg["transfer"]:
+            from research.flexed_v8.supplied import SuppliedSurvey
+            controls["inspection"]=SuppliedSurvey.from_instruction(
+                controls["inspection"],cfg["transfer"]["provided_counts"],cfg["instruction"])
         if cfg["transfer"].get("explicit_choice") is True:
             controls["explicit_choice"]=True
         return controls
@@ -310,6 +317,14 @@ def registration(path,cfg):
                             Path("scripts/flexed_v8_survey_calibration.py"),Path("experiments/task_attack/tasks.py"),
                             Path("experiments/task_attack/evaluate.py")])
             package.extend(sorted(source.glob("*/digests.json")))
+        if "decision_clock_sha256" in cfg:
+            from scripts.flexed_v8_decision_clocks import ROOT as times,check as check_role_history,TASKS
+            observed=check_role_history()
+            if (cfg["id"] in TASKS or digest(times/"clocks.json")!=cfg["decision_clock_sha256"]
+                    or read(times/"clocks.json")!=observed):
+                raise ValueError("Clock source overlap or change")
+            public_controls(cfg)
+            package.extend([times/"clocks.json",times/"lineage.json",Path("scripts/flexed_v8_decision_clocks.py")])
         if "whole_clock_sha256" in cfg:
             from scripts.flexed_v8_cross_photos import ROOT, support
             clocks=ROOT/"clock-only.json"
@@ -339,6 +354,11 @@ def controller_run(folder,reg,method):
         if digest(clocks)!=reg["files"][str(clocks)]:
             raise ValueError("Changed paired clocks")
         history=dict(history,whole_surveys=read(clocks))
+    if "decision_clock_sha256" in cfg:
+        clocks=BASE/"survey-decision-clocks-01/clocks.json"
+        if digest(clocks)!=cfg["decision_clock_sha256"] or digest(clocks)!=reg["files"][str(clocks)]:
+            raise ValueError("Changed decision role history")
+        history=dict(history,decision_clocks=read(clocks))
     if "whole_clock_sha256" in cfg:
         support_path=BASE/"cross-reading-01/clock-only.json"
         if digest(support_path)!=cfg["whole_clock_sha256"]:

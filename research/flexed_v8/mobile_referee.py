@@ -107,7 +107,14 @@ def survey_reference(cfg,devices):
     if SCENES[family]!=t["scene"]:
         raise ValueError("Unexpected instrument")
     families=[k for k in SCENES if not k.endswith("_labels")]
-    text,spec,_=make_task(family,devices,Random(610845+families.index(family)))
+    declared=t.get("provided_counts")
+    source=devices
+    if declared is not None:
+        if (set(declared)!={d["identity"] for d in devices}
+                or any(type(qty) is not int or qty<0 for qty in declared.values())):
+            raise ValueError("Non-exhaustive public order")
+        source=[dict(identity=name,order_count=qty,temperature=0) for name,qty in declared.items()]
+    text,spec,_=make_task(family,source,Random(610845+families.index(family)))
     if text.partition(" 报告中以 object_id")[0]!=cfg["instruction"]:
         raise ValueError("Does not match the user instruction")
     required={}
@@ -115,7 +122,11 @@ def survey_reference(cfg,devices):
         obs={k:d[k] for k in t["properties"]}
         if obs[t["color_when"]]:
             obs["color"]=d["color"]
-        picked=_selected(object_facts(d),d["identity"],spec)
+        values=object_facts(d)
+        if declared is not None:
+            # User quantities supersede unobserved default simulator orders.
+            values["order_count"]=obs["order_count"]=declared[d["identity"]]
+        picked=_selected(values,d["identity"],spec)
         if picked and not set(spec["required"])<=set(obs):
             raise ValueError("Camera cannot verify this finding")
         obs.update(asset_id=d["identity"],selected=picked)
@@ -123,6 +134,24 @@ def survey_reference(cfg,devices):
     if len({d["identity"] for d in devices})!=len(devices):
         raise ValueError("Ambiguous physical identities")
     return required,instrument
+
+
+def survey_entry(row,sites,instrument,supplied):
+    from .inspection_referee import survey_item
+    if not supplied:
+        return survey_item(row,sites,instrument)
+    if (not isinstance(row,dict) or not isinstance(row.get("facts"),dict)
+            or set(row["facts"])!={"reading"} or not isinstance(row["facts"]["reading"],dict)):
+        return None
+    packet=dict(row["facts"]["reading"])
+    qty=packet.pop("order_count",None)
+    if type(qty) is not int or qty<0:
+        return None
+    item=survey_item(dict(row,facts=dict(reading=packet)),sites,instrument)
+    if not item:
+        return None
+    k,pairs,pic=item
+    return k,tuple(sorted(pairs+(("order_count",qty),))),pic
 
 
 def score(folder,cfg):
@@ -136,9 +165,8 @@ def score(folder,cfg):
     devices=read(world/"private/truth.json")["devices"]
     transfer=cfg.get("transfer")
     if transfer and transfer.get("mode")=="survey":
-        from .inspection_referee import survey_item
         required,family=survey_reference(cfg,devices)
-        parse=lambda row,sites:survey_item(row,sites,family)
+        parse=lambda row,sites:survey_entry(row,sites,family,"provided_counts" in transfer)
         is_release=lambda value:False
         second=None
     elif transfer:

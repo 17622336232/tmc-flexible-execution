@@ -224,7 +224,8 @@ class Loop:
         self.root=root
         self.method=method
         self.policy_method="flexed" if method in ("without-merge","without-transit","without-detail-merge") else method
-        self.options=settings["policy"]
+        self.options=dict(settings["policy"],single_pass_camera=bool(
+            getattr(getattr(robot,"inspection",None),"survey_only",False)))
         if settings.get("explicit_choice"):
             if not getattr(robot.inspection,"survey_only",False):
                 raise ValueError("Explicit survey choice requires a one-pass camera")
@@ -434,6 +435,9 @@ class Loop:
                     and not self.front_repairs and not self.repair_front and not self.retained and not self.ids.debt):
                 from .survey_completion import whole
                 decision=whole(state,self.robot.costs,self.options,self.robot.intent,self.policy_method)
+                if one_pass and self.policy_method=="flexed" and "decision_clocks" in self.robot.costs.prior:
+                    from .decision_clocks import adjust
+                    decision=adjust(decision,state,self.robot.costs,self.options)
                 if decision["selected"]=="combine":
                     choice=decision
                 else:

@@ -126,12 +126,18 @@ def capacity(state,target,options):
                     max((return_bound(a,b) for a,b in zip(head[1:],head[2:]) if overlaps(a,b)),default=0))
     branches={}
     tails=getattr(state,"collective_tails",())
+    terminal=options.get("single_pass_camera") is True
+    # An instrument with no detail stations has exactly one empty suffix.
+    # A missing comparison result, an empty set of possibilities, or a
+    # mixture of empty and nonempty detail paths does not establish this.
+    if terminal and (tails!=((),) or state.local_detail or len(set(state.order))!=len(state.order)):
+        return dict(ok=False,why="inconsistent-single-pass")
     if tails:
         # A single late result can change the status of many earlier sites.
         # This branch key exists only after the entire measurement phase.
         if (not target.startswith("S") or set(open_sites)!=(set(state.order)-set(state.facts))
                 or any(k not in state.order or value is not False for k,value in state.facts.items())
-                or any(not subset or set(subset)-set(state.order) for subset in tails)):
+                or (not terminal and any(not subset or set(subset)-set(state.order) for subset in tails))):
             return dict(ok=False,why="inconsistent-collective")
         keys=("comparison",)
         domains={"comparison":tuple(range(len(tails)))}

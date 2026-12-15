@@ -9,9 +9,8 @@ from unittest.mock import patch
 
 from experiments.flexible_execution.timeline import Timeline
 from research.flexed_v8 import mobile_execution as control
-from research.flexed_v8.inspection import Inspection,stations
-from research.flexed_v8.inspection_referee import survey_item
-from research.flexed_v8.mobile_referee import survey_reference
+from research.flexed_v8.inspection import stations
+from research.flexed_v8.mobile_referee import survey_reference,survey_entry
 from research.flexed_v8.choice import FIRST
 from research.flexed_v8.intent import Intention
 from research.flexed_v8.mobile import Ledger,State,Costs
@@ -22,11 +21,11 @@ from test_flexed_v8_cross import SITES,Flight,field
 from test_flexed_v8_mobile import Replies,REFERENCE,PYTHON,MAP
 from test_flexed_v8_short_row import mixed
 
-CONFIGS=[read("config/flexed_v8_cross_0%d.json"%n) for n in (5,6,7,8)]
+CONFIGS=[read("config/flexed_v8_cross_0%d.json"%n) for n in (5,6,7,8,9)]
 
 
 def example(i):
-    return dict(identity="ID-0%d"%i,vehicle_present=i!=3,restricted=i in (2,3),
+    return dict(identity="BAY-0%d"%(5-i),vehicle_present=i!=3,restricted=i in (2,3),
                 box_count=i,color="red" if i%2==0 else "blue",temperature=72)
 
 
@@ -43,6 +42,9 @@ def observation(cfg,i):
         out["selected"]=True
     if cfg["transfer"]["family"]=="vehicle_search":
         out["selected"]=out.get("color")=="red" and out["vehicle_present"]
+    if "provided_counts" in cfg["transfer"]:
+        out["order_count"]=cfg["transfer"]["provided_counts"][d["identity"]]
+        out["selected"]=d["box_count"]!=out["order_count"]
     return out
 
 
@@ -59,7 +61,7 @@ class Actor(Replies):
         self.request_budget.limit=14
         self.cfg=cfg
         self.authorize=authorize
-        self.by=Inspection.load(cfg["transfer"])
+        self.by=public_controls(cfg)["inspection"]
         self.widths=[]
         self.known=set()
         self.miss=False
@@ -122,14 +124,14 @@ class Actor(Replies):
         return dict(records=rows,action=dict(type="move",goal=dest))
 
 
-def trial(cfg,method,single=6.,authorize=True,*,miss=False,offer=True):
+def trial(cfg,method,single=6.,authorize=True,*,miss=False,offer=True,profile=None):
     with TemporaryDirectory() as temp:
         root=Path(temp)
         settings=public_controls(cfg)
         flight=Flight(root/"raw")
         flight.goals=dict(stations(cfg["transfer"]["scene"],4),H=flight.goals["H"])
         flight.visited={}
-        robot=control.RowRobot(flight,dict(history(single),leg_span=4.5),settings,root)
+        robot=control.RowRobot(flight,dict(profile or history(single),leg_span=4.5),settings,root)
         actor=Actor(cfg,method,authorize)
         actor.miss=miss
         actor.first_offer=offer
@@ -148,7 +150,7 @@ def trial(cfg,method,single=6.,authorize=True,*,miss=False,offer=True):
             assert not actor.repairs
         seen=set()
         for r in report["records"]:
-            k,v,photo=survey_item(r,SITES,instrument)
+            k,v,photo=survey_entry(r,SITES,instrument,"provided_counts" in cfg["transfer"])
             assert truth[k]==v and read(root/(photo+".json"))["key"]==k
             seen.add(k)
         assert seen==set(SITES)
@@ -160,7 +162,7 @@ class OnePass(TestCase):
         for cfg in CONFIGS:
             self.assertIsNone(fixture(cfg))
             _,instrument=survey_reference(cfg,[example(i) for i in range(1,5)])
-            schema=Inspection.load(cfg["transfer"])
+            schema=public_controls(cfg)["inspection"]
             book=Ledger(SITES,"v",schema=schema)
             r=field(schema,"S2",observation(cfg,2),"ok")
             shown={"ok":dict(epoch="v",received=2.,sha256="test",key="S2")}
@@ -174,10 +176,10 @@ class OnePass(TestCase):
                 del value[key]
                 item=field(schema,"S2",value,"ok")
                 self.assertFalse(schema.fields(item,SITES))
-                self.assertIsNone(survey_item(item,SITES,instrument))
+                self.assertIsNone(survey_entry(item,SITES,instrument,"provided_counts" in cfg["transfer"]))
             altered=dict(r["facts"]["reading"],selected=1)
             self.assertFalse(schema.fields(field(schema,"S2",altered,"ok"),SITES))
-            changed=field(schema,"S2",dict(r["facts"]["reading"],selected=False),"ok")
+            changed=field(schema,"S2",dict(r["facts"]["reading"],selected=not r["facts"]["reading"]["selected"]),"ok")
             book.accept(dict(records=[changed]),shown,4.)
             self.assertTrue(book.conflict)
             self.assertFalse(book.continuations())
@@ -207,14 +209,38 @@ class OnePass(TestCase):
     def test_same_controller_different_observed_costs(self):
         for cfg in CONFIGS:
             slow,_=trial(cfg,"flexed",10.)
-            fast,_=trial(cfg,"flexed",2.)
+            fast,timeline=trial(cfg,"flexed",2.)
             denied,_=trial(cfg,"flexed",10.,False)
             self.assertEqual(slow,[4])
             self.assertEqual(fast,[1,1,1,1])
             self.assertEqual(denied,[1,1,1,1])
+            if cfg["transfer"].get("explicit_choice"):
+                decisions=[e for e in timeline if e["event"]=="selection" and e.get("target")]
+                self.assertTrue(decisions)
+                self.assertTrue(all(d["proof"]["ok"] for d in decisions))
+                self.assertTrue(any(e["event"]=="advance" for e in timeline))
+                self.assertFalse(any(e["event"]=="advance" and e["site"]=="H" for e in timeline))
+
+    def test_empty_suffix_is_not_an_incomplete_ranking(self):
+        from research.flexed_v8.inbound import capacity
+        s=State(SITES,{},"S1",.1,680.,13,2,225.,verified_finish=True,collective_tails=((),))
+        cfg=CONFIGS[0]["policy"]
+        o=dict(cfg,single_pass_camera=True)
+        self.assertFalse(capacity(s,"S2",cfg)["ok"])
+        passed=capacity(s,"S2",o)
+        self.assertTrue(passed["ok"])
+        self.assertEqual(passed["branches"],1)
+        self.assertTrue(passed["extra_confirmation"])
+        variants=(dict(sends=1),dict(remaining=2.),dict(motion_left=3.),dict(shutter=False),
+                  dict(collective_tails=()),dict(collective_tails=((),("S3",))),
+                  dict(facts={"S4":True}),dict(local_detail=True))
+        for kw in variants:
+            with self.subTest(kw=kw):
+                self.assertFalse(capacity(replace(s,**kw),"S2",o)["ok"])
+        self.assertFalse(capacity(s,"D2",o)["ok"])
 
     def test_explicit_refusal_and_missing_field(self):
-        for cfg in CONFIGS[-2:]:
+        for cfg in CONFIGS[2:]:
             refused,trace=trial(cfg,"flexed",10.,offer=False)
             self.assertEqual(refused,[1]*4)
             self.assertFalse(any(e["event"]=="advance" for e in trace))
