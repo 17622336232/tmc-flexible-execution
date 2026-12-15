@@ -544,8 +544,8 @@ def first_filter_checks(folder,cfg):
     offer=first.get("work")
     answer=offer.get("tests") if isinstance(offer,dict) else None
     result=dict(proposed=answer,issued=any(e.get("granted") for e in log if e["event"]=="read-control-offer"),
-                reads=sum(e["event"]=="commissioned-read" for e in log),
-                continuations=sum(e["event"]=="commissioned-action" for e in log),
+                reads=sum(e["event"] in ("commissioned-read","commissioned-group") for e in log),
+                continuations=sum(e["event"] in ("commissioned-action","commissioned-group-complete") for e in log),
                 ignored_suggestions=sum(e.get("ignored_proposal") is True for e in log if e["event"]=="commissioned-action"),
                 handoffs=sum(e["event"]=="read-control-returned" for e in log),
                 boundary_ok=None,checks=[])
@@ -572,10 +572,29 @@ def first_filter_checks(folder,cfg):
                         for b in (False,True))
                 result["checks"].append(dict(name=name,quantity=q,value=v,expected=expected,passed=good and not bad))
         return dict(result,boundary_ok=all(e["passed"] for e in result["checks"]))
-    field,=sensor.properties
     name=sensor.registry[0]
     if text!=cfg["instruction"]:
         raise ValueError("Different instruction")
+    if len(sensor.properties)>1:
+        from itertools import product
+        from research.flexed_v8.requirements import TYPES
+        if any(TYPES[k] is not bool for k in sensor.properties):
+            raise ValueError("No finite Boolean product")
+        for bits in product((False,True),repeat=len(sensor.properties)):
+            observed=dict(zip(sensor.properties,bits))
+            expected=_selected(observed,name,spec)
+            if observed.get(sensor.color_when):
+                observed["color"]="red"
+            def confirmed(bit,omitted=None):
+                value={k:v for k,v in observed.items() if k!=omitted}
+                claim=dict(object_id="S1",evidence_image_id="example",
+                           facts=dict(reading=dict(value,asset_id=name,selected=bit)))
+                return bool(sensor.fields(claim,["S1"]) and agrees(goal,dict(records=[claim]),"example"))
+            ok=confirmed(expected) and not confirmed(not expected)
+            missing=any(confirmed(b,k) for b in (True,False) for k in observed)
+            result["checks"].append(dict(value=observed,expected=expected,passed=ok and not missing))
+        return dict(result,boundary_ok=all(e["passed"] for e in result["checks"]))
+    field,=sensor.properties
     for v in ([0,1,2,3,4,5] if field=="box_count" else [False,True]):
         expected=_selected({field:v},name,spec)
         def check(bit,observed):

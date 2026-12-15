@@ -64,6 +64,14 @@ def read_instruction(schema):
     return "只用 question_photos 及所附图片回答，返回一个 JSON。"+schema.query()
 
 
+def probe_questions(keys,image_ids):
+    """Shared question port. The camera schema supplies the actual field."""
+    if not 1<=len(keys)<=4 or len(keys)!=len(image_ids) or len(set(image_ids))!=len(keys):
+        raise SkillError("Each requested position needs its own photograph")
+    return [dict(view=k,object_id=shell(k),field=field(k),image_id=pic)
+            for k,pic in zip(keys,image_ids)]
+
+
 class MobileSkills(Skills):
     def __init__(self,robot,task,root,model,trace,started):
         self.robot,self.task,self.root,self.model,self.trace=robot,task,root,model,trace
@@ -138,8 +146,7 @@ class MobileSkills(Skills):
                                  remaining_seconds=self.model.deadline_monotonic-monotonic()),
             records=list(self.records.values()),recent_actions=self.history[-8:],last_tool_feedback=self.last_error)
         if requested:
-            data["question_photos"]=[dict(view=k,object_id=shell(k),field=field(k),
-                                  image_id=latest[k][0]["image_id"]) for k in requested]
+            data["question_photos"]=probe_questions(requested,[latest[k][0]["image_id"] for k in requested])
         if (getattr(self.contract.schema,"local_reader",False) and requested
                 and len(sources)==1 and photos[0]["view"]==self.view()
                 and photos[0]["image_id"]==data["view_history"][-1]["image_id"]):

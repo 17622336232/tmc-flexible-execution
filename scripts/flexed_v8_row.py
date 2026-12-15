@@ -198,6 +198,10 @@ METHODS={"original","common","prior-pricing","fixed-separate","without-approach"
 def fixture(cfg):
     """Private simulator parameter. Not a robot observation or an action."""
     x=cfg.get("calibration_cracks")
+    if "cohort" in cfg or "probe_clock_sha256" in cfg:
+        from scripts.flexed_v8_generalization import validate
+        validate(cfg)
+        return None
     if "transfer" in cfg or re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]):
         from research.flexed_v8.inspection import Inspection
         t=cfg["transfer"]
@@ -293,7 +297,8 @@ def public_controls(cfg):
             kind=FilterSurvey if cfg["transfer"].get("first_turn_filter") is True else Camera
             return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
                         inspection=kind.from_task(cfg["transfer"],cfg["instruction"]),
-                        explicit_choice=True,read_access=True)
+                        explicit_choice=True,read_access=True,
+                        **({"plan_access":True} if "probe_clock_sha256" in cfg else {}))
         if cfg["transfer"].get("scope")=="one":
             from research.flexed_v8.target_scope import TargetSurvey
             controls=dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
@@ -339,6 +344,11 @@ def registration(path,cfg):
         "bridge/uav_bridge/responses_transport.py","research/flexible_scheduling/observed_return.py",
         "experiments/flexible_execution/adapters/original_controller.py")]
     package+=sorted(Path("research/flexed_v8").glob("*.py"))
+    if "cohort" in cfg:
+        from scripts.flexed_v8_generalization import shared,PRIOR
+        if digest(PRIOR)!=cfg["probe_clock_sha256"]:
+            raise ValueError("Changed earlier evidence-only role history")
+        package.extend(shared())
     simulator=settings(cfg["seed"],cfg["count"])
     goals=stops(cfg["count"])
     if "transfer" in cfg:
@@ -404,6 +414,11 @@ def controller_run(folder,reg,method):
     robot=folder/"private/robot"
     robot.mkdir(parents=True,exist_ok=False)
     history=read(cfg["history"])
+    if "cohort" in cfg:
+        from scripts.flexed_v8_generalization import PRIOR
+        if digest(PRIOR)!=cfg["probe_clock_sha256"] or digest(PRIOR)!=reg["files"][str(PRIOR)]:
+            raise ValueError("Changed matched service source")
+        history=dict(history,probe_blocks=read(PRIOR))
     if cfg.get("transfer",{}).get("mode")=="survey":
         clocks=BASE/"cross-survey-calibration-01/clocks.json"
         if digest(clocks)!=reg["files"][str(clocks)]:

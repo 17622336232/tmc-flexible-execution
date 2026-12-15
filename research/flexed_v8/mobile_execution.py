@@ -42,6 +42,8 @@ class RowRobot:
         self.camera_order=()
         self.read_filter=None
         self.read_access=False
+        self.plan_access=False
+        self.probe_basis=None
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
         self.presented=set()
@@ -172,7 +174,14 @@ class RowRobot:
                 id=data.get("current_image_id"),type=a.get("type"),to=self.resolve(a.get("goal")),
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             accept=now<self._end and self.fresh()
-            if reader:
+            group=reader and len(data["question_photos"])>1
+            if group:
+                from .read_plan import validate
+                from .commission import clear
+                accept=accept and validate(self,result,data,shown)
+                if not accept:
+                    clear(self,"invalid-group-reading")
+            elif reader:
                 from .commission import reader_shape,agrees,FilterSurvey,evidence_reply
                 observed=data["geometry"]["station"]
                 reading=evidence_reply(self,result,observed)
@@ -184,7 +193,7 @@ class RowRobot:
                     accept=self.read_filter is not None and agrees(self.read_filter,result,data["current_image_id"])
             observation=dict(records=result["records"]) if reader and accept else result
             added=self.ledger.accept(observation,shown,now) if accept else []
-            if self.update_work and now<self._end and self.fresh():
+            if self.update_work and not group and now<self._end and self.fresh():
                 if self.read_access:
                     from .commission import update
                     self.intent=update(self,result,self.last_return.get("to") if self.last_return else None,
@@ -206,7 +215,7 @@ class RowRobot:
             self.presented.update((v["key"],v["received"],v["sha256"]) for v in shown.values())
             source=shown.get(data.get("current_image_id"))
             seconds=None
-            if (source and source["key"] in added and not data.get("pending_surveys")
+            if (not group and source and source["key"] in added and not data.get("pending_surveys")
                     and not data.get("pending_recheck") and not data.get("pending_details")):
                 if not self.dispatch_clock:
                     seconds=now-t
@@ -258,6 +267,7 @@ class Loop:
             if not robot.choice_mode or not isinstance(robot.inspection,Camera):
                 raise ValueError("No authorized single-view contract")
             robot.read_access=True
+            robot.plan_access=settings.get("plan_access") is True
             self.options["unknown_position"]=True
             self.options["match_field_demand"]=True
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
@@ -470,6 +480,12 @@ class Loop:
                     price_options=(dict(self.options,commissioned=True)
                                    if getattr(self.robot,"camera_order",()) else self.options)
                     decision=adjust(decision,state,self.robot.costs,price_options)
+                    if getattr(self.robot,"probe_basis",None):
+                        from .read_plan import authorized,price
+                        if authorized(self.robot):
+                            decision=price(decision,state,self.robot.costs,price_options,self.robot.probe_basis)
+                            if decision.get("probe"):
+                                decision["proof"]=dict(decision["proof"],probe=True)
                 if decision["selected"]=="combine":
                     choice=decision
                 else:
@@ -920,6 +936,9 @@ class Loop:
             if getattr(self.robot,"read_access",False):
                 from .commission import offer as optional_read
                 prompt=optional_read(prompt,self.ledger.schema)
+                if self.robot.plan_access:
+                    from .read_plan import offer as basis_offer
+                    prompt=basis_offer(prompt,self.ledger.schema)
         if getattr(self.robot,"read_retry",None):
             from .commission import restore
             prompt,data,images=restore(self.robot,prompt,data,images)
@@ -945,6 +964,11 @@ class Loop:
                     from .commission import follow
                     response=model.request(*program["request"])
                     return follow(self.robot,program,response)
+                if paired and self.sweep and getattr(self.robot,"probe_basis",None):
+                    from .read_plan import request,received
+                    probe=request(self,data,images,paired)
+                    if probe:
+                        return received(self.robot,model.request(*probe))
                 return model.request(prompt,data,images)
         if self.repair_front or attached and self.options.get("guarded_pair_leg"):
             # Both remaining IDs are already in this request. There is
