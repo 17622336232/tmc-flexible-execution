@@ -59,7 +59,7 @@ on_read 与 on_follow 分别写首批和复查的判读偏好，each 表示逐�
 正常决策也可把当次记录和下一动作一起给出，已核验齐全时可在返回 H 的同时用 report 中的 outcome 为 accepted、include_verified 为 true 授权到位提交。"""
 
 
-def compile_plan(robot,reply,task):
+def compile_plan(robot,reply,task,*,continuation=False,anchor=None):
     """Compile only explicit proposals under a previously issued job scope.
 
     Even a legacy cancellation that happens to occur in this new dialect
@@ -71,8 +71,8 @@ def compile_plan(robot,reply,task):
     book=robot.ledger
     if (not scope or not scope.applies(task,robot) or not isinstance(reply,dict)
             or set(reply)-{"work","action","memory","reason","records","report"}
-            or reply.get("records") or reply.get("report") is not None
-            or book.rows or book.conflict or book.violations or robot.active()!="H"):
+            or (reply.get("records") and not continuation) or reply.get("report") is not None
+            or (not continuation and (book.rows or robot.active()!="H")) or book.conflict or book.violations):
         return None
     act=reply.get("action")
     work=reply.get("work")
@@ -80,6 +80,13 @@ def compile_plan(robot,reply,task):
             or set(act)-{"type","goal","immediate"}
             or act.get("immediate",False) is not False or work.get("finish")!="H"):
         return None
+    if continuation:
+        actual=robot.resolve(act.get("goal"))
+        if (not book.rows or actual not in robot.flight.goals or actual=="H"
+                or actual in book.rows or not book.permits(actual)
+                or anchor not in (actual,opposite(actual))
+                or (anchor!=actual and anchor not in book.rows)):
+            return None
     dual=getattr(book.schema,"pair_sources",False)
     keys={"sweep","after_survey","finish","on_read","on_follow","keep_if" if dual else "detail_if"}
     if (set(work)-keys or work.get("on_read") not in ("each","together")
@@ -94,7 +101,7 @@ def compile_plan(robot,reply,task):
         return None
     start=set(book.sites)
     if (set(a)!=start and not (dual and set(a)=={opposite(k) for k in start})
-            or set(b)!={opposite(k) for k in a} or robot.resolve(act.get("goal"))!=a[0]):
+            or set(b)!={opposite(k) for k in a} or (anchor if continuation else robot.resolve(act.get("goal")))!=a[0]):
         return None
     hints=work.get("keep_if",{})
     if not isinstance(hints,dict):
@@ -200,7 +207,7 @@ finish 写 H。可选 after_survey 列另一视角的偏好顺序。on_read 和 
 如有额外的强制顺序、取消、矛盾或本范围不能表达的要求，不委托。可在普通决策中同时给 records 与下一动作，已核验齐全时可在回 H 的同时附 report 的 outcome 为 accepted、include_verified 为 true 授权到位交付。"""
 
 
-def partial_plan(robot,reply,task):
+def partial_plan(robot,reply,task,*,continuation=False,anchor=None):
     """Resolve a single public camera row from a prefix of the GPT proposal.
 
     The signed scope defines every required object. The controller chooses
@@ -241,9 +248,105 @@ def partial_plan(robot,reply,task):
     work.update(sweep=a,after_survey=b)
     work.setdefault("on_read","each")
     work.setdefault("on_follow","each")
-    plan=compile_plan(robot,dict(reply,work=work),task)
+    plan=compile_plan(robot,dict(reply,work=work),task,continuation=continuation,anchor=anchor)
     if plan:
         robot.log("authorized-prefix",specified=len(first),roster=len(a),
                   supplied_secondary=len(reply["work"].get("after_survey",[])),
                   leading=first[0],aggregate=plan.collective,single=plan.named)
     return plan
+
+def relation_prompt(schema,base):
+    """Put the optional semantic offer where the normal JSON shape is declared.
+
+    GPT need not generate a time policy. A null value or missing field
+    keeps the unmodified observation/action path. Scope must be confirmed
+    by a returned proposal; it is never synthesized from a scene label.
+    """
+    token='"action":{"type":'
+    if base.count(token)!=1:
+        raise ValueError("Unrecognized original action interface")
+    base=base.replace(token,'"work":null,\n'+token,1)
+    base=base.replace("Only include fields needed by the chosen action.",
+                      "Include work once alongside the normal action. It may be null. "
+                      "For every other field keep the original action requirements.")
+    if getattr(schema,"pair_sources",False):
+        condition=("范围是单个指定编号时 coverage 写 one，并在 keep_if 的 asset_id 写实际要求的编号。"
+                   "查全排时 coverage 写 all，keep_if 写用户要求筛选的直接可见布尔字段及保留值。"
+                   "只在未被当前实拍排除的点核对另一面。不要把 possible 当作实物属性。")
+    else:
+        condition=("全排都要检查时 coverage 写 all。detail_if 用条件式准确说明何时复查。"
+                   "单点比较按相机定义；整排最多或最少分别写 all_max("+schema.first+") 或 all_min("+schema.first+")，并列全取。"
+                   "注意复查和提前取图是不同要求。")
+    return base+"""
+这是一次普通的机器人决策。请照常给出 action，同时在同一 JSON 中明确给出 work（对象或 null）。
+该字段只用来表达未完成的检查和证据关系。缺少关系、现场限制不清、另有强制顺序或不愿委托时写 null，由你继续正常执行。
+可以确认时 work 只需写 coverage、核对条件和 finish（完成后返回的工位）。"""+condition+"""
+你选择首个动作。若有路线偏好，sweep 可只写从本次 move 开始的同一视角工位，after_survey 可写另一视角的偏好顺序。
+可选 on_read 和 on_follow 分别给首批及复查判读的偏好，each 是逐处，together 是先拍齐再判读。已获得的事实不重做。
+受托工具仅在任务、平台和现场许可内调整时间顺序。保留原本的取证、判读、报告和返航要求。遇到未决项交回你控制。
+若普通决策已收齐所有实拍证据，可在回 H 的 move 附 report 的 outcome 为 accepted、include_verified 为 true 授权到位交付。"""
+
+
+def bind_relation(robot,reply,task):
+    """Validate a compact response now or at a later normal observation.
+
+    Absence of a proposal is not a grant. A later offer has effect only
+    after the response that issued it. The chosen move must exactly match
+    the first remaining legal operation of the compiled conditional job.
+    """
+    if not isinstance(reply,dict) or not isinstance(reply.get("work"),dict):
+        return None
+    work=dict(reply["work"])
+    book=robot.ledger
+    dual=getattr(book.schema,"pair_sources",False)
+    named=bool(getattr(book.schema,"single_target",False))
+    act=reply.get("action")
+    if (not isinstance(act,dict) or act.get("type")!="move" or not robot.timing_scope
+            or not robot.timing_scope.applies(task,robot) or book.conflict or book.violations
+            or reply.get("report") is not None or not robot.fresh()):
+        return None
+    start=robot.resolve(act.get("goal"))
+    if not start or start=="H" or not book.permits(start) or start in book.rows:
+        return None
+    if "coverage" not in work:
+        # Still understand a complete historical form, but never relax
+        # its vetoes when an ordinary answer does not fit the new dialect.
+        plan=partial_plan(robot,reply,task)
+        return (plan,False) if plan else None
+    if work.pop("coverage")!=("one" if named else "all"):
+        return None
+    if named and (not isinstance(work.get("keep_if"),dict)
+                  or work["keep_if"].get("asset_id")!=book.schema.target):
+        return None
+    # The proposed side is determined by the accepted normal move or
+    # by a verified complementary record at a subsequent decision.
+    root=start
+    if (not dual and start.startswith("D")) or opposite(start) in book.rows:
+        root=opposite(start)
+    work.setdefault("sweep",[root])
+    if not work["sweep"] or not isinstance(work["sweep"],list) or work["sweep"][0]!=root:
+        return None
+    # Never drop, infer or change a submitted claim. It must already
+    # appear in the receiver with a bound photo and the very same value.
+    claims=reply.get("records",[])
+    if type(claims) is not list:
+        return None
+    for item in claims:
+        fields=book.schema.fields(item,book.sites)
+        if len(fields)!=1:
+            return None
+        k,val=fields[0]
+        if (k not in book.rows or book.rows[k]["evidence_image_id"]!=item.get("evidence_image_id")
+                or book.measurements.get(k)!=val):
+            return None
+    if not book.rows and robot.active()!="H":
+        return None
+    attempt=dict(reply,work=work)
+    proposed=partial_plan(robot,attempt,task,continuation=bool(book.rows),anchor=root)
+    if not proposed:
+        return None
+    for delayed in ((False,True) if proposed.delay and not proposed.named else (False,)):
+        group=proposed.next(book.facts,delayed)
+        if group and group[0]==start and all(book.permits(k) for k in group):
+            return proposed,delayed
+    return None

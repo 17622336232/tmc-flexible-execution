@@ -264,7 +264,7 @@ class RiskAndTradeoffs(TestCase):
             self.assertEqual(loss["later_outage_stress"],1.)
             self.assertEqual(loss["selected"],"W")
 
-def test_multi_primary_return_does_not_force_duplicate_photography(self):
+    def test_multi_primary_return_does_not_force_duplicate_photography(self):
         past=[dict(r,n=4,outcome=[1]*4) for r in clock("box_count",[1]*6,10)]
         out,route,log,packets,shots=trace(39,past,mode="together",follow="together",
                                             partial=True,bits=(1,3,4,1))

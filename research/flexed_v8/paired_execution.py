@@ -114,14 +114,27 @@ class PairedWork:
 
     def ordinary(self,model,data,images,execute,trace):
         loop,r=self.loop,self.robot
+        relation=loop.options.get("relation_binding") and getattr(self,"allow_offer",False)
         with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
-            if loop.step>1 and r.timing_scope:
+            if loop.step>1 and r.timing_scope and not relation:
                 reply=model.request(loop.ordinary_system,data,images)
             else:
                 reply=model.request(loop.system,data,images)
-        if loop.step==1:
+        if loop.step==1 or relation:
             t=perf_counter()
-            if r.timing_scope:
+            if relation:
+                from .task_constraints import bind_relation
+                bound=bind_relation(r,reply,data.get("authorized_task"))
+                # A missing adjunct keeps the normal path. A decline,
+                # rejected proposal, or revoked offer ends solicitation.
+                self.allow_offer=isinstance(reply,dict) and "work" not in reply and not reply.get("report")
+                if perf_counter()-t>=loop.options["compute_ms"]*.001:
+                    bound=None
+                self.plan,self.delayed=bound if bound else (None,False)
+                status=("confirmed" if bound else "omitted" if self.allow_offer else
+                        "declined" if isinstance(reply,dict) and reply.get("work") is None else "inconsistent")
+                r.log("relation-response",step=loop.step,status=status,visible=len(self.book.facts))
+            elif r.timing_scope:
                 if loop.options.get("material_schedule"):
                     from .task_constraints import partial_plan as compile_plan
                 else:

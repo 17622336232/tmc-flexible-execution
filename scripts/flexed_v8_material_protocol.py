@@ -10,6 +10,10 @@ from scripts.flexed_v8_timing_protocol import BASE,SCOPE,FORMAT,services
 
 PRIOR=tuple(i for i in range(1,39) if i!=11)
 GROUPS=(39,40,41,42)
+# Same four task families and independent consecutive seeds for an
+# interface-only replication. Keep the original clocks and decision rule.
+RELATION_GROUPS=(43,44,45,46)
+ALL_GROUPS=GROUPS+RELATION_GROUPS
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 PAIRS=CLOCK.parent/"service_pairs.json"
@@ -52,7 +56,8 @@ LOCAL=("仓库里这排四个货位都要盘点。请逐处对正货架拍全景
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
-    i=GROUPS.index(n)
+    compact=n in RELATION_GROUPS
+    i=(RELATION_GROUPS if compact else GROUPS).index(n)
     source=read(path(TEMPLATES[i]))
     scope=source["transfer"]
     text=source["instruction"]
@@ -64,10 +69,15 @@ def trial(n):
         if scope["properties"]!=spec["required"]:
             raise ValueError("Wrong observation field")
         text=statement.partition(" 报告中以 object_id")[0]+FORMAT
-    return dict(source,id="row-cross%02d"%n,seed=610840+n,cohort="conditional-material-01",
+    source=dict(source,id="row-cross%02d"%n,seed=610840+n,cohort="conditional-material-01",
                 instruction=text,material_sha256=CLOCK_HASH,local_photography=i==0,
                 purpose="Prospective continuation. All four schedules and layouts fixed before dispatch.",
                 order=[ARM[j] for j in ORDERS[i]])
+    if compact:
+        source.update(cohort="ordinary-relation-01",relation_binding=True,
+                      order=[ARM[j] for j in ORDERS[(i+2)%len(ORDERS)]],
+                      purpose="Fresh layouts for a compact nullable relation in normal controller replies.")
+    return source
 
 
 def controls(cfg):
@@ -81,6 +91,8 @@ def controls(cfg):
         exposed=LocalCamera.load(cfg["transfer"])
         ctrl.update(inspection=exposed,timing_scope=TimingScope.issued(cfg["instruction"],exposed,**SCOPE))
     ctrl["policy"].update(material_schedule=True,guarded_departure=True)
+    if cfg.get("relation_binding") is True:
+        ctrl["policy"].update(relation_binding=True)
     return ctrl
 
 
@@ -90,7 +102,8 @@ def files(cfg,reg=None):
         raise ValueError("Refuse to reuse an altered decision history")
     if digest(PAIRS)!=PAIR_HASH or reg and reg["files"][str(PAIRS)]!=PAIR_HASH:
         raise ValueError("Altered width comparison history")
-    return [CLOCK,PAIRS,Path(__file__),*[path(n) for n in GROUPS]]
+    batch=RELATION_GROUPS if cfg.get("relation_binding") else GROUPS
+    return [CLOCK,PAIRS,Path(__file__),*[path(n) for n in batch]]
 
 
 def main():
@@ -102,7 +115,7 @@ def main():
         freeze()
         return
     from scripts.flexed_v8_generalization import validate
-    for n in GROUPS:
+    for n in ALL_GROUPS:
         cfg=trial(n)
         if args.operation=="prepare" and not path(n).exists():
             write(path(n),cfg)

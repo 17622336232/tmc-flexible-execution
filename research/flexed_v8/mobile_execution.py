@@ -413,7 +413,11 @@ class Loop:
             if self.options.get("material_schedule") and robot.timing_scope:
                 from .task_constraints import material_prompt
                 from .material_execution import MaterialWork
-                self.system=base_system+"\n"+material_prompt(schema)
+                if self.options.get("relation_binding"):
+                    from .task_constraints import relation_prompt
+                    self.system=relation_prompt(schema,base_system)
+                else:
+                    self.system=base_system+"\n"+material_prompt(schema)
                 self.linked=MaterialWork(self)
             else:
                 self.linked=PairedWork(self)

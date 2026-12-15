@@ -25,6 +25,7 @@ class MaterialWork(PairedWork):
         self.historical=None
         self.last_view=None
         self.question_order=()
+        self.allow_offer=True
 
     def discard(self,why):
         if self.saved:
@@ -33,6 +34,7 @@ class MaterialWork(PairedWork):
         self.saved=None
 
     def stop(self,reason):
+        self.allow_offer=False
         self.discard(reason)
         self.historical=None
         super().stop(reason)
