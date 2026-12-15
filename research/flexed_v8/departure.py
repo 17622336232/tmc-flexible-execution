@@ -101,8 +101,15 @@ def advance(loop,task,choice,data,prior,at,site,signal):
         if choice.get("inserted"):
             return perform(loop,task,choice,data,prior)
         try:
-            loop.robot.move(site,single=True)
+            arrival=loop.robot.move(site,single=True)
             loop.held=loop.robot.observe()
+            if choice.get("proof",{}).get("retry_during_read"):
+                # Same native move schema and *arrival* odometry as a
+                # foreground move. Never report the later shutter pose.
+                if not arrival or arrival.get("station")!=site:
+                    raise RuntimeError("Unverified return-window arrival")
+                return dict(choice,arrival_feedback=dict(ok=True,position=arrival["position"],
+                                                         yaw=arrival["yaw"]))
             return choice
         except (ValueError,RuntimeError,TimeoutError) as exc:
             loop.robot.log("advance-failed",step=loop.step,error=type(exc).__name__)

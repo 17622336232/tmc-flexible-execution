@@ -176,6 +176,10 @@ class State:
     # Existing conditional permission for a record-only reply at the *same*
     # newly confirmed bay. It grants no motion toward another cabinet.
     local_detail: bool = False
+    # Set by the runtime only for a verified static offer. A fresh D retry
+    # can then service the already released adjacent D on the way back.
+    retry_window: bool = False
+    retry_spent: bool = False
 
     def work(self):
         surveys=[k for k in self.order if k not in self.facts]

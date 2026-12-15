@@ -144,11 +144,27 @@ def capacity(state,target,options):
     # Recovery can be used at any single failure, including reacquisition
     # of the new viewpoint. Its cost commutes with the remaining serial
     # suffix, since this experiment has no intermediate release dates/TTL.
-    segments=(Segment("one-recovery",(),{():retry},entry=position,exit=position),
+    def test(recovery):
+        path=(Segment("one-recovery",(),{():recovery},entry=position,exit=position),
               Segment("released-details-and-home",open_sites,branches,entry=position,exit="H"))
-    bound=certify(segments,{k:(False,True) for k in open_sites},{k:first[0] for k in open_sites},
+        result=certify(path,{k:(False,True) for k in open_sites},{k:first[0] for k in open_sites},
                   Limits(state.remaining,energy=state.motion_left,sends=state.sends,origin=position,destination="H"),
                   prefix=Load(*first,exit=position),depth=0)
+        return path,result
+    segments,bound=test(retry)
+    extra={}
+    if (options.get("recover_while_reading") and state.retry_window
+            and (retry_steps==4 or state.retry_spent and retry_steps==2)
+            and (not bound.admitted or bound.bound>=state.remaining)):
+        from .read_rejoin import reserve
+        alternative=reserve(state,head,options)
+        if alternative and alternative.seconds<retry.seconds:
+            alt_path,coverage=test(alternative)
+            if coverage.admitted and coverage.bound<state.remaining:
+                extra=dict(retry_during_read=True,retry_seconds=alternative.seconds,
+                           previous_retry_s=retry.seconds,full_motion_legs=retry_steps,
+                           omission_spent=state.retry_spent)
+                segments,bound,retry=alt_path,coverage,alternative
     reason=bound.reason
     if bound.admitted and first[1]+retry.energy+max(v.energy for v in branches.values())>=state.motion_left:
         reason="reserve"
@@ -156,7 +172,7 @@ def capacity(state,target,options):
         reason="window"
     return dict(ok=bound.admitted and reason=="joint",why=reason,head=list(head),open=list(open_sites),
                 retry_legs=retry_steps,extra_confirmation=True,
-                branches=len(branches),steps=[q.name for q in segments],mode="inbound",
+                branches=len(branches),steps=[q.name for q in segments],mode="inbound",**extra,
                 seconds=first[0]+retry.seconds+max(v.seconds for v in branches.values()),
                 sends=first[2]+retry.sends+max(v.sends for v in branches.values()),
                 motion=first[1]+retry.energy+max(v.energy for v in branches.values()))

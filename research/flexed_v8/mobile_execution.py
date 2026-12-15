@@ -12,6 +12,7 @@ from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json
 from .mobile import Costs, Ledger, State, distance, select, detail, shell
 from .native import Dispatch
+from .read_rejoin import ReturnWindow,permitted as rejoin_permitted
 from .intent import Intention,local_action,local_grant,release_finish
 
 CARD="""本场使用公开检修工位，仅开放表内 move。可直接把字符串工位名作为 goal，也可用表内完整坐标。
@@ -261,6 +262,7 @@ class Loop:
         self.step=0
         self.sweep=None
         self.sweep_return=None
+        self.return_window=ReturnWindow()
         self.front_repairs=[]
         self.repair_front=None
         self.survey_retry=None
@@ -348,7 +350,9 @@ class Loop:
                    self.model.request_budget.limit-self.model.calls,3,
                    self.robot.motion_limit-self.robot.flight.motion,
                    verified_finish=self.robot.intent.on_finish,
-                   local_detail=local_grant(self.options,self.robot.intent))
+                   local_detail=local_grant(self.options,self.robot.intent),
+                   retry_window=rejoin_permitted(self,self.robot.intent),
+                   retry_spent=self.return_window.spent(self,self.robot.intent))
         if pending and (pending["order"]!=state.order or pending["facts"]!=state.facts
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
@@ -817,7 +821,8 @@ class Loop:
         # The current evidence is frozen before making any motion decision.
         if self.recovery_due in self.ledger.facts:
             self.recovery_due=None
-        eligible=(self.method!="common" and not self.recovery_due and not self.ids.debt and not self.ids.active
+        retry=self.return_window.fresh_retry(self,prior,data,images)
+        eligible=(self.method!="common" and (not self.recovery_due or retry) and not self.ids.debt and not self.ids.active
                   and offer and at!="H" and not self.ledger.conflict
                   and not self.ledger.violations and self.robot.fresh()
                   and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
@@ -872,14 +877,17 @@ class Loop:
                             model.request_budget.limit-model.calls,len(images),
                             self.robot.motion_limit-self.robot.flight.motion,
                             verified_finish=bool(self.options.get("standing_offer") and prior.on_finish),
-                            local_detail=local_grant(self.options,prior))
+                            local_detail=local_grant(self.options,prior),
+                            retry_window=rejoin_permitted(self,prior),
+                            retry_spent=self.return_window.spent(self,prior))
                         if paired:
                             from .pair_schedule import overlap
                             debt=tuple((self.cover or {}).get("unanswered",()))
                             selection=overlap(state,paired,self.options,unanswered=debt,
                                               committed=bool((self.cover or {}).get("committed")))
                         else:
-                            if self.sweep_return==offer and prior.on_owed and not self.recovery_due:
+                            rescue=self.return_window.urgent(self,state,prior,retry)
+                            if not rescue and self.sweep_return==offer and prior.on_owed and not self.recovery_due:
                                 from .sweep import return_option
                                 rescue=return_option(state,self.options,self.protected)
                             if rescue:
@@ -900,6 +908,8 @@ class Loop:
                                     spent=min(self.options["service_bound"],monotonic()-signal.sent_at)
                                     selection=dict(rescue,proof=dict(rescue["proof"],
                                                    seconds=rescue["proof"]["seconds"]-spent))
+                            elif retry:
+                                selection=dict(at=at,selected="wait",why="ordinary-repair",compute_s=0.)
                             else:
                                 permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
                                 selection=select(state,self.robot.costs,self.options,self.policy_method,
@@ -986,6 +996,11 @@ class Loop:
             finally:
                 model.dispatch_signal=None
         self.ids.front_receipt(self,data,reply,facts)
+        if self.return_window.handoff(self,prior,reply,early,transit):
+            return reply,None
+        restored=self.return_window.receipt(self,prior,facts,at,early,data,reply)
+        if restored:
+            return reply,restored
         if survey_move:
             from .pending_survey import settle
             settle(self,survey_move,reply,data["current_image_id"],prior)
@@ -1122,7 +1137,7 @@ class Loop:
         if early:
             now=self.robot.active()
             if goal==now:
-                fb=dict(ok=True,**self.robot.snapshot())
+                fb=early.get("arrival_feedback") or dict(ok=True,**self.robot.snapshot())
                 self.robot.log("same-destination",step=step,site=now)
             elif (action.get("type")=="record" and (at in self.ledger.facts or self.standby)
                   and not self.ledger.conflict and self.held and self.robot.fresh()

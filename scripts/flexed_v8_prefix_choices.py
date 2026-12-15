@@ -6,6 +6,7 @@ route remains the only measured outcome for each prefix.
 """
 from argparse import ArgumentParser
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 from research.flexed_v8.frontier_batches import propose
@@ -17,13 +18,39 @@ from scripts.flexed_v8_release_order import events
 from scripts.flexed_v8_mobile_analysis import BASE,audit
 
 
+def checked_grants(raw,grant,order):
+    """Only rights explicitly offered in the first response, before any S read."""
+    from research.flexed_v8.intent import Intention
+    offer=Intention().update(tuple(order),raw,{},False)
+    if (not offer.order or offer.order!=tuple(order) or
+            any(grant.get(key,False) is not getattr(offer,attr)
+                for key,attr in (("local","on_record"),("finish","on_finish"),
+                                 ("on_owed","on_owed"),("on_order","on_order"))
+                if key in grant)):
+        raise ValueError("Opening work does not match the witnessed permissions")
+    return offer
+
+
 def projection(d):
     proof=d["proof"]
     return dict(widths=[len(v) for v in proof.get("packets",[])],selected=d["selected"],
                 why=d["why"],seconds=proof.get("seconds"),motion=proof.get("motion"),
                 queries=proof.get("sends"),gain=(d.get("value") or {}).get("gain_s"),
                 estimates=[dict(widths=q["widths"],gain_s=q["gain_s"],ideal_s=q["ideal_s"],
-                         risk_delta=q["risk_delta"]) for q in d.get("estimates",[])])
+                         shared_s=q["shared_s"],risk_delta=q["risk_delta"]) for q in d.get("estimates",[])])
+
+
+def ordinary_start(state,costs,options,allowed):
+    """Same unobserved front, immediately after paying the actual job slot."""
+    from research.flexed_v8.mobile import select
+    if len(state.order)<2 or not options.get("inbound_recourse"):
+        return {}
+    pending=replace(state,sends=state.sends-1,images=2)
+    result={}
+    for method in ("prefetch","flexed"):
+        row=select(pending,costs,options,method,can_defer=allowed)
+        result[method]={k:row[k] for k in ("selected","why","target","proof") if k in row}
+    return result
 
 
 def prices(state,costs,options,allowed):
@@ -37,7 +64,7 @@ def prices(state,costs,options,allowed):
     return rules
 
 
-def first(ep,manifest,h):
+def first(ep,manifest,h,*,recover=False):
     def signed(p):
         if digest(p)!=seals[str(p.relative_to(ep))]:
             raise ValueError("Input no longer sealed")
@@ -74,6 +101,8 @@ def first(ep,manifest,h):
     start=next(f)
     goals=start["goals"]
     opt=cfg["policy"]
+    if recover:
+        opt=dict(opt,recover_while_reading=True)
     costs=Costs(goals,dict(h,leg_span=opt["leg_span"]))
     motion=0.
     opened=None
@@ -106,9 +135,15 @@ def first(ep,manifest,h):
          local_detail=bool(opt.get("standing_offer") and opt.get("unique_closeup") and grant.get("local")))
     if (photo["t"]<receipt["t"] or grant["on_owed"]!=((raw.get("work") or {}).get("on_owed")=="on_return")):
         raise ValueError("Cannot derive authorization from this prefix")
+    granted=checked_grants(raw,grant,order)
+    if opt.get("recover_while_reading") and granted.on_order and granted.on_owed:
+        state=replace(state,retry_window=True)
     decision=prices(state,costs,opt,grant["on_owed"])
     return dict(outcome,supported=True,system=call["instructions_sha256"],start_s=photo["t"]-start["t"],
             authorization=grant["on_owed"],on_order=grant.get("on_order",False),at=at,
+            local_detail=state.local_detail,finish=granted.on_finish,order=list(order),
+            pair=granted.on_pair,pair_leg=granted.on_pair_leg,
+            after_dispatch=ordinary_start(state,costs,opt,granted.on_owed),
             remaining=state.remaining,slots=state.sends,motion=state.motion_left,decisions=decision)
 
 
