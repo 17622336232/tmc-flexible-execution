@@ -112,30 +112,51 @@ def choose_pending(s,target,costs,opt,proof):
         if not (0<home<=opt["home_bound"] and 0<away<=opt["home_bound"]):
             return no
         hit=1./len(s.work())
-    def cost(mode,r):
+    def cost(mode,r,p):
         if r.status!="complete" or r.duration>opt["service_bound"]:
             return Price(s.remaining,s.remaining,1,1)
         wait=r.duration-s.age
         duration=tail+(wait+motion+photo if mode=="wait" else max(wait,motion+photo))
-        if hit:
+        if p:
             # Same measured pending service and unchanged continuation on
             # a miss. On a hit pay the full non-cancellable movement and
             # return from the new pose, including an unused photograph.
             done=wait+home if mode=="wait" else max(wait,motion+photo)+away
             if max(done,duration)>=s.remaining:
                 return Price.unknown(s.remaining)
-            duration=hit*done+(1.-hit)*duration
+            duration=p*done+(1.-p)*duration
         if duration>=s.remaining:
             return Price.unknown(s.remaining)
         return Price(duration,duration)
-    # No conditional visit is released yet. Taking the next required view
-    # is an advance, including in the ablation that removes deferral.
-    decision=choose("wait",["advance-survey"],groups,cost,margin=opt["margin"],
-                    max_risk=0.,overhead=opt["compute_ms"]/1000)
+    # A randomized layout does not imply random order after GPT has seen
+    # the initial image. Conditional on each clock history, the paired
+    # saving is affine in the probability of finding the target here. With
+    # no calibrated selection data the two endpoints suffice. Permit the
+    # direction to depend on the *current* pose but never on the answer.
+    def evaluate(p):
+        return choose("wait",["advance-survey"],groups,lambda mode,r:cost(mode,r,p),margin=opt["margin"],
+                      max_risk=0.,overhead=opt["compute_ms"]/1000)
+    decision=evaluate(hit)
+    if hit and opt.get("unknown_position"):
+        edges={}
+        for p,key in ((0.,"miss"),(1.,"hit")):
+            candidate=evaluate(p)
+            edges[key]=candidate["scores"].get("advance-survey",{})
+        admissible=all(r.get("accepted") is True for r in edges.values())
+        binding=min(edges,key=lambda k:edges[k].get("gain_s",float("-inf")))
+        decision.update(blind_comparison=decision["scores"],endpoint_scores=edges,
+                        binding_outcome=binding,scores={"advance-survey":edges[binding]},
+                        selected="advance-survey" if admissible else "wait",
+                        why="both-outcomes" if admissible else "uncertain-target-position")
     decision.update(measured_context=len(alive),matched_failures=sum(r.status!="complete" for r in alive),
                     comparison_branches=len(s.collective_tails),next_approach_s=motion,shutter_s=photo,
                     prior_trigger_rate_used=False)
     if hit:
-        decision.update(conditional_hit_mass=hit,home_here_s=home,home_after_s=away,
-                        hit_rule="one public ID, random placement among unseen sites")
+        decision.update(home_here_s=home,home_after_s=away)
+        if opt.get("unknown_position"):
+            decision.update(position_interval=[0.,1.],blind_reference_mass=hit,
+                            hit_rule="unidentified position after selecting a visit")
+        else:
+            decision.update(conditional_hit_mass=hit,
+                            hit_rule="one public ID, random placement among unseen sites")
     return decision
