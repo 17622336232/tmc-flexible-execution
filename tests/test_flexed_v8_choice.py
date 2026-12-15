@@ -64,3 +64,42 @@ class Decision(TestCase):
         for invalid in (dict(recheck,station="D3"),dict(recheck,image_id="here"),dict(recheck,image_id="unknown")):
             with self.assertRaises(ValueError):
                 one_pass_repair(SCHEMA,invalid,"controller",data)
+
+class ReadWindow(TestCase):
+    def test_terminal_read_is_not_free_motion(self):
+        from scripts.flexed_v8_choice_replay import matched_window
+        x=matched_window([6.]*4,[4.]*3,[.3]*3,8.,.04)
+        self.assertEqual(x["single_ideal_s"],24.)
+        self.assertAlmostEqual(x["group_proxy_spares_s"],20.94)
+        self.assertAlmostEqual(x["group_dead_heat_s"],11.06)
+        y=matched_window([2.,2.,2.,7.],[4.]*3,[.3]*3,8.,.04)
+        self.assertEqual(y["single_ideal_s"],19.)
+        self.assertLess(y["difference_with_proxy_s"],0)
+        with self.assertRaises(ValueError):
+            matched_window([2.]*3,[4.]*3,[.3]*3,8.,.04)
+
+    def test_clock_budget_requires_a_fixed_serial_trace(self):
+        from scripts.flexed_v8_cross import sequential_budget
+        jobs=[(i*10,i*10+6,"model",i+1) for i in range(6)]
+        body=[(-1,-.5,"photo","H")]
+        reads=[dict(accepted=[],role="move")]
+        for i,k in enumerate(SITES):
+            t=i*10+6
+            body.extend([(t,t+3,"move",k),(t+3,t+4,"photo",k)])
+            reads.append(dict(accepted=[k],role="move"))
+        body.extend([(46,49,"move","H"),(49,50,"photo","H")])
+        reads.append(dict(accepted=[],role="submit"))
+        r=dict(passed=True,early=0,deferred=0,overlap_s=0.,dispatched=6,jobs=reads,elapsed_s=57.)
+        self.assertAlmostEqual(sequential_budget(r,jobs,body)["overlap_ceiling_s"],12.)
+        self.assertIsNone(sequential_budget(dict(r,passed=False),jobs,body))
+        self.assertIsNone(sequential_budget(dict(r,early=1),jobs,body))
+        self.assertIsNone(sequential_budget(r,jobs,body[:-1]))
+
+    def test_view_represents_negative_findings_and_escapes_text(self):
+        from scripts.flexed_v8_cross_view import title
+        packet=dict(asset_id="<x>",vehicle_present=True,color="red",restricted=False,selected=True)
+        detail=title(dict(facts=dict(reading=packet)))
+        self.assertNotIn("<x>",detail)
+        self.assertIn("白线",detail)
+        self.assertIn("红色",detail)
+        self.assertIn("未入选",title(dict(facts=dict(reading=dict(packet,selected=False)))))

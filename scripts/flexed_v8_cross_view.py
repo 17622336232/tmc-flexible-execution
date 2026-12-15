@@ -5,7 +5,7 @@ from html import escape
 from pathlib import Path
 
 from research.flexed_v8.history import digest
-from research.flexed_v8.referee import read
+from research.flexed_v8.referee import lines,read
 from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 
 NAMES={"srdrone":"SRDrone","typefly":"TypeFly","original":"原版 GPT","flexed":"FlexED"}
@@ -52,6 +52,13 @@ small{display:block}
 .times{width:100%;background:#eff3f4;height:23px;position:relative;margin:2px 0}
 .times span{position:absolute;height:100%;overflow:hidden;color:white;font-size:12px;text-align:center}
 .badge{padding:4px 9px;border-radius:20px;background:#e4efee;font-size:12px;float:right;color:#255c57}
+.matrix td:nth-child(2){width:auto}.matrix td:nth-child(3){font-weight:400}
+.matrix td:nth-child(5),.matrix th:nth-child(5){font-weight:700;background:#eef8f5;color:#034f49}
+.matrix tr:last-child td{font-weight:650;border:0}.matrix td:last-child,.matrix th:last-child{text-align:left;padding-left:22px}
+.matrix a,.up{color:#255471;text-decoration:underline;text-underline-offset:3px}
+.matrix td{padding:8px;font-size:14px}
+.read{font-weight:520;color:#036b61}.record{background:#f2f7f8;color:#21475c;padding:10px 14px;border-left:3px solid #247185}
+.up{display:block;margin-top:8px;font-size:13px}
 @media(max-width:680px){main{padding:20px 10px}section{padding:15px}.legend{gap:10px}}
 """
 
@@ -125,6 +132,58 @@ def evidence(folder,meta,cap):
 <div class="pics">{''.join(img for _,img in sorted(photos))}</div></details>"""
 
 
+def behavior(row,folder):
+    """Keep apparent success distinct from a verified change in behavior."""
+    if not row["passed"]:
+        return "未通过"
+    events=lines(folder/"private/robot/scheduler.jsonl")
+    actions=[]
+    if row["adopted"]:
+        actions.append("提前取证并采用 %d 张"%row["adopted"])
+    if row["deferred"]:
+        actions.append("推迟复核 %d 次"%row["deferred"])
+    used=read(folder/"grade.json")["evidence"]
+    actual={}
+    for site,r in used.items():
+        actual.setdefault(r["call"],set()).add(site)
+    width=max((len(v) for v in actual.values()),default=0)
+    if width>1:
+        actions.append("同一问核对 %d 处"%width)
+    if any(e["event"]=="authorized-home-submit" for e in events):
+        actions.append("返航即提交")
+    if actions:
+        return "，".join(actions)
+    if not any(e["event"]=="work-update" and e.get("scope") for e in events):
+        return "无明确委托，按原动作"
+    return "未观察到上述改序"
+
+
+def matrix(groups):
+    content=[]
+    passed={k:0 for k in NAMES}
+    for key in groups:
+        root=BASE/key
+        cfg=read(root/"registration.json")["config"]
+        cells=[]
+        for k in NAMES:
+            row=audit(root/k,cfg)
+            passed[k]+=int(row["passed"])
+            cell=f'{row["elapsed_s"]:.2f} · {row["dispatched"]}'
+            if not row["passed"]:
+                cell='<span class="bad">失败 · %d</span>'%row["dispatched"]
+            cells.append("<td>"+cell+"</td>")
+            if k=="flexed":
+                description=behavior(row,root/k)
+        content.append(f'<tr><td><a href="#{key}">{TITLES[key]}</a></td>{"".join(cells)}<td>{description}</td></tr>')
+    labels="".join("<th>"+v+"</th>" for v in NAMES.values())
+    totals="".join(f"<td>{v}/{len(groups)}</td>" for v in passed.values())
+    return f"""<section id="overview"><h2>完整任务一览</h2>
+<p class="hint">每格为实际秒数 · 模型请求数。未通过的任务标明失败及请求数，实耗和计分时间在各任务下单列。</p>
+<div class="scroll"><table class="matrix"><tr><th>任务</th>{labels}<th>FlexED 实际做了什么</th></tr>
+{''.join(content)}<tr><td>严格通过</td>{totals}<td>每个位置只跑一趟</td></tr></table></div>
+<p class="hint">各组为不同阶段的开发数据。首张实拍、行动、模型判断和返航全部计时。点任务名可核对每方的行动和照片。</p></section>"""
+
+
 def section(key):
     root=BASE/key
     cfg=read(root/"registration.json")["config"]
@@ -138,12 +197,14 @@ def section(key):
 <td>{r["dispatched"]}</td><td>{r["restricted_s"]:.2f}</td><td>{'通过' if r["passed"] else '<span class="bad">未通过</span>'}</td></tr>""")
     details="".join(evidence(root/m,rows[m],cap) for m in ("flexed","typefly","srdrone","original"))
     count=sum(r["passed"] for r in rows.values())
+    info=behavior(rows["flexed"],root/"flexed")
     return f"""<section id="{key}"><span class="badge">{count} / 4 趟通过</span>
 <h2>{escape(TITLES[key])}</h2><p>{escape(cfg["instruction"])}</p>
+<p class="record">FlexED　{info}</p>
 <div class="legend"><b><i class="b0"></i>净等待</b><b><i class="b1"></i>飞行与拍摄</b><b><i class="b2"></i>其他用时</b></div>
 <div class="scroll"><table><tr><th>方法</th><th>本任务用时构成</th><th>实耗秒</th><th>等待秒</th><th>请求</th><th>受限秒</th><th>验收</th></tr>
 {''.join(contents)}</table></div><p class="hint">按本组最长实际用时等比显示。所有方法各一趟。受限秒对未通过的任务计入规定上限 {cfg['deadline']} 秒。</p>
-{details}</section>"""
+{details}<a class="up" href="#overview">回到完整任务一览 ↑</a></section>"""
 
 
 def render(groups,out):
@@ -160,7 +221,7 @@ def render(groups,out):
 <h1>等待判断时，机器人做了哪些有用的事？</h1>
 <p>同一任务四种做法，从接令计时到返航交付。展开各方法，核对实际采用的照片和它对应的那一次判断。</p>
 <small>GPT-6.1 Terra medium　·　CPU 仿真飞行　·　SRDrone 与 TypeFly 为平台适配　·　仅本地查看</small>
-<nav>{nav}</nav>{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
+<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
 </main></body></html>"""
     out.parent.mkdir(exist_ok=True,parents=True)
     with out.open("x") as f:
