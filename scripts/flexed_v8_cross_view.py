@@ -14,7 +14,8 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross07":"全仓盘点","row-cross08":"校园找车","row-cross09":"核对订单",
         "row-cross10":"指定通道","row-cross11":"指定货位",
         "row-cross12":"指定货位","row-cross13":"指定通道复核",
-        "row-cross14":"全排通道查堵","row-cross15":"指定货位查单"}
+        "row-cross14":"全排通道查堵","row-cross15":"指定货位查单",
+        "row-cross16":"超过两箱","row-cross17":"只报畅通"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -207,6 +208,29 @@ def overview(groups):
 <small>开发期间有版本变化。使用相同的基础模型和每组相同的任务条件。耗时已含实际计算和错误处理。</small></section>"""
 
 
+def by_requirement(groups):
+    from statistics import mean
+    buckets={}
+    for key in groups:
+        t=read(BASE/key/"registration.json")["config"]["transfer"]
+        goal=("找到即停" if t.get("scope")=="one" else "查完整排" if t.get("mode")=="survey"
+              else "全排比较后复核" if t["condition"]["op"].startswith("all_") else "单点条件复核")
+        buckets.setdefault(goal,[]).append({name:read(BASE/key/name/"grade.json") for name in NAMES})
+    if len(buckets)<2:
+        return ""
+    body=[]
+    for label,rows in buckets.items():
+        common=[r for r in rows if all(v["strict"] for v in r.values())]
+        nums="".join("<td>"+(f'{mean(r[k]["elapsed_s"] for r in common):.2f}' if common else "—")+"</td>" for k in NAMES)
+        taken=sum(len(r["flexed"]["adopted"]) for r in rows if r["flexed"]["strict"])
+        body.append(f'<tr><td>{label}</td><td>{len(common)}/{len(rows)}</td>{nums}<td>{taken}</td></tr>')
+    labels="".join(f"<th>{v}</th>" for v in NAMES.values())
+    return f"""<section><h2>换一种要求，结果怎样？</h2>
+<p>各列是四方都通过的相同任务平均用时（秒）。最后一列把 FlexED 所有成功任务中提前到达并交付的照片单列。</p>
+<div class="scroll"><table class="means"><tr><th>任务要求</th><th>同过 / 组数</th>{labels}<th>采用照片</th></tr>
+{''.join(body)}</table></div><small>横线表示没有四方都通过的任务。采用的照片有证据链，用时差仍可能来自不同路线或服务波动。</small></section>"""
+
+
 def matrix(groups):
     content=[]
     passed={k:0 for k in NAMES}
@@ -256,6 +280,26 @@ def stop_info(cfg,folder,row):
 回程到交付又用了 {data["home_and_report_s"]:.2f} 秒。</p>"""
 
 
+def filter_note(root,cfg):
+    if not cfg["transfer"].get("first_turn_filter"):
+        return ""
+    from scripts.flexed_v8_cross import first_filter_checks
+    info=first_filter_checks(root/"flexed",cfg)
+    if info["boundary_ok"] is None:
+        rule="首答没有提出可检查的筛选条件"
+    elif not info["boundary_ok"]:
+        rule="首答筛选条件未通过独立边界检查"
+    else:
+        terms=[]
+        for field,op,value in info["proposed"]:
+            label={"box_count":"箱数","blocked":"通道堵塞"}[field]
+            text={True:"是",False:"否"}[value] if type(value) is bool else str(value)
+            terms.append(f"{label} {escape(op)} {escape(text)}")
+        rule="首答提出“"+" 且 ".join(terms)+"”，已通过边界检查"
+    suffix=("首答同意委托" if info["issued"] else "未委托单图续行")
+    return f'<p class="hint">{rule}。{suffix}。实际按单图结果续行 {info["continuations"]} 次，交回普通决策 {info["handoffs"]} 次。</p>'
+
+
 def section(key):
     root=BASE/key
     cfg=read(root/"registration.json")["config"]
@@ -272,7 +316,7 @@ def section(key):
     info=behavior(rows["flexed"],root/"flexed")
     return f"""<section id="{key}"><span class="badge">{count} / 4 趟通过</span>
 <h2>{escape(TITLES[key])}</h2><p>{escape(cfg["instruction"])}</p>
-<p class="record">FlexED　{info}</p>
+<p class="record">FlexED　{info}</p>{filter_note(root,cfg)}
 <div class="legend"><b><i class="b0"></i>净等待</b><b><i class="b1"></i>飞行与拍摄</b><b><i class="b2"></i>其他用时</b></div>
 <div class="scroll"><table><tr><th>方法</th><th>本任务用时构成</th><th>实耗秒</th><th>等待秒</th><th>请求</th><th>受限秒</th><th>验收</th></tr>
 {''.join(contents)}</table></div><p class="hint">按本组最长实际用时等比显示。所有方法各一趟。受限秒对未通过的任务计入规定上限 {cfg['deadline']} 秒。</p>
@@ -293,7 +337,7 @@ def render(groups,out):
 <h1>等待判断时，机器人做了哪些有用的事？</h1>
 <p>同一任务四种做法，从接令计时到返航交付。展开各方法，核对实际采用的照片和它对应的那一次判断。</p>
 <small>GPT-6.1 Terra medium　·　CPU 仿真飞行　·　SRDrone 与 TypeFly 为平台适配　·　仅本地查看</small>
-{overview(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
+{overview(groups)}{by_requirement(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
 </main></body></html>"""
     out.parent.mkdir(exist_ok=True,parents=True)
     with out.open("x") as f:

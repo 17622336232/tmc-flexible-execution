@@ -391,7 +391,7 @@ class Collective(TestCase):
     def test_public_contrast(self):
         from scripts.flexed_v8_cross import validate
         result=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in (*range(1,11),12,13,14,15)})
+        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in (*range(1,11),12,13,14,15,16,17)})
         for key in result:
             self.assertEqual(set(result[key]),{"srdrone","typefly","original"})
         self.assertFalse(result["row-cross04"]["srdrone"]["both"])
@@ -401,8 +401,32 @@ class Collective(TestCase):
         from scripts.flexed_v8_cross import summary
         data=summary(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
         self.assertEqual(data["before_camera_offer"]["dispatches"],225)
-        self.assertEqual(data["development"]["dispatches"],259)
-        self.assertEqual(data["one_pass"]["dispatches"],84)
+        self.assertEqual(data["before_first_filter"]["dispatches"],259)
+        self.assertEqual(data["development"]["dispatches"],286)
+        self.assertEqual(data["development"]["distinct_instructions"],15)
+        self.assertEqual(data["first_filter"]["dispatches"],27)
+        self.assertEqual(data["first_filter"]["same_missions"],["row-cross16"])
+        by_method={r["method"]:r for r in data["development"]["matched"]}
+        rates=by_method["original"]["leave_one_layout_out"]
+        self.assertEqual(len(rates),16)
+        self.assertAlmostEqual(min(rates.values()),.062982,places=5)
+        self.assertAlmostEqual(max(rates.values()),.401397,places=5)
+        for k in ("srdrone","typefly"):
+            self.assertLess(max(by_method[k]["leave_one_layout_out"].values()),0)
+        self.assertEqual(data["task_generator"]["distinct_families"],11)
+        self.assertEqual(data["task_generator"]["dispatches"],175)
+        self.assertEqual(data["task_generator"]["flexed_on_success"]["adopted"],3)
+        self.assertEqual(data["rewritten"]["flexed_on_success"]["adopted"],17)
+        self.assertEqual(data["development"]["flexed_on_success"]["adopted"],20)
+        self.assertEqual(data["first_filter"]["flexed_on_success"]["photographed_while_waiting"],3)
+        self.assertIsNone(result["row-cross17"]["original"]["saved_fraction"])
+        self.assertFalse(result["row-cross17"]["original"]["both"])
+        self.assertTrue(result["row-cross16"]["typefly"]["both"])
+        self.assertEqual(len(data["development"]["same_missions"]),9)
+        for k,(wins,mean) in dict(original=(12,79.23),srdrone=(15,52.57),typefly=(14,48.90),flexed=(13,60.46)).items():
+            self.assertEqual(data["development"]["all_four"]["all_attempts"]["methods"][k]["complete"],wins)
+            self.assertAlmostEqual(data["development"]["same_mission_means"][k]["elapsed_s"],mean,places=2)
+        self.assertEqual(data["one_pass_before_filter"]["dispatches"],84)
         self.assertEqual(data["single_target"]["dispatches"],64)
         self.assertEqual(data["camera_offer"]["same_missions"],["row-cross14","row-cross15"])
         self.assertEqual(data["camera_offer"]["dispatches"],34)
@@ -416,11 +440,11 @@ class Collective(TestCase):
         self.assertAlmostEqual(clocks["srdrone"]["elapsed_s"],55.75,places=2)
         self.assertAlmostEqual(clocks["typefly"]["elapsed_s"],51.52,places=2)
         self.assertAlmostEqual(clocks["original"]["elapsed_s"],82.97,places=2)
-        self.assertEqual(data["one_pass"]["flexed_on_success"]["adopted"],0)
+        self.assertEqual(data["one_pass_before_filter"]["flexed_on_success"]["adopted"],0)
         self.assertEqual(len(data["before_camera_offer"]["all_four"]["all_succeeded"]["groups"]),6)
-        self.assertEqual(len(data["development"]["all_four"]["all_succeeded"]["groups"]),8)
+        self.assertEqual(len(data["before_first_filter"]["all_four"]["all_succeeded"]["groups"]),8)
         for k,mean in dict(original=79.71,srdrone=53.13,typefly=49.81,flexed=61.72).items():
-            self.assertAlmostEqual(data["development"]["same_mission_means"][k]["elapsed_s"],mean,places=2)
+            self.assertAlmostEqual(data["before_first_filter"]["same_mission_means"][k]["elapsed_s"],mean,places=2)
         self.assertIsNone(result["row-cross06"]["original"]["saved_fraction"])
         self.assertTrue(all(r["both"] for r in result["row-cross09"].values()))
         self.assertEqual(result["row-cross09"]["srdrone"]["decomposition"]["dispatched"],0)

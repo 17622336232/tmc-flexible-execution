@@ -68,11 +68,16 @@ def summary(table):
     cohorts={"development":list(groups)}
     for key,cfg in specs.items():
         transfer=cfg["transfer"]
-        stage="camera_offer" if "read_clock_sha256" in cfg else "before_camera_offer"
+        stage=("first_filter" if transfer.get("first_turn_filter") else
+               "camera_offer" if "read_clock_sha256" in cfg else "before_camera_offer")
         cohorts.setdefault(stage,[]).append(key)
+        if stage!="first_filter":
+            cohorts.setdefault("before_first_filter",[]).append(key)
         name=("single_target" if transfer.get("scope")=="one" else
               "one_pass" if transfer.get("mode")=="survey" else
               "compare_all" if transfer["condition"]["op"] in ("all_min","all_max") else "local")
+        if name=="one_pass" and stage!="first_filter":
+            cohorts.setdefault("one_pass_before_filter",[]).append(key)
         if transfer.get("scope")=="one":
             version="physical_id" if transfer.get("reference")=="from_photo" else "station_id"
             cohorts.setdefault(version,[]).append(key)
@@ -80,11 +85,26 @@ def summary(table):
                 cohorts.setdefault("physical_id_before_offer",[]).append(key)
         for tag in (name,transfer["scene"]):
             cohorts.setdefault(tag,[]).append(key)
+        # Only the later public-camera series uses the unmodified user
+        # sentence from the task generator. Split by design, never by score.
+        origin=("task_generator" if transfer.get("mode")=="survey" else "rewritten")
+        cohorts.setdefault(origin,[]).append(key)
     def cohort(keys):
         part=[r for r in rows if r["group"] in keys]
         sizes={k:specs[k]["count"] for k in keys}
         matched=paired_history(part,sizes)
         shared=common_cohort(part,sizes)
+        if len(keys)>1:
+            for pair in matched:
+                baseline=pair["method"]
+                by={(r["group"],r["method"]):float(r["restricted_s"]) for r in part}
+                rates={}
+                for leave in keys:
+                    rem=[k for k in keys if k!=leave]
+                    den=sum(by[k,baseline] for k in rem)
+                    if den>0:
+                        rates[leave]=1.-sum(by[k,"flexed"] for k in rem)/den
+                pair["leave_one_layout_out"]=rates
         own=[r for r in part if r["method"]=="flexed" and r["passed"]=="True"]
         def total(field):
             return sum(float(r[field]) for r in own)
@@ -102,6 +122,8 @@ def summary(table):
                           for k in ("elapsed_s","dispatched","wait_s","service_s","overlap_s","body_s","other_s",
                                     "serial_same_trace_s","fixed_3_5s","fixed_6s","fixed_9s")}
         return dict(all_four=shared,matched=matched,flexed_on_success=observed,
+                    distinct_instructions=len({specs[k]["instruction"] for k in keys}),
+                    distinct_families=len({specs[k]["transfer"]["family"] for k in keys}),
                     same_missions=shared_clocks,same_mission_means=fixed,
                     dispatches=sum(int(r["dispatched"]) for r in part))
     return {name:cohort(keys) for name,keys in cohorts.items()}
@@ -175,6 +197,143 @@ def search_path(row,grade,jobs,body,started):
                 home_start_s=home-started,home_and_report_s=started+row["elapsed_s"]-home)
 
 
+def actual_overlap(folder,cfg):
+    """Causal order check. Count only the exact adopted exposure and transfer."""
+    from scripts.flexed_v8_mobile_analysis import clock_data
+    grade=read(folder/"grade.json")
+    jobs,body,_=clock_data(folder)
+    ops=lines(folder/"private/robot/scheduler.jsonl")
+    images=lines(folder/"private/robot/model_calls.jsonl")
+    legs=[]
+    used=0.
+    if not grade["strict"]:
+        return dict(legs=legs,success=False)
+    for e in grade["adopted"]:
+        site=e["key"]
+        n=e["step"]
+        start,end,_,_=jobs[n-1]
+        target=grade["evidence"][site]
+        source=read(folder/"private/robot"/(target["source"]+".json"))
+        earlier,=[a for a in ops if a["event"]=="selection" and a["step"]==n]
+        shift,=[a for a in ops if a["event"]=="advance" and a["step"]==n and a["site"]==site]
+        a,b,_,_=next(v for v in body if v[2]=="move" and v[3]==site and v[0]>=shift["t"])
+        c,d,_,_=next(v for v in body if v[2]=="photo" and v[3]==site and v[0]==target["camera"])
+        j=target["call"]
+        bound=shown_ids(images[j-1]["input"])
+        if (earlier["selected"]!="advance-survey" or not earlier["proof"]["ok"]
+                or earlier["target"]!=site or not start<=earlier["t"]<=shift["t"]<=a<end
+                or b>c or source["key"]!=site or not c<=source["received"]<=d
+                or target["source"]!=e["source"] or j<=n or j!=n+1 or d>jobs[j-1][0]
+                or target["source"] not in bound or target["returned"]!=jobs[j-1][1]
+                or (d<=end)!=e["exposure_before_return"]):
+            raise ValueError("No supported adjacent causal order")
+        shared=sum(max(0,min(end,t)-max(start,s)) for s,t in [(a,b),(c,d)])
+        legs.append(dict(site=site,paid_s=b-a+d-c,while_waiting_s=shared,
+                    predicted_s=earlier["scores"]["advance-survey"]["gain_s"],
+                    before_return=e["exposure_before_return"],read_at=j,
+                    prefix_authority=earlier["preauthorized_finish"]))
+        used+=shared
+    if used>grade["overlap_s"]+1.e-5:
+        raise ValueError("Overlap counted twice")
+    return dict(legs=legs,success=True,adopted_overlap_s=used,
+                other_overlap_s=grade["overlap_s"]-used,elapsed_s=grade["elapsed_s"],
+                serial_if_all_else_fixed_s=grade["elapsed_s"]+used,
+                scope="Only moves into adopted photos. Unchanged answer, exposure and clock assumption.")
+
+
+def old_passages():
+    """Separate diagnostic on the four earlier development attempts in another model tier."""
+    from scripts.flexed_v8_evidence_transfer import OUT,proposals,check_prior,archive
+    from scripts.flexed_v8_row import public_controls
+    from research.flexed_v8.commission import agrees
+    cfg=read("config/flexed_v8_cross_17.json")
+    prior=proposals()[cfg["instruction"]]
+    sensor=public_controls(cfg)["inspection"]
+    goal=sensor.bind_tests([list(t) for t in prior.tests])
+    approved={v["source"]:v for v in read(OUT/"trace.json") if v["family"]=="clear_exit"}
+    tracked=[]
+    for kind in ("continuing","natural-pilot","existing-gpt-pilot","revision-study","flexed-v6"):
+        for path in sorted((Path("outputs")/kind).rglob("model_calls.jsonl")):
+            if "robot" not in path.parts or not (path.parents[2]/"manifest.json").is_file():
+                continue
+            if read(path.parents[2]/"manifest.json").get("study_stage")!="development":
+                continue
+            h=digest(path)
+            if h not in approved:
+                continue
+            original=approved.pop(h)
+            calls=lines(path)
+            text=calls[0]["input"]["authorized_task"]
+            if (text.partition(" 报告中以 object_id")[0]!=cfg["instruction"]
+                    or calls[0]["reasoning_effort"]!="max" or calls[0]["model"]!="gpt-6.1-terra"):
+                raise ValueError("Different language or service")
+            trace=archive(path.parent,prior,text,calls)
+            matched=[]
+            for name,field,v,pic in trace["observed"]:
+                if field!="blocked" or type(v) is not bool:
+                    continue
+                def allows(bit):
+                    claim=dict(asset_id=name,blocked=v,selected=bit)
+                    record=dict(object_id=name,evidence_image_id=pic,facts=dict(reading=claim))
+                    return agrees(goal,dict(records=[record]),pic)
+                chosen,=[b for b in (True,False) if allows(b)]
+                matched.append(dict(chosen=chosen,blocked=v,image=digest(path.parent/(pic+".jpg"))))
+            audit_path=path.parents[2]/"clean_coverage.json"
+            report=check_prior(trace,audit_path)
+            if (original["review"]!=report or trace["points"]!=original["trace"]
+                    or report["verified_subject_field_frame"]!=len(matched)):
+                raise ValueError("Earlier coverage audit differs")
+            tracked.append(dict(log=h,fields=matched,whole_coverage=report["recorded_coverage"]))
+    if approved or len(tracked)!=4:
+        raise ValueError("Incomplete older corpus")
+    return dict(sends=0,observed_effort="max",rows=tracked,
+                scope="Partial old observations only. Do not pool with the medium flight results.")
+
+
+def first_filter_checks(folder,cfg):
+    """Postflight check of the exact first answer. Never authorize by score."""
+    from scripts.flexed_v8_row import public_controls
+    from scripts.flexed_v8_language import example
+    from experiments.task_attack.evaluate import _selected
+    from research.flexed_v8.commission import agrees
+    p=folder/"private/robot"
+    log=lines(p/"scheduler.jsonl")
+    calls=lines(p/"model_calls.jsonl")
+    first=(calls[0].get("output") or {}) if calls else {}
+    offer=first.get("work")
+    answer=offer.get("tests") if isinstance(offer,dict) else None
+    result=dict(proposed=answer,issued=any(e.get("granted") for e in log if e["event"]=="read-control-offer"),
+                reads=sum(e["event"]=="commissioned-read" for e in log),
+                continuations=sum(e["event"]=="commissioned-action" for e in log),
+                ignored_suggestions=sum(e.get("ignored_proposal") is True for e in log if e["event"]=="commissioned-action"),
+                handoffs=sum(e["event"]=="read-control-returned" for e in log),
+                boundary_ok=None,checks=[])
+    if not answer:
+        return result
+    sensor=public_controls(cfg)["inspection"]
+    try:
+        goal=sensor.bind_tests(answer)
+    except (TypeError,ValueError):
+        return dict(result,boundary_ok=False)
+    field,=sensor.properties
+    name=sensor.registry[0]
+    text,_,spec=example(cfg["transfer"]["family"],0)
+    if text!=cfg["instruction"]:
+        raise ValueError("Different instruction")
+    for v in ([0,1,2,3,4,5] if field=="box_count" else [False,True]):
+        expected=_selected({field:v},name,spec)
+        def check(bit,observed):
+            row=dict(asset_id=name,selected=bit)
+            if observed:
+                row[field]=v
+            claim=dict(object_id=name,evidence_image_id="example",facts=dict(reading=row))
+            return agrees(goal,dict(records=[claim]),"example")
+        result["checks"].append(dict(value=v,expected=expected,
+             passed=check(expected,True) and not check(not expected,True)
+                    and not check(True,False) and not check(False,False)))
+    return dict(result,boundary_ok=all(e["passed"] for e in result["checks"]))
+
+
 def single_pass_audit(groups,out):
     """Read-only causal diagnostics, including a missing grant or failure."""
     from scripts.flexed_v8_mobile_analysis import clock_data
@@ -199,6 +358,9 @@ def single_pass_audit(groups,out):
             grants=[r for r in offers if r.get("on_survey") and r.get("finish")]
             prices=[r.get("decision",r) for r in decisions if r["event"] in ("whole-declined","survey-choice")]
             extra={}
+            if cfg["transfer"].get("first_turn_filter") and name=="flexed":
+                extra["first_filter"]=first_filter_checks(f,cfg)
+                extra["actual_overlap"]=actual_overlap(f,cfg)
             if cfg["transfer"].get("scope")=="one":
                 extra["single_target"]=search_path(row,grades,jobs,body,read(f/"result.json")["started"])
             result.append(dict(group=group,method=name,digest=digest(f/"digests.json"),strict=row["passed"],**extra,
@@ -741,6 +903,7 @@ if __name__=="__main__":
                               args.public_check,args.commission_out,args.fixed_route)):
             ap.error("Choose only the field projection")
         data=field_transfer()
+        data["older_passages"]=old_passages()
         write(args.field_transfer,data)
     elif args.commission_out:
         if not args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,args.public_check)):

@@ -321,6 +321,25 @@ class Commission(TestCase):
             self.assertTrue(set(roles[1:])=={"ordinary"})
             self.assertTrue(any(e["event"]=="read-control-returned" for e in log))
 
+    def test_postflight_checks_do_not_invent_a_declined_filter(self):
+        from scripts.flexed_v8_cross import first_filter_checks
+        import json
+        with TemporaryDirectory() as work:
+            root=Path(work)
+            p=root/"private/robot"
+            p.mkdir(parents=True)
+            target=p/"model_calls.jsonl"
+            for cfg in FILTERS:
+                key=cfg["transfer"]["properties"][0]
+                op,v=("=",False) if key=="blocked" else (">",2)
+                for test,expected in ((None,None),([[key,op,v]],True),([[key,op,True if key=="blocked" else 20]],False)):
+                    data={"output":{"work":{"tests":test}}}
+                    target.write_text(json.dumps(data)+"\n")
+                    summary=first_filter_checks(root,cfg)
+                    self.assertIs(summary["boundary_ok"],expected)
+                    self.assertFalse(summary["issued"])
+                    self.assertEqual(summary["reads"],0)
+
     def test_only_the_record_accepted_at_the_receipt_is_reused(self):
         from scripts.flexed_v8_cross import accepted_rows
         s=public_controls(FILTERS[0])["inspection"]
