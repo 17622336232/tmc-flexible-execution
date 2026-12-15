@@ -23,13 +23,15 @@ class Inspection:
     second: str
     survey: str
     detail: str
+    max_surveys: int = 3
 
     @classmethod
     def load(cls,config):
         condition=config["condition"]
         v=cls(config["first"],condition["op"],condition["value"],config["second"],
-              config["survey"],config["detail"])
-        if (v.first not in KINDS or v.second not in KINDS or v.first==v.second or v.op not in (*OPS,*COLLECTIVE)
+              config["survey"],config["detail"],config.get("max_surveys",3))
+        if (type(v.max_surveys) is not int or v.max_surveys not in (3,4)
+             or v.first not in KINDS or v.second not in KINDS or v.first==v.second or v.op not in (*OPS,*COLLECTIVE)
              or (v.collective and (KINDS[v.first] is not int or v.limit is not None))
              or (not v.collective and (type(v.limit) is not KINDS[v.first]
                                       or v.op!="eq" and type(v.limit) is not int))
@@ -124,6 +126,11 @@ Dn 是同一处复核位。{self.detail} 只报 {self.second}（{kind(self.secon
     def offer(self):
         gate=(f"请从指令确定要求。最少且包含并列为 all_min({self.first})，最多且包含并列为 all_max({self.first})"
               if self.collective else f'确认复核条件时写 "{self.rule}"')
+        width="三" if self.max_surveys==3 else "四"
+        separate=("" if self.max_surveys==3 else
+            "若这批常规检查都不依赖彼此的结果，可在 work 中写 on_survey 为 group，允许先采集后一起判断。该项独立于推迟已获准复核的许可。若必须逐一判读则不要授权。\n"
+            "还可在 work 中写 after_survey（自行排列所有 Sn 的复核偏好）。仅当整批必查判断都已收齐，且你这次只选 record 时，"
+            "才按这个次序前往第一个已放行且还缺的 Dn。没有这项授权时请直接决定下一动作。\n")
         return f"""保留正常观察、判断和行动。在首次普通回复的 JSON 顶层可附 work，含 sweep（你决定的全部 Sn 观察顺序）、
 detail_if（{gate}）和 finish（终点 H）。不确定就省略。等待回复时可以先做你已提出的获准工作。
 可另在 work 中明示可选授权。on_record 为 local_detail 表示仍在原处且常规判读触发复核而只选择 record 时可直接复核。
@@ -132,7 +139,7 @@ on_order 为 any_released 表示所有常规判断都已收到且同时允许延
 on_pair 为 released_pair 表示同意两份已放行、已实拍的复核合问。on_pair_leg 为 released_leg 表示允许等待时先向已放行的后续复核移动。
 on_finish 为 return_verified 表示证据已齐且选择回 H 或仅记录最后项时允许到位自动提交。
 已有 work 不变可省略。任何一项可写 cancel 撤销，立即执行的行动请写 immediate 为 true。只需新记录和必要动作。
-检查范围明确时允许把一至三张已获准实拍的常规观察一起判读。每个复核仍必须等相应条件判定返回才可进行。
+{separate}检查范围明确时允许把一至{width}张已获准实拍的常规观察一起判读。每个复核仍必须等相应条件判定返回才可进行。
 若证据已经齐全，可以在 move 到 H 时附 report，outcome 为 accepted，include_verified 为 true，授权到位提交全部核实记录。"""
 
     def branch(self):

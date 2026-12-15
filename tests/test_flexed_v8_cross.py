@@ -102,6 +102,11 @@ class Synthetic(Replies):
         self.observed={}
         self.separate_literals=False
         self.prompts=[]
+        self.explicit=False
+        self.record_end=False
+        self.interrupt=None
+        self.empty_record=False
+        self.ask_widths=[]
     def request(self,prompt,data,images):
         self.calls+=1
         if self.calls>14:
@@ -132,14 +137,23 @@ class Synthetic(Replies):
                          "".join("<Fallback><Inverter><Visible name='{0}'/></Inverter><Inspect name='D{1}'/></Fallback>".format(k,k[1:]) for k in SITES))
                 return dict(xml="<root BTCPP_format='4'><BehaviorTree ID='MainTree'><Sequence>"+xml+
                             "<Goto name='H'/><Submit/></Sequence></BehaviorTree></root>")
-            return dict(work=dict(sweep=list(SITES),finish="H",detail_if=self.spec.rule,on_owed="on_return",
-                   on_order="any_released"),action=dict(type="move",goal="S1"))
+            work=dict(sweep=list(SITES),finish="H",detail_if=self.spec.rule,on_owed="on_return",
+                      on_order="any_released")
+            if self.explicit:
+                work=dict(sweep=list(SITES),finish="H",detail_if=self.spec.rule,
+                          on_survey="group",after_survey=list(reversed(SITES)))
+            return dict(work=work,action=dict(type="move",goal="S1"))
         where=data["geometry"]["station"]
         if where=="H":
             return dict(action=dict(type="submit"),report=dict(outcome="accepted",records=data["records"]))
         targets=(data.get("question_photos") or data.get("pending_surveys") or data.get("pending_details")
                  or [dict(station=where,image_id=data["current_image_id"])])
         rows=[]
+        self.ask_widths.append(len(targets))
+        if len(targets)==4 and self.method=="flexed":
+            if (len(images)!=4 or data["view_history"][0]["image_id"] in control.shown_ids(data)
+                or [t["image_id"] for t in targets]!=control.shown_ids(data)):
+                raise ValueError("Four target pictures were not retained")
         for t in targets:
             key=t.get("station") or t["view"]
             if "field" in t and (t["field"]!=self.spec.name(key) or t["object_id"]!=key):
@@ -163,12 +177,20 @@ class Synthetic(Replies):
         ahead=[v for v in SITES if v not in self.done]
         checks=["D"+v[1:] for v in reversed(SITES) if self.done.get(v) and "D"+v[1:] not in self.done]
         result=dict(records=rows,action=dict(type="move",goal=(ahead+checks+["H"])[0]))
+        if self.record_end and not self.empty_record and not ahead and checks and where.startswith("S"):
+            self.empty_record=True
+            result["action"]=dict(type="record")
+            if self.interrupt=="revoke":
+                result["work"]=dict(sweep=list(SITES),finish="H",detail_if=self.spec.rule,after_survey="cancel")
+            if self.interrupt=="immediate":
+                result["action"]["immediate"]=True
         if not ahead+checks and self.spec.collective and self.method=="flexed":
             result["report"]=dict(outcome="accepted",include_verified=True,records=rows)
         return result
 
 
-def controller_trial(cfg,method,history,bits=(True,False,False,False),*,separate_literals=False):
+def controller_trial(cfg,method,history,bits=(True,False,False,False),*,separate_literals=False,
+                     explicit=False,record_end=False,interrupt=None):
     with TemporaryDirectory() as tmp:
         root=Path(tmp)
         opts=public_controls(cfg)
@@ -178,6 +200,9 @@ def controller_trial(cfg,method,history,bits=(True,False,False,False),*,separate
         robot=control.RowRobot(flight,dict(history,leg_span=opts["policy"]["leg_span"]),opts,root)
         actor=Synthetic(method,opts["inspection"],bits)
         actor.separate_literals=separate_literals
+        actor.explicit=explicit
+        actor.record_end=record_end
+        actor.interrupt=interrupt
         with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
             r,s=control.run(robot,cfg["instruction"],root,lambda *a,**k:None,cfg["deadline"],
                 model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=opts,started=monotonic())
@@ -203,7 +228,8 @@ def controller_trial(cfg,method,history,bits=(True,False,False,False),*,separate
                     assert released(cfg["transfer"]["family"],v)==bits[int(key[1:])-1]
             elif cfg["transfer"]["scene"]=="campus":
                 assert v is False
-        return dict(route=flight.route,calls=actor.calls,fields=len(all_keys),
+        return dict(route=flight.route,calls=actor.calls,fields=len(all_keys),widths=actor.ask_widths,
+                    follows=[e["proof"]["site"] for e in events if e["event"]=="survey-continuation" and e["executed"]],
                     advances=[k["site"] for k in events if k["event"] in ("advance","advance-followup")])
 
 
@@ -389,3 +415,111 @@ class Collective(TestCase):
                 self.assertTrue(all(v["terminal_credit_s"]==0 for v in result["estimates"]))
                 values.append([v["gain_s"] for v in result["estimates"]])
             self.assertEqual(*values)
+
+class SharedSurvey(TestCase):
+    def setUp(self):
+        from research.flexed_v8.intent import Intention
+        self.cfg=read("config/flexed_v8_cross_04.json")
+        self.schema=Inspection.load(self.cfg["transfer"])
+        self.policy=self.cfg["policy"]
+        self.work=dict(sweep=list(SITES),finish="H",detail_if=self.schema.rule,
+                       after_survey=list(reversed(SITES)),on_survey="group")
+        self.grant=Intention().update(SITES,dict(work=self.work),{},False,rule=self.schema.rule)
+
+    @staticmethod
+    def history(single):
+        from test_flexed_v8_short_row import mixed
+        h=mixed()
+        for row in h["ordered_fronts"]:
+            row.update(duration=[single]*6,credit=0.)
+        h["whole_surveys"]=[dict(group="mock%d"%i,valid=True,usable=True,seconds=10.) for i in range(4)]
+        return h
+
+    def test_no_answer_in_capability(self):
+        from dataclasses import replace
+        from scripts.flexed_v8_row import fixture
+        from research.flexed_v8.intent import Intention
+        lo=replace(self.schema,op="all_min")
+        self.assertEqual(self.schema.card(),lo.card())
+        self.assertEqual(self.schema.offer(),lo.offer())
+        self.assertNotEqual(self.schema.rule,lo.rule)
+        mismatch=Intention().update(SITES,dict(work=self.work),{},False,rule=lo.rule)
+        self.assertFalse(mismatch.order)
+        self.assertIsNone(fixture(self.cfg))
+        self.assertEqual(self.policy,COHORT["policy"])
+        self.assertFalse(self.grant.on_owed)
+        self.assertTrue(self.grant.on_survey)
+        self.assertEqual(self.grant.after_survey,tuple(reversed(SITES)))
+        revoke=dict(self.work,on_survey="cancel",after_survey="cancel")
+        now=self.grant.update(SITES,dict(work=revoke),{},False,rule=self.schema.rule)
+        self.assertFalse(now.on_survey or now.after_survey)
+
+    def test_use_explicit_continuation_only(self):
+        from dataclasses import replace
+        from research.flexed_v8.survey_completion import follow
+        book=Ledger(SITES,"e",schema=self.schema)
+        book.offer=SITES
+        for i,value in enumerate((2,4,4,1),1):
+            k="S%d"%i
+            data=field(self.schema,k,value,k)
+            book.accept(dict(records=[data]),{k:dict(key=k,epoch="e",received=i-.1,sha256="x")},i)
+        reply=dict(records=[data],action=dict(type="record"))
+        old=dict(S1=False,S2=False,S3=False)
+        def check(now=None,out=None,seen=("S4",),slots=10):
+            return follow(self.grant,now or self.grant,out or reply,book,old,"S4",seen,600,200,slots,self.policy)
+        self.assertEqual(check()["authorized"],["D3","D2"])
+        self.assertFalse(check(slots=3))
+        self.assertFalse(check(seen=("S3",)))
+        self.assertFalse(check(now=replace(self.grant,after_survey=())))
+        self.assertFalse(check(now=replace(self.grant,after_survey=SITES)))
+        for name in ("move","approach","observe","submit"):
+            self.assertFalse(check(out=dict(reply,action=dict(type=name))))
+        for action in (dict(type="record",immediate=True),dict(type="record",goal="S2")):
+            self.assertFalse(check(out=dict(reply,action=action)))
+        self.assertFalse(check(out=dict(reply,records=[])))
+        self.assertFalse(check(out=dict(reply,records=[dict(data,evidence_image_id="S2")])))
+        self.assertFalse(check(out=dict(reply,report=dict(outcome="incomplete"))))
+        book.conflict.add("S2")
+        self.assertFalse(check())
+
+    def test_full_packet_uses_four_real_images_no_implicit_deferral(self):
+        # Same motion plan, only the prior service distribution differs.
+        slow=controller_trial(self.cfg,"flexed",self.history(10.),(2,4,4,1),explicit=True,record_end=True)
+        quick=controller_trial(self.cfg,"flexed",self.history(3.),(2,4,4,1),explicit=True,record_end=True)
+        self.assertEqual(slow["widths"][:1],[4])
+        self.assertEqual(slow["calls"],4)
+        self.assertEqual(quick["widths"][:4],[1,1,1,1])
+        self.assertEqual(quick["calls"],7)
+        for case in (slow,quick):
+            self.assertEqual(case["follows"],["D3"])
+            self.assertEqual(case["route"],list(SITES)+["D3","D2","H"])
+            self.assertEqual(case["fields"],6)
+
+    def test_revocation_stays_in_effect_when_only_current_detail_remains(self):
+        for variation in ("revoke","immediate"):
+            result=controller_trial(self.cfg,"flexed",self.history(10.),(1,1,1,3),
+                                    explicit=True,record_end=True,interrupt=variation)
+            self.assertEqual(result["follows"],[])
+            # One extra normal turn at S4 must decide the next movement.
+            self.assertEqual(result["widths"],[4,1,1])
+            self.assertEqual(result["route"],list(SITES)+["D4","H"])
+
+    def test_no_merge_without_grant_support_or_budget(self):
+        from dataclasses import replace
+        from research.flexed_v8.survey_completion import whole
+        from research.flexed_v8.collective import possibilities
+        from research.flexed_v8.mobile import State,Costs
+        from test_flexed_v8_mobile import MAP
+        h=self.history(10.)
+        prices=Costs(dict(stations("warehouse",4),H=MAP["H"]),h)
+        state=State(SITES,{},"S1",0.,680,13,3,225,collective_tails=possibilities(SITES,{},"all_max"))
+        def check(s=state,grant=self.grant):
+            return whole(s,prices,self.policy,grant,"flexed")["selected"]
+        self.assertEqual(check(),"combine")
+        self.assertEqual(check(grant=replace(self.grant,on_survey=False,on_owed=True)),"single")
+        self.assertEqual(check(grant=replace(self.grant,after_survey=())),"single")
+        self.assertEqual(check(s=replace(state,remaining=380)),"single")
+        self.assertEqual(check(s=replace(state,sends=3)),"single")
+        self.assertEqual(check(s=replace(state,motion_left=20)),"single")
+        prices.prior["whole_surveys"][0].update(valid=False)
+        self.assertEqual(check(),"single")

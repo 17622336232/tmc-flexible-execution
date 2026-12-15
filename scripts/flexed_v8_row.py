@@ -205,9 +205,14 @@ def fixture(cfg):
         templates={("warehouse","shortage"):("box_count<3","asset_id"),
                    ("campus","fire_and_access"):("blocked=false","extinguisher_present")}
         if spec.collective:
-            if cfg["id"]!="row-cross03" or t["scene"]!="warehouse" or t["family"]!="shortage":
+            kinds={"row-cross03":("all_min",3),"row-cross04":("all_max",4)}
+            if (kinds.get(cfg["id"])!=(spec.op,spec.max_surveys)
+                    or t["scene"]!="warehouse" or t["family"]!="shortage"):
                 raise ValueError("Unregistered comparison platform")
-            templates[("warehouse","shortage")]=("all_min(box_count)","asset_id")
+            templates[("warehouse","shortage")]=(spec.op+"(box_count)","asset_id")
+        if (spec.max_surveys==4)!=("whole_clock_sha256" in cfg) or (
+                spec.max_surveys==4 and cfg["id"]!="row-cross04"):
+            raise ValueError("Missing or unauthorized clock extension")
         if (not re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]) or x is not None
                 or (spec.rule,spec.second)!=templates.get((t["scene"],t["family"]))
                 or set(cfg["order"])!={"srdrone","typefly","original","flexed"}
@@ -281,6 +286,14 @@ def registration(path,cfg):
                 or {v["site"] for v in frames.values() if v["valid"]}!=set(goals)):
             raise ValueError("Unverified measurement geometry")
         package.extend([policy,calibration/"registration.json",p,audit])
+        if "whole_clock_sha256" in cfg:
+            from scripts.flexed_v8_cross_photos import ROOT, support
+            clocks=ROOT/"clock-only.json"
+            if (digest(clocks)!=cfg["whole_clock_sha256"] or read(clocks)!=support()
+                    or any(r["group"]==cfg["id"] for r in read(clocks))):
+                raise ValueError("Unverified or in-sample service times")
+            package.extend([clocks,ROOT/"summary.json",ROOT/"registration.json",Path("scripts/flexed_v8_cross_photos.py")])
+            package.extend(sorted(ROOT.glob("*/digests.json")))
     return dict(config=cfg,files={str(p):digest(p) for p in package},
                 settings=simulator,goals=goals,
                 operation="CPU simulation only. Existing subscription. One reserved attempt per call.",
@@ -297,6 +310,11 @@ def controller_run(folder,reg,method):
     robot=folder/"private/robot"
     robot.mkdir(parents=True,exist_ok=False)
     history=read(cfg["history"])
+    if "whole_clock_sha256" in cfg:
+        support_path=BASE/"cross-reading-01/clock-only.json"
+        if digest(support_path)!=cfg["whole_clock_sha256"]:
+            raise ValueError("Changed completion-clock input")
+        history=dict(history,whole_surveys=read(support_path))
     if cfg["policy"].get("leg_span"):
         history={**history,"leg_span":cfg["policy"]["leg_span"]}
     outcome=dict(method=method)

@@ -43,6 +43,8 @@ class Intention:
     on_order: bool = False
     on_pair: bool = False
     on_pair_leg: bool = False
+    on_survey: bool = False
+    after_survey: Tuple[str,...] = ()
 
     def update(self,sites,reply,known,conflict,*,rule="cracked"):
         if conflict or not isinstance(reply,dict):
@@ -59,6 +61,11 @@ class Intention:
         # state alone. The model may explicitly revoke either prior commitment.
         local=work.get("on_record")
         final=work.get("on_finish")
+        follow=self.after_survey if order==self.order else ()
+        if "after_survey" in work:
+            raw=work["after_survey"]
+            follow=(tuple(raw) if isinstance(raw,list) and len(raw)==len(sites)
+                    and all(type(k) is str for k in raw) and set(raw)==set(sites) else ())
         return Intention(order,
              self.on_record if "on_record" not in work else local=="local_detail",
              self.on_finish if "on_finish" not in work else final=="return_verified",
@@ -69,7 +76,9 @@ class Intention:
              (self.on_pair_leg if "on_pair_leg" not in work else work["on_pair_leg"]=="released_leg")
              and work.get("on_order","any_released")=="any_released"
              and work.get("on_owed","on_return")=="on_return"
-             and work.get("on_pair","released_pair")=="released_pair")
+             and work.get("on_pair","released_pair")=="released_pair",
+             self.on_survey if "on_survey" not in work and order==self.order else work.get("on_survey")=="group",
+             follow)
 
 
 def local_grant(opt,intent):

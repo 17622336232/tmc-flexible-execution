@@ -9,7 +9,7 @@ from research.flexed_v8.referee import read
 from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 
 NAMES={"srdrone":"SRDrone","typefly":"TypeFly","original":"原版 GPT","flexed":"FlexED"}
-TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":"并列最少"}
+TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":"并列最少","row-cross04":"并列最多"}
 
 STYLE="""
 *{box-sizing:border-box}

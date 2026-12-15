@@ -79,7 +79,7 @@ def continuation(s,opt):
     return bound
 
 
-def shape(s,opt,widths,rest):
+def shape(s,opt,widths,rest,*,whole=False):
     """A single schedule pays for all flight, camera, service and recovery.
 
     A group of size 1 can issue immediately with the already available
@@ -88,7 +88,8 @@ def shape(s,opt,widths,rest):
     then move and collect a primary and a spare except at its last stop.
     """
     path=forward(s)
-    if (not rest or not widths or any(type(x) is not int or not 1<=x<=3 for x in widths)
+    maximum=4 if whole and tuple(widths)==(4,) and len(path)==4 else 3
+    if (not rest or not widths or any(type(x) is not int or not 1<=x<=maximum for x in widths)
             or sum(widths)!=len(path)):
         return dict(ok=False,why="invalid-partition")
     m,p,a,h,c=figures(opt)

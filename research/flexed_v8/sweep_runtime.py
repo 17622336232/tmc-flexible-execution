@@ -32,11 +32,11 @@ def earlier(loop,job):
                and matches(photo,loop.robot.flight.goals[k]) and sha256(photo["data"]).hexdigest()==photo["sha256"])
 
 
-def stable(loop,order):
+def stable(loop,order,*,whole=False):
     r=loop.robot
     return (r.fresh() and not loop.ledger.violations and not loop.ledger.conflict
             and r.scene["catalog"]["scene_conditions"].get("dynamic") is False
-            and loop.ledger.offer==order and r.intent.on_owed)
+            and loop.ledger.offer==order and (r.intent.on_survey if whole else r.intent.on_owed))
 
 
 def spare(loop,item):
@@ -84,7 +84,7 @@ class Booking:
             from .detail_route import authorized
             if not authorized(loop.robot.intent):
                 return False
-        return (not self.cancelled and stable(loop,self.start.order)
+        return (not self.cancelled and stable(loop,self.start.order,whole=self.proof.get("whole",False))
                 and (not loop.options.get("reserve_terminal_order") or not self.start.local_detail
                      or local_grant(loop.options,loop.robot.intent)))
 
@@ -230,7 +230,8 @@ class Booking:
             if loop.options.get("disable_sweep_deferral"):
                 self.abandon(loop,"no-deferral")
                 return None
-        if (not self.valid(loop) or not before.on_owed or reply.get("report") or
+        granted=before.on_survey if self.proof.get("whole") else before.on_owed
+        if (not self.valid(loop) or not granted or reply.get("report") or
                 action.get("immediate") is True or len(self.lost)>3 or
                 any(k in loop.ledger.facts for k in following)):
             self.abandon(loop,"changed-permission")
@@ -253,7 +254,7 @@ class Booking:
             # Explicit reinspection, a plan change and return instructions
             # are never converted into a reading of archived data.
             if action.get("type")=="record" and all(k in self.backup for k in self.lost):
-                queue_repairs(loop,[self.backup[k] for k in self.lost])
+                queue_repairs(loop,[self.backup[k] for k in self.lost],whole=self.proof.get("whole",False))
                 loop.held=self.current(loop)
                 return dict(ok=True,note="尚欠正面判读。请按实际备用照片逐项确认。",**r.snapshot())
             if action.get("type")=="record" and self.plain:
@@ -354,7 +355,8 @@ class Booking:
                 self.notice(loop,"late-rebooking")
 
 
-def queue_repairs(loop,items):
+def queue_repairs(loop,items,*,whole=False):
+    loop.whole_repair=whole
     r=loop.robot
     loop.front_repairs=list(items)
     loop.repair_grant=(r.intent,r.epoch,r.active())
@@ -363,7 +365,8 @@ def queue_repairs(loop,items):
 def authorized_repairs(loop):
     """A valid exposure may outlive permission to schedule its use."""
     r=loop.robot
-    if (loop.repair_grant==(r.intent,r.epoch,r.active()) and stable(loop,loop.ledger.offer)
+    if (loop.repair_grant==(r.intent,r.epoch,r.active()) and stable(loop,loop.ledger.offer,
+            whole=getattr(loop,"whole_repair",False))
             and all(v[0]["key"] in loop.ledger.offer and v[0]["key"] not in loop.ledger.facts
                     for v in loop.front_repairs)):
         return True
@@ -429,7 +432,8 @@ class VariableBooking(Booking):
         self.groups=tuple(tuple(g) for g in proof["packets"])
         from .sweep import forward
         if (tuple(x for g in self.groups for x in g)!=forward(state) or
-                not all(1<=len(g)<=3 for g in self.groups) or not loop.held or
+                (self.groups!=(forward(state),) or len(forward(state))!=4
+                 if proof.get("whole") else not all(1<=len(g)<=3 for g in self.groups)) or not loop.held or
                 proof["mode"]!="variable-fronts" or not proof["ok"]):
             raise ValueError("Mismatch between inspection scope and proposed groups")
         self.i=0
@@ -532,12 +536,14 @@ class VariableBooking(Booking):
         first=dict(data,current_image_id=photos[0]["image_id"],geometry=self.batch[0][1],
                    view_history=data["view_history"][:1-count])
         packet=bundle_block(first,photos,data["geometry"],loop.ledger.offer,
-                      [v.name for v in loop.ledger.outstanding],0.,data["view_history"][0])
+                      [v.name for v in loop.ledger.outstanding],0.,data["view_history"][0],
+                      full_width=bool(self.proof.get("whole")))
         if packet["view_history"]!=data["view_history"]:
             raise ValueError("One or more held observations changed")
         chosen=bound_pair_images(loop.robot,data,images,packet)
-        if (len(chosen)!=count+1 or any(sha256(v["data"]).hexdigest()!=m["sha256"]
-                                      for v,m in zip(chosen[1:],photos))):
+        offset=int(count<4)
+        if (len(chosen)!=count+offset or any(sha256(v["data"]).hexdigest()!=m["sha256"]
+                                      for v,m in zip(chosen[offset:],photos))):
             raise ValueError("Unverified survey attachment")
         loop.robot.log("paired-input",step=loop.step,fields=packet["pending_surveys"],
                        exposures=[m["exposure"] for m in photos])

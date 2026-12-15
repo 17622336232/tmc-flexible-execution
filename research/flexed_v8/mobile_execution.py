@@ -166,6 +166,7 @@ class RowRobot:
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
+                         on_survey=self.intent.on_survey,after_survey=self.intent.after_survey,
                          on_order=self.intent.on_order,many_order=self.many_order,on_pair=self.intent.on_pair,on_pair_leg=self.intent.on_pair_leg)
             self.presented.update((v["key"],v["received"],v["sha256"]) for v in shown.values())
             source=shown.get(data.get("current_image_id"))
@@ -189,6 +190,10 @@ class RowRobot:
 
 def unique_closeup(ledger,offer,facts,at,current_image,reply):
     """Consume a nominated conditional continuation only after its real release."""
+    # In the explicit interface a single remaining D is still a task
+    # obligation, but it never implies permission to replace a record turn.
+    if getattr(getattr(ledger,"schema",None),"max_surveys",3)==4:
+        return None
     if (not offer or ledger.offer!=offer or at not in offer or at in facts or
             ledger.conflict or ledger.violations or ledger.facts.get(at) is not True
             or not isinstance(reply.get("action"),dict) or reply["action"].get("type")!="record"
@@ -401,6 +406,16 @@ class Loop:
                     precheck+=trial["compute_s"]
                     self.robot.log("front-schedule-declined",step=self.step+1,decision=trial)
             from .sweep import applicable,propose
+            if (not choice and self.ledger.schema and self.ledger.schema.max_surveys==4
+                    and not self.protected and not self.sweep and not self.survey_tail
+                    and not self.front_repairs and not self.repair_front and not self.retained and not self.ids.debt):
+                from .survey_completion import whole
+                decision=whole(state,self.robot.costs,self.options,self.robot.intent,self.policy_method)
+                if decision["selected"]=="combine":
+                    choice=decision
+                else:
+                    precheck+=decision["compute_s"]
+                    self.robot.log("whole-declined",step=self.step+1,decision=decision)
             if not choice and not state.collective_tails and applicable(state,self.options):
                 trial=propose(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
                 if trial["selected"]=="combine":
@@ -1212,7 +1227,33 @@ class Loop:
                 action=dict(type="move",goal=selected)
                 goal=selected
                 reply={**reply,"action":action}
-        if (self.options.get("unique_closeup") and not early and at==self.robot.active()
+        if (not any((early,transit,survey_move,fb)) and self.robot.fresh()
+                and self.ledger.schema and self.ledger.schema.max_surveys==4
+                and self.robot.active()==at and prior.after_survey and action.get("type")=="record"):
+            from .survey_completion import follow
+            start=monotonic()
+            offer_next=follow(prior,self.robot.intent,reply,self.ledger,facts,at,shown_ids(data),
+                  self.robot.execution_deadline_monotonic-start,self.robot.motion_limit-self.robot.flight.motion,
+                  model.request_budget.limit-model.calls,self.options)
+            dt=monotonic()-start
+            permitted=bool(offer_next and dt<=self.options["compute_ms"]/1000
+                           and self.robot.single_leg(offer_next["site"]) and self.robot.fresh()
+                           and offer_next["seconds"]<self.robot.execution_deadline_monotonic-monotonic())
+            self.robot.log("survey-continuation",step=step,proof=offer_next,executed=permitted,compute_s=dt)
+            if permitted:
+                goal=offer_next["site"]
+                action=dict(type="move",goal=goal)
+                reply={**reply,"action":action}
+        explicit=getattr(getattr(self.ledger,"schema",None),"max_surveys",3)==4
+        ordinary_record=(action.get("type")=="record" and action.get("immediate",False) is False
+                         and not set(action)-{"type","immediate"} and reply.get("report") is None)
+        # An unsatisfied after_survey check cannot be retried through the
+        # older local shortcut. Only an independent standing local grant
+        # on an unambiguous record remains valid here.
+        local_ok=not explicit or (ordinary_record and prior.on_record and self.robot.intent.on_record
+                  and not prior.after_survey and not self.robot.intent.after_survey
+                  and not any((fb,transit,survey_move)) and prior==self.robot.intent)
+        if (self.options.get("unique_closeup") and not early and local_ok and at==self.robot.active()
                 and self.robot.fresh() and model.calls<model.request_budget.limit):
             k=unique_closeup(self.ledger,offer,facts,at,data["current_image_id"],reply)
             authorized=False
@@ -1227,6 +1268,7 @@ class Loop:
                 # actuator still checks admission and acquires a new exposure.
                 reply={**reply,"action":dict(type="move",goal=k)}
         if (self.options.get("standing_offer") and not early and self.robot.fresh()
+                and (not explicit or ordinary_record or action.get("type")=="move" and action.get("immediate",False) is False)
                 and release_finish(prior,self.robot.intent,reply,self.ledger,goal)):
             self.robot.log("standing-finish",step=step,trigger=action["type"])
             action=dict(type="move",goal="H")

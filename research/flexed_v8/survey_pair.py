@@ -55,7 +55,7 @@ image_id 各写一条 records，读不清的保留未决。不要读或写任何
 """
 
 
-def bundle_block(data,photos,geometry,order,remaining,elapsed,anchor):
+def bundle_block(data,photos,geometry,order,remaining,elapsed,anchor,*,full_width=False):
     """Construct the newly authorized group without mixing another active turn.
 
     Input represents the first picture. Carry only the original departure,
@@ -65,7 +65,10 @@ def bundle_block(data,photos,geometry,order,remaining,elapsed,anchor):
     scene=data["scene_conditions"]
     goals=scene["service_poses"]
     scope={k for k in goals if k.startswith("S")}
-    if (not 2<=len(photos)<=3 or set(order)!=scope or len(order)!=len(scope)
+    # An entire four-photo slot may replace the departure JPEG only
+    # when every attachment is an unresolved survey. Keep the origin's
+    # measured pose and its history entry for the return in either case.
+    if (not 2<=len(photos)<=(4 if full_width else 3) or set(order)!=scope or len(order)!=len(scope)
         or scene.get("dynamic") is not False or not scene.get("state_version")
         or not isfinite(elapsed) or elapsed<0 or data.get("pending_surveys")
         or data.get("pending_details") or data.get("pending_recheck")
@@ -75,6 +78,7 @@ def bundle_block(data,photos,geometry,order,remaining,elapsed,anchor):
     sites=[item["key"] for item in photos]
     ids=[p["image_id"] for p in photos]
     if (not set(sites)<=scope or not set(sites)<=set(remaining)
+        or len(photos)==4 and (len(set(sites))!=4 or set(sites)!=set(remaining))
         or len({anchor["image_id"],*ids})!=len(photos)+1
         or list(order[order.index(sites[0]):order.index(sites[0])+len(sites)])!=sites
         or any(row.get("object_id") in sites for row in data["records"])
@@ -103,6 +107,7 @@ def bundle_block(data,photos,geometry,order,remaining,elapsed,anchor):
     return dict(data,current_image_id=ids[-1],geometry=geometry,pending_surveys=fields,
                 execution_clock=dict(elapsed_seconds=clock["elapsed_seconds"]+elapsed,
                                      remaining_seconds=clock["remaining_seconds"]-elapsed),
-                view_history=(data["view_history"]+views[1:])[-80:],recent_images=[anchor]+views[:-1],
+                view_history=(data["view_history"]+views[1:])[-80:],
+                recent_images=([] if len(photos)==4 else [anchor])+views[:-1],
                 last_tool_feedback=dict(ok=True,station=sites[-1],position=photos[-1]["position"],
                         yaw=photos[-1]["yaw"],note="已按原计划取得所列正面，尚未判读。"))
