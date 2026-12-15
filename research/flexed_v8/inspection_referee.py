@@ -8,7 +8,16 @@ and the trigger are checked separately against the sealed contract here.
 def expected(config,devices):
     t=config["transfer"]
     fields={}
-    if t["family"]=="shortage":
+    if t["family"]=="cracks":
+        if t["condition"]!={"op":"eq","value":True} or t["condition"]["value"] is not True:
+            raise ValueError("Unverified equipment release")
+        for i,d in enumerate(devices,1):
+            if type(d.get("cracked")) is not bool:
+                raise ValueError("Unknown condition")
+            fields["S%d"%i]=d["cracked"]
+            if d["cracked"]:
+                fields["D%d"%i]=d["identity"]
+    elif t["family"]=="shortage":
         op=t.get("condition",{}).get("op","lt")
         if op not in ("lt","all_min","all_max"):
             raise ValueError("Missing reference for requested selection")
@@ -33,6 +42,8 @@ def expected(config,devices):
 
 
 def released(family,value):
+    if family=="cracks":
+        return value is True
     if family=="shortage":
         return type(value) is int and 0<=value<3
     if family=="fire_and_access":
@@ -64,6 +75,7 @@ def item(r,sites,family):
         return None
     fn,value=next(iter(f.items()))
     name,kind={
+        "cracks":{"S":("cracked",bool),"D":("asset_id",str)},
         "shortage":{"S":("box_count",int),"D":("asset_id",str)},
         "fire_and_access":{"S":("blocked",bool),"D":("extinguisher_present",bool)}
     }[family][k[0]]

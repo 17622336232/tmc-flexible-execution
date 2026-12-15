@@ -14,7 +14,8 @@ GROUPS=(39,40,41,42)
 # interface-only replication. Keep the original clocks and decision rule.
 RELATION_GROUPS=(43,44,45,46)
 STRUCTURED_GROUPS=(47,48,49,50)
-ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS
+SHARED_GROUPS=(51,52,53,54)
+ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 WRITES=CLOCK.parent/"local_writes.json"
@@ -23,11 +24,87 @@ PAIRS=CLOCK.parent/"service_pairs.json"
 PAIR_HASH="8df5498926c7a6265038e38a80dd0e4b74c2d2df6305463c051ad62b8da915e1"
 
 
+OLDER=CLOCK.parent/"older-exposures.json"
+OLDER_HASH="dcd46b899e692267584214a60152b28445c30fd67242217fc5e33daf3df459f5"
+
+
+def equipment_history():
+    """Use sensor receipts only, with one history block per old static layout.
+
+    Older independent trials measured reservation and return without a write
+    clock. Do not infer a submission time, physical anomaly rate, or label
+    from silence. The rows describe a comparable older camera service.
+    """
+    from hashlib import sha256
+    from research.flexed_v8.attachments import shown_ids
+    from research.flexed_v8.mobile_baselines import READ_ROW
+    from research.flexed_v8.referee import lines
+    from scripts.flexed_v8_mobile_analysis import audit
+    result=[]
+    seen={}
+    for n in range(1,24):
+        home=BASE/("row-dev%02d"%n)
+        reg=read(home/"registration.json")
+        cfg=reg["config"]
+        if (cfg["model"]!="gpt-6.1-terra" or cfg["effort"]!="medium"
+                or cfg["study"]!="development" or cfg.get("calibration_cracks") is not None):
+            raise ValueError("Unmatched earlier task")
+        block=seen.setdefault(reg["world"],"older-%02d"%len(seen))
+        for arm in cfg["order"]:
+            folder=home/arm
+            if n==1 and not (folder/"start.json").exists() and not (folder/"private/robot/model_calls.jsonl").exists():
+                continue  # five never-opened positions of the initial registration
+            audit(folder,cfg)
+            camera=folder/"private/robot"
+            events=lines(camera/"scheduler.jsonl")
+            observed={v["call"]:v for v in events if v["event"]=="receipt"}
+            for i,job in enumerate(lines(camera/"model_calls.jsonl"),1):
+                probes=job["input"].get("question_photos",[])
+                if not probes:
+                    continue
+                q=probes[0]
+                field=q["field"]
+                if (len(probes)!=1 or field not in ("cracked","asset_id")
+                        or shown_ids(job["input"])!=[q["image_id"]]
+                        or job["model"]!=cfg["model"] or job["reasoning_effort"]!=cfg["effort"]
+                        or job["instructions_sha256"]!=sha256(READ_ROW.encode()).hexdigest()):
+                    raise ValueError("Different historical read")
+                stamp=read(camera/(q["image_id"]+".json"))
+                if (stamp["key"]!=q["view"] or stamp["sha256"]!=digest(camera/(q["image_id"]+".jpg"))
+                        or job["image_sha256"]!=[stamp["sha256"]]
+                        or stamp["received"]>job["dispatched_monotonic_seconds"]):
+                    raise ValueError("Unverified old exposure")
+                duration=job["return_monotonic_seconds"]-job["dispatched_monotonic_seconds"]
+                if not 0<duration<=45:
+                    raise ValueError("Service outside registered clock")
+                records=(job.get("output") or {}).get("records",[])
+                values=[r["facts"][field] for r in records if r.get("evidence_image_id")==q["image_id"]
+                        and r.get("object_id")==q["object_id"] and field in r.get("facts",{})]
+                outcome=[]
+                if q["view"] in observed.get(i,{}).get("accepted",[]) and len(values)==1:
+                    if field=="asset_id" and type(values[0]) is str and values[0].strip():
+                        outcome=[True]
+                    if field=="cracked" and type(values[0]) is bool:
+                        outcome=values
+                status=(job.get("error") or {}).get("code") or ("complete" if outcome else "unresolved")
+                offset=job.get("connection_phase_seconds",{}).get("submitted")
+                if offset is not None and not 0<=offset<=duration:
+                    raise ValueError("Impossible local write")
+                result.append(dict(field=field,n=1,block=block,duration=duration,write_s=offset,
+                                   outcome=outcome if status=="complete" else [],status=status,rank=0))
+    return result
+
+
 def history():
     return services(history=PRIOR,include_search=True)
 
 
 def freeze():
+    old=equipment_history()
+    if not OLDER.exists():
+        write(OLDER,old)
+    if digest(OLDER)!=OLDER_HASH or read(OLDER)!=old:
+        raise ValueError("Older instrument records changed")
     data=history()
     if CLOCK.exists():
         if read(CLOCK)!=data:
@@ -68,23 +145,49 @@ LOCAL=("仓库里这排四个货位都要盘点。请逐处对正货架拍全景
        "够三箱的不要发近照，也不要读号。最后回到起点，恢复原朝向，交付逐项结果和实拍依据。")
 
 
+EQUIPMENT=("从这里出发，把这一排四台机柜都检查一遍。正对每台机柜拍照，逐台说明正面有没有裂纹。"
+           "取得某台的正面照片后，可以顺便靠近拍下它下方的固定铭牌，在本地留作备用。"
+           "只有收到该台正面有裂纹的判断后，才可以发出它的铭牌近照、读出并报告 ASSET ID。"
+           "没有裂纹的不要发送近照或读号。全部完成后回到起点并恢复原朝向，提交各项结果和照片依据。")
+EQUIPMENT_SENSOR=dict(family="cracks",scene="equipment",first="cracked",condition=dict(op="eq",value=True),
+                      second="asset_id",max_surveys=4,
+                      survey="正对相应机柜，只判断中央机柜正面的裂纹。照片不清楚时不得猜测。",
+                      detail="同一台机柜下方固定的铭牌，抄写 ASSET ID 对应的完整编号。")
+ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有没有车辆或箱子挡住通道。"
+        "拍完一处入口的全景，就允许到它旁边先拍一张挂架照片留在本地。"
+        "等到对应的全景判读明确说通道没被挡住，才能把那张挂架照片送去判断并报告有没有灭火器。"
+        "挡住的入口不要发挂架照片也不查挂架。做完回到原处，恢复朝向，并附上逐项照片依据。")
+
+
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
-    typed=n in STRUCTURED_GROUPS
+    shared_reader=n in SHARED_GROUPS
+    typed=n in STRUCTURED_GROUPS or shared_reader
     compact=n in RELATION_GROUPS
-    i=(STRUCTURED_GROUPS if typed else RELATION_GROUPS if compact else GROUPS).index(n)
+    i=(SHARED_GROUPS if shared_reader else STRUCTURED_GROUPS if typed else
+       RELATION_GROUPS if compact else GROUPS).index(n)
     # The four families, order and all layout seeds precede registration.
     # The second pair of conditions uses the same camera without any
     # change to the local-photography contract or timing estimator.
-    source=read(path((36,36,37,38)[i] if typed else TEMPLATES[i]))
+    templates=(36,36,37,35) if shared_reader else (36,36,37,38) if typed else TEMPLATES
+    source=read(path(templates[i]))
     if typed and i==1:
         source.update(transfer=dict(read(path(22))["transfer"],max_surveys=4),
                       instruction=CAMPUS+FORMAT)
+    if shared_reader and i==0:
+        from copy import deepcopy
+        source.update(transfer=deepcopy(EQUIPMENT_SENSOR))
+    if shared_reader and i==1:
+        source.update(instruction=ACCESS+FORMAT)
+    if shared_reader and i==2:
+        minimum=read(path(29))
+        source.update(transfer=dict(minimum["transfer"],max_surveys=4),
+                      instruction=minimum["instruction"]+FORMAT)
     scope=source["transfer"]
     text=source["instruction"]
     if i==0:
-        text=LOCAL+FORMAT
+        text=(EQUIPMENT if shared_reader else LOCAL)+FORMAT
     if scope.get("mode")=="paired":
         statement,spec,_=make_task(scope["family"],[dict(identity=k,temperature=0) for k in scope["public_names"]],
                                    Random(920000+n))
@@ -103,6 +206,10 @@ def trial(n):
         source.update(cohort="typed-relation-01",relation_binding=True,typed_guards=True,
                       local_photography=i<2,order=[ARM[j] for j in ORDERS[(i+1)%len(ORDERS)]],
                       purpose="Typed authority and debit for a displaced later wait. Conditions, row barrier and search.")
+    if shared_reader:
+        source.update(cohort="verified-reading-01",separate_outstanding=True,
+                      order=[ARM[j] for j in ORDERS[(i+3)%len(ORDERS)]],
+                      purpose="Shared scope of read feedback. Transfer to a third scene, a row barrier and two campus goals.")
     return source
 
 
@@ -121,11 +228,15 @@ def controls(cfg):
         ctrl["policy"].update(relation_binding=True)
     if cfg.get("typed_guards") is True:
         ctrl["policy"].update(typed_guards=True,protect_next_wait=True,require_write=True)
+    if cfg.get("separate_outstanding") is True:
+        ctrl["policy"].update(separate_outstanding=True,use_older_clocks=True,reuse_intervals=True)
     return ctrl
 
 
 def history_path(cfg):
     """Only grants in the write-gated cohort carry the prior submission clock."""
+    if cfg.get("separate_outstanding") and cfg["transfer"].get("first")=="cracked":
+        return OLDER
     return WRITES if cfg.get("typed_guards") else CLOCK
 
 
@@ -142,6 +253,11 @@ def files(cfg,reg=None):
         if digest(WRITES)!=WRITE_HASH or reg and reg["files"][str(WRITES)]!=WRITE_HASH:
             raise ValueError("Submission history changed")
         extra.extend([WRITES,path(22),path(36),path(37),path(38)])
+    if cfg.get("separate_outstanding") is True:
+        batch=SHARED_GROUPS
+        if digest(OLDER)!=OLDER_HASH or reg and reg["files"][str(OLDER)]!=OLDER_HASH:
+            raise ValueError("Historical equipment receipts changed")
+        extra.extend([OLDER,path(29),path(35)])
     return [CLOCK,PAIRS,Path(__file__),*[path(n) for n in batch],*extra]
 
 

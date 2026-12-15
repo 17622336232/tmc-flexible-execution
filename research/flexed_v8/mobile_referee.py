@@ -36,7 +36,7 @@ def geometry(ep,robot,*,transfer=None):
                 agreement=float((np.abs(rgb.astype(float)-np.asarray(pic.convert("RGB"),dtype=float)).max(2)<=18).mean())
             frame=dict(agreement=agreement,sha256=digest(photo),valid=False,site=key)
             if re.fullmatch("[SD][1-6]",key):
-                if transfer:
+                if transfer and transfer["scene"]!="equipment":
                     valid,areas=visibility(registry,mask,key,truth["devices"][int(key[1:])-1],transfer["scene"],
                                            survey=(transfer.get("mode")=="survey" or
                                                    transfer.get("mode")=="paired" and key.startswith("S")))
@@ -204,7 +204,7 @@ def score(folder,cfg):
         required=expected(cfg,devices)
         parse=lambda row,sites:typed_item(row,sites,family)
         is_release=lambda value:released(family,value)
-        second={"shortage":"asset_id","fire_and_access":"extinguisher_present"}[family]
+        second={"shortage":"asset_id","cracks":"asset_id","fire_and_access":"extinguisher_present"}[family]
     else:
         parse=single_record
         is_release=lambda value:value is True

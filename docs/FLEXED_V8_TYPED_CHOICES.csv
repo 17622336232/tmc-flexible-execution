@@ -1,0 +1,9 @@
+group,step,when,age_origin,lag_s,from_site,legal_instrument,joint_feasible,priced,history_layouts,decision,cause,cost_ms,dispatched,task_pass,prior_defer,applied_defer,expected_gain_s,risk_delta,movement_after_write_s,lead_at_departure_s,destination,class_at_issue,used,strict_use,shutter_before_reply,capture_lead_s,reading_lag_s
+row-cross47,2,pending,local-write,0.00053,S1,P P+G G G-defer,P P+G G G-defer,P G G-defer,6,P,paired-bound,14.749069,True,True,False,False,0.420761,0.0,0.016756,3.040844,D1,optional,True,True,False,-0.274962,0.281884
+row-cross47,3,pending,local-write,0.001183,D1,G,G,G,7,G,paired-bound,4.856295,True,True,False,False,2.265132,0.0,0.008735,3.089487,S2,known,True,True,False,-1.470284,1.475113
+row-cross47,4,pending,local-write,0.004817,S2,P P+G G G-defer,P P+G G G-defer,P G G-defer,6,P,paired-bound,9.281733,True,True,False,False,0.513092,0.0,0.015197,3.400975,D2,optional,True,True,True,0.192046,0.005444
+row-cross47,4,after-shutter,local-write,3.224409,D2,G,G,G,6,W,preserve,2.241374,False,True,False,False,,,,,,,False,False,,,
+row-cross47,5,pending,local-write,0.003167,D2,G,G,G,7,G,paired-bound,2.81157,True,True,False,False,2.544295,0.0,0.007559,3.200688,S3,known,True,True,False,-1.030467,1.034531
+row-cross47,6,pending,local-write,0.000735,S3,P P+G G G-defer,P P+G G G-defer,P G G-defer,6,G-defer,paired-bound,5.552243,True,True,False,True,2.316062,0.0,0.007624,3.43114,S4,reordered,True,True,False,-0.728294,0.733505
+row-cross47,7,pending,local-write,0.003826,S4,P-defer,P-defer,P-defer,6,P-defer,paired-bound,1.352614,True,True,True,True,0.818366,0.0,0.006022,2.875195,D4,optional,False,False,,,
+row-cross48,2,pending,local-write,0.000642,S1,P P+G G G-defer,P P+G G G-defer,P G G-defer,8,G,paired-bound,9.099674,True,True,False,False,1.4923,0.0,0.011029,3.161626,S2,reordered,False,False,,,

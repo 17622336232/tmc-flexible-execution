@@ -25,7 +25,7 @@ from research.flexed_v8.mobile import distance
 from research.flexed_v8.referee import read,lines
 from research.flexed_v8.schedule import metrics
 from scripts.flexed_v8_material_control import MODES
-from scripts.flexed_v8_material_protocol import CLOCK,PAIRS,GROUPS,trial,files,controls,STRUCTURED_GROUPS,history_path
+from scripts.flexed_v8_material_protocol import CLOCK,PAIRS,GROUPS,trial,files,controls,STRUCTURED_GROUPS,history_path,SHARED_GROUPS
 from scripts.flexed_v8_diagnostics import write
 
 
@@ -49,7 +49,8 @@ class BodyClock:
 
     def move(self,k,*,single=False):
         t=self.now
-        duration=distance(self.goals[self.active],self.goals[k])+(2. if k=="H" else 1.2)
+        duration=(self.action_clock("move",self.active,k) if hasattr(self,"action_clock")
+                  else distance(self.goals[self.active],self.goals[k])+(2. if k=="H" else 1.2))
         self.active=k
         self.motion+=duration
         self.now+=duration
@@ -57,7 +58,7 @@ class BodyClock:
 
     def photograph(self):
         t=self.now
-        self.now+=.27
+        self.now+=self.action_clock("photo",self.active,self.active) if hasattr(self,"action_clock") else .27
         key="frame"+str(len(self.frames))
         self.spans.append((t,self.now,"photo",self.active))
         data=self.pixels(self.active) if hasattr(self,"pixels") else key.encode("ascii")
@@ -84,7 +85,7 @@ class Delivery:
         start=env.now
         signal.on_reservation(start,lambda:marks.get("written"))
         self.end=model.slot()
-        delay=env.upload
+        delay=model.write_elapsed() if hasattr(model,"write_elapsed") else env.upload
         if signal.is_set():
             raise ValueError("Service opened motion while still connecting")
         if delay is None:
@@ -158,6 +159,8 @@ class Answers:
                     ids[to],ids[at]=ids[at],ids[to]
                 return dict(reading=dict(asset_id=ids[i],possible=self._answers[i],
                             **({} if spec.single_target else dict(blocked=not self._answers[i]))))
+            if spec.first=="cracked":
+                return {spec.first:self._answers[i]}
             if spec.first=="blocked":
                 return {spec.first:not self._answers[i]}
             if spec.collective:
@@ -217,11 +220,13 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2):
     setup=controls(cfg)
     if recording is not None:
         setup["policy"].update(typed_guards=True)
+        if getattr(recording,"measured",False):
+            setup["policy"].update(require_write=True)
     # Hold the submitted question widths fixed in *every* control to
     # isolate physical scheduling. The online comparisons allow grouping.
     setup["policy"].update(disable_grouping=True,**MODES[mode])
     if extras:
-        if set(extras)-{"protect_next_wait","observed_rate"}:
+        if set(extras)-{"protect_next_wait","observed_rate","separate_outstanding"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
     with TemporaryDirectory() as tmp,ExitStack() as stack:
@@ -259,8 +264,10 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2):
         log=lines(root/"scheduler.jsonl")
         actions=[v for v in log if v["event"]=="advance"]
         if setup["policy"].get("require_write"):
+            def write_clock(a):
+                return (model.submissions[a["step"]] if hasattr(model,"submissions") else upload)
             if any(not a["sent"]<=a["local_write"]<=a["t"] or
-                   abs(a["local_write"]-a["sent"]-upload)>1e-6 for a in actions):
+                   abs(a["local_write"]-a["sent"]-write_clock(a))>1e-6 for a in actions):
                 raise ValueError("Advance lacked a written job")
         quotes=[v for v in log if v.get("stage") in ("pending","after-shutter")]
         times=[v["compute_s"] for v in log if "compute_s" in v]
@@ -378,8 +385,11 @@ if __name__=="__main__":
     parser.add_argument("--read",type=Path)
     parser.add_argument("--publish",type=Path,help="Exclusive aggregate table output")
     parser.add_argument("--pricing",action="store_true",help="Review pricing grids, --build for a fresh copy")
-    parser.add_argument("--typed",action="store_true",help="Four typed tasks with a separate local submission clock")
+    family=parser.add_mutually_exclusive_group()
+    family.add_argument("--typed",action="store_true",help="Four typed tasks with a separate local submission clock")
+    family.add_argument("--shared",action="store_true",help="Shared read coverage and third physical scene")
     args=parser.parse_args()
+    selected=SHARED_GROUPS if args.shared else STRUCTURED_GROUPS if args.typed else GROUPS
     if args.pricing:
         if args.read or args.publish:
             parser.error("Only --build applies to --pricing")
@@ -388,11 +398,11 @@ if __name__=="__main__":
     if bool(args.read)==bool(args.build):
         parser.error("Select --build or --read")
     if args.build:
-        rows=list(evaluate(groups=STRUCTURED_GROUPS if args.typed else GROUPS))
+        rows=list(evaluate(groups=selected))
         write(args.build,rows)
     else:
         rows=read(args.read)
     if args.publish:
         from scripts.flexed_v8_cohort_report import save_table
-        save_table(args.publish,list(aggregates(rows,STRUCTURED_GROUPS if args.typed else GROUPS)))
+        save_table(args.publish,list(aggregates(rows,selected)))
     summary(rows)

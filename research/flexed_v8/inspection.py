@@ -12,7 +12,7 @@ import operator
 
 COLLECTIVE={"all_min":min,"all_max":max}
 OPS={"lt":("<",operator.lt),"gt":(">",operator.gt),"eq":("=",operator.eq)}
-KINDS={"box_count":int,"blocked":bool,"asset_id":str,"extinguisher_present":bool}
+KINDS={"cracked":bool,"box_count":int,"blocked":bool,"asset_id":str,"extinguisher_present":bool}
 
 
 @dataclass(frozen=True)
@@ -187,6 +187,7 @@ on_finish 为 return_verified 表示证据已齐且选择回 H 或仅记录最�
 def stations(scene,count):
     """Published camera poses from the platform layout, independent of the seed."""
     pitch,s,d={
+        "equipment":(2.,(0.,-.42,1.2),(0.,.55,1.05)),
         "warehouse":(2.,(0.,-.52,1.03),(0.,.55,1.59)),
         "campus":(2.4,(0.,-2.30,1.21),(-.77,-.36,1.0))
     }[scene]

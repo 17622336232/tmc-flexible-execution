@@ -17,7 +17,8 @@ from research.flexed_v8.mobile_baselines import read_instruction
 from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_material_ablation import run
 from scripts.flexed_v8_material_control import MODES
-from scripts.flexed_v8_material_protocol import CLOCK,RELATION_GROUPS,controls,trial,files,ARM,BASE
+from scripts.flexed_v8_material_protocol import (CLOCK,WRITES,WRITE_HASH,RELATION_GROUPS,STRUCTURED_GROUPS,
+                                                SHARED_GROUPS,history_path,controls,trial,files,ARM,BASE)
 
 
 class Unsupported(Exception):
@@ -62,8 +63,65 @@ def pixels(root,job,view):
     return data
 
 
+class Measured:
+    """Clock for a single layout, isolated from the decision estimates.
+
+    Include every *completed* observed movement between this pair of
+    stations on this layout. A compound home or via leg is indivisible.
+    A photograph can fill the private buffer only with its actual bytes.
+    Poses at different stations cannot be interchanged. The video-only
+    pool can never answer a question or create a release.
+    """
+    def __init__(self,cfg):
+        from collections import defaultdict
+        from statistics import median
+        from scripts.flexed_v8_mobile_analysis import clock_data
+        observed=defaultdict(list)
+        self.frames={}
+        self.missing=None
+        for arm in ARM:
+            root,_=verified_run(cfg,arm)
+            flight=root.parent/"flight"
+            if any(e["event"]=="move_failure" for e in lines(flight/"flight.jsonl")):
+                continue
+            spans=clock_data(root.parent.parent)[1]
+            prior="H"
+            duration=0.
+            for a,b,kind,k in spans:
+                if kind=="move":
+                    duration+=b-a
+                    if k.startswith(("via-","home-leg-")):
+                        continue
+                    observed["move",prior,k].append(duration)
+                    prior=k
+                    duration=0.
+                elif prior==k and not duration:
+                    observed["photo",k,k].append(b-a)
+                else:
+                    raise ValueError("Unbound stop")
+            used={(k,a) for a,b,kind,k in spans if kind=="photo"}
+            for p in sorted(flight.glob("onboard_*.json")):
+                meta=read(p)
+                k=meta["key"]
+                if (k,meta["camera_begin"]) not in used:
+                    continue
+                jpeg=p.with_suffix(".jpg")
+                if digest(jpeg)!=meta["sha256"]:
+                    raise ValueError("Changed photograph")
+                self.frames.setdefault(k,jpeg)
+        self.costs={k:median(v) for k,v in observed.items()}
+
+    def __call__(self,kind,src,dst):
+        if (kind,src,dst) not in self.costs:
+            self.missing="unobserved-leg"
+            raise Unsupported(self.missing)
+        return self.costs[kind,src,dst]
+
+
 class Recording:
-    def __init__(self,n,donor):
+    def __init__(self,n,donor,clock=None):
+        self.clock=clock
+        self.measured=clock is not None
         self.cfg=cfg=trial(n)
         self.schema=controls(cfg)["inspection"]
         source,ordinary=verified_run(cfg,"flexed")
@@ -75,6 +133,11 @@ class Recording:
         receipts={r["call"]:r for r in lines(root/"scheduler.jsonl") if r["event"]=="receipt"}
         self.material={}
         self.sensors={}
+        self.submit={}
+        self.observed={}
+        self.messages={}
+        self.setup={}
+        self.overhead=sum(self.start.get("preparation_seconds",{}).values())
         for i,job in enumerate(calls,1):
             q=job["input"].get("question_photos")
             if not q:
@@ -94,6 +157,14 @@ class Recording:
                 raise Unsupported("incompatible-or-unresolved")
             self.material[key]=pixels(root,job,key)
             self.sensors[key]=(seconds(job),records[0])
+            self.setup[key]=sum(job.get("preparation_seconds",{}).values())
+            self.overhead+=self.setup[key]
+            self.messages[key]=job["output"]
+            at=job.get("connection_phase_seconds",{}).get("submitted")
+            if self.measured and (at is None or not 0<=at<=seconds(job)):
+                raise Unsupported("unobserved-write")
+            self.submit[key]=at
+            self.observed[key]={v["object_id"]:v["facts"] for v in job["input"].get("records",())}
         if not self.material:
             raise Unsupported("no-dedicated-sensors")
 
@@ -107,6 +178,9 @@ class Playback:
         self.env=body
         self._tape=tape
         self.env.pixels=self.pixels
+        if tape.measured:
+            self.env.action_clock=tape.clock
+        self.submissions={}
         self.calls=0
         self.request_budget=SimpleNamespace(limit=14)
         self.wall_seconds=0.
@@ -119,8 +193,16 @@ class Playback:
         if k=="H":
             return self._tape.first
         if k not in self._tape.material:
+            if self._tape.measured and k in self._tape.clock.frames:
+                # Local-only. slot() and request() still refuse any
+                # unmatched service, including a locally retained view.
+                return self._tape.clock.frames[k].read_bytes()
             raise Unsupported("absent-photo")
         return self._tape.material[k]
+
+    def write_elapsed(self):
+        self.submissions[self.calls]=self._tape.submit[self.held]
+        return self.submissions[self.calls]
 
     def slot(self,k=None):
         k=k or self.env.active
@@ -161,15 +243,23 @@ class Playback:
                 or read(self.env.root/(pic+".json"))["received"]>at
                 or q[0]["field"]!=self._tape.schema.name(key)):
             raise ValueError("Unbound historical inference")
+        if self._tape.measured:
+            known={v["object_id"]:v["facts"] for v in data.get("records",())}
+            if known!=self._tape.observed[key]:
+                raise Unsupported("different-observed-fields")
         self.used.add(key)
         self.asked.append((key,pic))
         # Rename only the exposure handle of the virtual flight. Preserve
         # the original pixels, requested field, object and reported facts.
         row=deepcopy(self._tape.sensors[key][1])
         row["evidence_image_id"]=pic
+        if self._tape.measured:
+            return dict(deepcopy(self._tape.messages[key]),records=[row])
         return dict(records=[row])
 
     def required(self,delivered,submitted):
+        if self._tape.measured and [k for k,_ in self.asked]!=list(self._tape.sensors):
+            raise Unsupported("changed-service-order")
         if set(delivered)!=set(self._tape.sensors):
             raise Unsupported("different-final-fields")
         if any(r["facts"]!=self._tape.sensors[r["object_id"]][1]["facts"] for r in submitted):
@@ -177,33 +267,111 @@ class Playback:
         return set(delivered)
 
 
-def audit(n):
+def join_receipts(n,donor):
+    """Try the exact prefix that handed back before a camera reminder.
+
+    Continue with surveyed donor calls only if attachment, field, issued
+    query, accepted prefix facts and observed order are compatible. A
+    missing donor is a support gap, never a zero or a fast success.
+    """
     cfg=trial(n)
-    history=dict(read(cfg["history"]),two_views=read(CLOCK))
+    clock=Measured(cfg)
+    own=Recording(n,"flexed",clock)
+    tape=Recording(n,donor,clock)
+    lead=list(own.sensors)
+    if (not lead or lead!=list(tape.sensors)[:len(lead)] or
+            not any("incomplete" in v for v in own.messages.values())):
+        raise Unsupported("no-compatible-status-prefix")
+    for key in lead:
+        if (own.observed[key]!=tape.observed[key] or
+                own.sensors[key][1]["facts"]!=tape.sensors[key][1]["facts"]):
+            raise Unsupported("different-observed-fields")
+        tape.overhead+=own.setup[key]-tape.setup[key]
+        for name in ("material","sensors","submit","messages","setup"):
+            getattr(tape,name)[key]=getattr(own,name)[key]
+    observations=[]
+    history=dict(read(cfg["history"]),two_views=read(WRITES))
+    for kind,flags in (("as-run",{}),("scoped",dict(separate_outstanding=True))):
+        clock.missing=None
+        try:
+            result=run(n,(),0.,"full",history,recording=tape,extras=flags)
+            observations.append(dict(result,interface=kind,status="conditional"))
+        except Unsupported as e:
+            observations.append(dict(interface=kind,status=clock.missing or str(e)))
+    return observations
+
+
+def paired_execution(n,history,tape,mode):
+    """One-factor intervention at the time the live policy would depart.
+
+    "hold-P" declines only actual P decisions. "no-P" removes P before
+    ranking and can pick a different move. Never conflate the two.
+    """
+    from unittest.mock import patch
+    from research.flexed_v8 import material_execution as executor
+    incumbent=executor.select
+    veto=[]
+    def choose(*args,**kwargs):
+        choice=incumbent(*args,**kwargs)
+        if mode in ("hold-P","hold-G") and choice["selected"][0]==mode[-1]:
+            veto.append(choice["selected"])
+            # The real code takes no action, and keeps the existing
+            # deferral status. All subsequent inputs are still checked.
+            return dict(choice,selected="W",delayed=args[2],why="control-hold")
+        return choice
+    with patch.object(executor,"select",choose):
+        settings={"protect_next_wait":mode!="no-protection","observed_rate":mode=="local-rate"}
+        result=run(n,(),0.,mode if mode in MODES else "full",history,recording=tape,extras=settings)
+    return dict(result,holds=len(veto))
+
+
+def audit(n,*,measured=False):
+    cfg=trial(n)
+    if n in STRUCTURED_GROUPS+SHARED_GROUPS and not measured:
+        raise ValueError("Write-gated controller requires a written clock")
+    clock=Measured(cfg) if measured else None
+    if measured and digest(WRITES)!=WRITE_HASH:
+        raise ValueError("Changed degree of support")
+    source=history_path(cfg) if n in SHARED_GROUPS else WRITES if measured else CLOCK
+    history=dict(read(cfg["history"]),two_views=read(source))
     rows=[]
     for donor in ARM:
         try:
-            tape=Recording(n,donor)
+            tape=Recording(n,donor,clock)
         except Unsupported as error:
             rows.append(dict(group=n,source=donor,status=str(error)))
             continue
-        for mode in (*MODES,"protected","local-rate"):
+        variants=((*MODES,"hold-P","hold-G","no-protection","local-rate") if measured else
+                  (*MODES,"protected","local-rate"))
+        for mode in variants:
             extra=mode in ("protected","local-rate")
+            if measured:
+                clock.missing=None
             try:
-                result=run(n,(),0.,"full" if extra else mode,history,recording=tape,extras=dict(
-                           protect_next_wait=extra,observed_rate=mode=="local-rate"))
+                if measured:
+                    result=paired_execution(n,history,tape,mode)
+                else:
+                    result=run(n,(),0.,"full" if extra else mode,history,recording=tape,extras=dict(
+                               protect_next_wait=extra,observed_rate=mode=="local-rate"))
+                if measured:
+                    if clock.missing:
+                        raise Unsupported(clock.missing)
+                    result.update(preparation=round(tape.overhead,6),clock="measured",
+                                  before_processing=round(tape.overhead+result["elapsed"],6))
                 rows.append(dict(result,group=n,source=donor,mode=mode,status="conditional"))
             except Unsupported as error:
-                rows.append(dict(group=n,source=donor,mode=mode,status=str(error)))
+                reason=(clock.missing if measured and clock.missing else str(error))
+                rows.append(dict(group=n,source=donor,mode=mode,status=reason))
     return rows
 
 
 if __name__=="__main__":
     ap=ArgumentParser()
-    ap.add_argument("group",type=int,choices=RELATION_GROUPS)
+    ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS)
+    ap.add_argument("--measured",action="store_true")
     ap.add_argument("file",type=Path)
     args=ap.parse_args()
-    results=audit(args.group)
+    results=audit(args.group,measured=args.measured)
     write(args.file,results)
     for item in results:
         print(item["source"],item.get("mode",""),item["status"],item.get("elapsed"),item.get("calls"))

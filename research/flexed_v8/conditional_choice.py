@@ -120,6 +120,22 @@ def post_write(row):
     return row["duration"]-at
 
 
+def reservation_basis(rows,field,width,opt):
+    """Choose one age origin before seeing the in-flight outcome.
+
+    The older instrument measured reservation and completion for all
+    questions but submission for only a few groups. Condition directly
+    on total elapsed time instead of fabricating a per-request upload.
+    This coarser distribution cannot authorize movement on its own.
+    """
+    if not opt.get("use_older_clocks") or not opt.get("require_write"):
+        return False
+    matching=[v for v in rows if v["field"]==field and v["n"]==width]
+    exact={v["block"] for v in matching if post_write(v) is not None}
+    return (len(exact)<opt["min_rows"] and len({v["block"] for v in matching})>=opt["min_rows"]
+            and any(v["status"]=="complete" and v.get("write_s") is None for v in matching))
+
+
 def support(plan,facts,group,field,history,age,opt):
     """Joint outcomes and actual elapsed survival at the observable search stage."""
     rank=1+sum(k.startswith("S") for k in facts) if field=="identity_match" else 0
@@ -127,7 +143,7 @@ def support(plan,facts,group,field,history,age,opt):
     # impossible for this live question. Keep them in all future costs
     # and in the end-to-end score. Never subtract a population average
     # from a different record or discard a post-submission timeout.
-    written=opt.get("require_write",False)
+    written=opt.get("require_write",False) and not reservation_basis(history,field,len(group),opt)
     samples=[]
     for i,v in enumerate(history):
         if v["n"]!=len(group) or v["field"]!=field or rank and v.get("rank")!=rank:
@@ -417,20 +433,38 @@ class Calendar:
                 windows=[(v["block"],post_write(v)) for v in self.costs.prior.get("two_views",())
                          if (v["field"],v["n"])==job and v["status"]=="complete"
                          and post_write(v) is not None]
-                duration=(median(t for _,t in windows) if
-                          len({k for k,_ in windows})>=self.options["min_rows"] else 0.)
+                if len({k for k,_ in windows})>=self.options["min_rows"]:
+                    duration=median(t for _,t in windows)
+                elif not reservation_basis(self.costs.prior.get("two_views",()),*job,self.options):
+                    duration=0.
+                # Otherwise keep the full historical time as an optimistic
+                # debit for an opportunity the incumbent might retain.
             self.surfaces[key]=min(duration,self.move(first[-1],nxt)+self.shot)
         return self.surfaces[key]
 
-    def price(self,program,route,sample,*,repairable=True,examine=None):
-        H=self.frame.seconds
-        if (sample.status not in ("complete","unresolved") or
-                sample.status=="unresolved" and not (self.frame.repair_available and repairable)):
-            return Price(H,H,1.,1.)
+    def knots(self,program):
+        """Times at which a pending receipt can change pose or saved views."""
+        t=0.
+        pose=self.frame.at
+        cuts=[0.]
+        for target in program.visits:
+            t+=self.move(pose,target)
+            cuts.append(t)
+            t+=self.shot
+            cuts.append(t)
+            pose=target
+        return cuts
+
+    def terms(self,program,route,service,links=None):
+        """Physical prefix, suffix and optional next wait for this clock cell.
+
+        Within adjacent arrival/shutter boundaries every source, next
+        question and pose is identical for the SAME conditional path.
+        Durations, signs and failure mass stay paired in individual samples.
+        """
         t=0.
         pose=self.frame.at
         sources=self.stored
-        service=max(0.,sample.duration-self.age)
         for i,site in enumerate(program.visits):
             if t>=service:
                 break
@@ -439,26 +473,64 @@ class Calendar:
             if t<service:
                 t+=self.shot
                 sources=sources|{site}
-            # At a remote reading the ordinary loop also observes the
-            # destination, without adding it to the historical question.
             elif i>0 and len(route)>1 and route[1][0] in sources:
                 t+=self.shot
                 sources=sources|{site}
-        t=max(t,service)
-        if sample.status=="unresolved":
-            t+=self.options["service_bound"]
-        # A carried D must be the very next singleton. A G shutter
-        # can cross one intervening question only when all continuations
-        # agree on its reuse. This mirrors MaterialWork.on_receipt.
         if sources:
             sources=frozenset(k for k in sources if k==pose and len(route)>1 and (
                   route[1][0]==k or self.retained.get((route[1],k),False))
                   or k!=pose and len(route)>1 and route[1]==(k,))
+        spare=self.transferable(pose,sources,route[1:],links) if links else 0.
+        return t,self.tail(pose,sources,route[1:]),spare
+
+    def price(self,program,route,sample,*,repairable=True,examine=None):
+        H=self.frame.seconds
+        if (sample.status not in ("complete","unresolved") or
+                sample.status=="unresolved" and not (self.frame.repair_available and repairable)):
+            return Price(H,H,1.,1.)
+        service=max(0.,sample.duration-self.age)
+        t,tail,spare=self.terms(program,route,service,examine[0] if examine is not None else None)
         if examine is not None:
-            examine[1]=self.transferable(pose,sources,route[1:],examine[0])
-        t+=self.tail(pose,sources,route[1:])
+            examine[1]=spare
+        t=max(t,service)
+        if sample.status=="unresolved":
+            t+=self.options["service_bound"]
+        t+=tail
         loss=float(t>H)
         return Price(min(t,H),min(t,H),loss,loss)
+
+
+def score_cell(calendar,reference,candidate,paths,old,new,service):
+    for a,b,tag in paths:
+        start,tail,lost=calendar.terms(reference,a,service,old[tag])
+        begin,end,kept=calendar.terms(candidate,b,service,new[tag])
+        yield start,tail,begin,end,max(0.,lost-kept),1.-calendar.exposure_risk(a[1:])
+
+
+def price_cell(terms,sample,service,frame,repair_cost):
+    """Reuse only the clock-independent part. Reapply each exact deadline."""
+    if (sample.status not in ("complete","unresolved")
+            or sample.status=="unresolved" and not frame.repair_available):
+        return 0.,0.,0.
+    H=frame.seconds
+    repair=repair_cost if sample.status=="unresolved" else 0.
+    gain,risk,largest=float("inf"),-1.,0.
+    for start,tail,begin,end,cost,available in terms:
+        x=(start if start>service else service)+repair+tail
+        y=(begin if begin>service else service)+repair+end
+        if x>H or y>H:
+            d=min(x,H)-min(y,H)
+            risk=max(risk,float(y>H)-float(x>H))
+        else:
+            d=x-y-cost
+            if cost>largest:
+                largest=cost
+            if risk<0.:
+                risk=0.
+        value=d if d<0 else available*d
+        if value<gain:
+            gain=value
+    return gain,risk,largest
 
 
 def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,calendar,*,until):
@@ -485,6 +557,10 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
         for head in {b[1] for b in other if len(b)>1}:
             calendar.retained[head,final]=all(len(b)>2 and b[2]==(final,)
                                   for b in other if len(b)>1 and b[1]==head)
+    from bisect import bisect_left
+    cache={}
+    use_cells=calendar.options.get("reuse_intervals",False)
+    cuts=sorted(calendar.knots(reference)+calendar.knots(candidate)) if use_cells else []
     for s in groups["empirical"]:
         if perf_counter()>=until:
             return {"excluded":"calculation-limit"}
@@ -495,6 +571,19 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
         paths=compatible[signs]
         if not paths:
             return {"excluded":"incompatible-returns"}
+        if use_cells:
+            # bisect_left assigns exact arrival to the no-photo side
+            # and exact shutter completion to the no-next-leg side.
+            service=max(0.,s.duration-calendar.age)
+            key=signs,bisect_left(cuts,service)
+            if key not in cache:
+                cache[key]=tuple(score_cell(calendar,reference,candidate,paths,original_links,changed_links,service))
+            gain,risk,debit=price_cell(cache[key],s,service,calendar.frame,calendar.options["service_bound"])
+            if s.status=="unresolved":
+                gain,risk=min(gain,0.),max(risk,0.)
+            largest=max(largest,debit)
+            data[s.key]=gain,risk
+            continue
         gain,risk=float("inf"),-1.
         for a,b,tag in paths:
             old=[original_links[tag],0.]

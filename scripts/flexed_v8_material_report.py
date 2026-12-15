@@ -10,7 +10,7 @@ from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
-from scripts.flexed_v8_material_protocol import GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,files
+from scripts.flexed_v8_material_protocol import GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,files
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
@@ -20,6 +20,8 @@ RELATION_PROTOCOL="0620a9c0782c976c62bac8837bad58cfa623744b8eb8ba9f6dba01551c930
 RELATION_PUBLIC=Path("docs/FLEXED_V8_RELATION_METRICS.csv")
 TYPED_PROTOCOL="f09a2034ed766a36b2e7c97d15056742fc37f2c301d4c35b9208e41023cf8aa7"
 TYPED_PUBLIC=Path("docs/FLEXED_V8_TYPED_METRICS.csv")
+SHARED_PROTOCOL="a3057b2fbbcef8c5d9441e24ebb819af639a7b18e398e23e7289bf28832580ed"
+SHARED_PUBLIC=Path("docs/FLEXED_V8_SHARED_METRICS.csv")
 
 
 def verify_protocol(groups,protocol):
@@ -211,6 +213,76 @@ def submission_gate(n,method="flexed"):
         raise ValueError("Extra overlap attributed to released work")
     return dict(pre_write=before,no_write=absent,post_write=after,post_write_adopted=used_after,
                 verified_after_write_s=round(adopted,6))
+
+
+def choices(n):
+    """Export public relative clocks only. Never publish replies, pixels or identifiers."""
+    cfg=config(n)
+    root=BASE/cfg["id"]/"flexed"
+    grade=read(root/"grade.json")
+    timeline=lines(root/"private/robot/scheduler.jsonl")
+    adopted={(e["step"],e["key"]):e for e in grade["adopted"]}
+    calls=lines(root/"private/robot/model_calls.jsonl")
+    jobs,body,_=clock_data(root)
+    issued=0
+    for i,event in enumerate(timeline):
+        if event["event"]!="selection" or event.get("stage") not in ("pending","after-shutter"):
+            continue
+        step=event["step"]
+        at,end,*_=jobs[step-1]
+        upload=calls[step-1].get("connection_phase_seconds",{}).get("submitted")
+        if upload is None or abs(event["setup_s"]-upload)>.00001:
+            raise ValueError("Service timestamp mismatch")
+        selected=event["selected"]
+        move=None
+        for item in timeline[i+1:]:
+            if item["event"]=="selection" or item.get("step",step)!=step:
+                break
+            if item["event"]=="advance":
+                move=item
+                break
+        proof=event["checks"]
+        scores=event["scores"]
+        first=event["incumbent"]["delayed"]
+        offer=event["alternatives"]
+        row=dict(group=cfg["id"],step=step,when=event["stage"],age_origin=event.get("age_from",""),
+                 lag_s=round(event["elapsed"],6),from_site=event["at"],legal_instrument=" ".join(offer),
+                 joint_feasible=" ".join(k for k in offer if proof.get(k,{}).get("ok")),
+                 priced=" ".join(k for k in offer if "gain_s" in scores.get(k,{})),
+                 history_layouts=event.get("blocks",0),decision=selected,cause=event["why"],
+                 cost_ms=round(1000*event["compute_s"],6),dispatched=bool(move),
+                 task_pass=grade["strict"],prior_defer=first,applied_defer=event["delayed"] if move else first,
+                 expected_gain_s="",risk_delta="",movement_after_write_s="",lead_at_departure_s="",
+                 destination="",class_at_issue="",used=False,strict_use=False,shutter_before_reply="",
+                 capture_lead_s="",reading_lag_s="")
+        if move:
+            if selected=="W" or selected!=move["selected"]:
+                raise ValueError("Move not selected")
+            issued+=1
+            k=move["site"]
+            action=next(s for s in body if s[2]=="move" and s[0]>=move["t"])
+            used=adopted.get((step,k))
+            if not at+upload<=move["t"]<=action[0]<end or action[-1]!=k:
+                raise ValueError("Missing causal motion boundary")
+            row.update(expected_gain_s=round(scores[selected]["gain_s"],6),
+                       risk_delta=round(scores[selected]["risk_delta"],6),
+                       movement_after_write_s=round(action[0]-at-upload,6),
+                       lead_at_departure_s=round(end-action[0],6),destination=k,
+                       class_at_issue=possibilities_at(cfg,timeline,calls[step-1],move,event),
+                       used=bool(used),strict_use=bool(used and grade["strict"]))
+            if used:
+                source=grade["evidence"][k]
+                shutter=next(s for s in body if s[2]=="photo" and s[0]==source["camera"])
+                reader=jobs[source["call"]-1]
+                lag=reader[0]-end
+                if (lag<0 or shutter[1]>reader[0] or source["source"]!=used["source"] or
+                        used["exposure_before_return"]!=(end>=shutter[1])):
+                    raise ValueError("Unsourced or premature judgment")
+                row.update(shutter_before_reply=used["exposure_before_return"],
+                           capture_lead_s=round(end-shutter[1],6),reading_lag_s=round(lag,6))
+        yield row
+    if issued!=sum(e["event"]=="advance" for e in timeline):
+        raise ValueError("Incomplete dispatch table")
 
 
 def transport(n,method):
@@ -411,17 +483,34 @@ def main():
     family=parser.add_mutually_exclusive_group()
     family.add_argument("--relations",action="store_true")
     family.add_argument("--typed",action="store_true")
+    family.add_argument("--shared",action="store_true")
+    parser.add_argument("--choices",type=Path,help="Compare decisions, actual launches and exact capture / read clocks")
     parser.add_argument("--clocks",type=Path,help="Audit local writes. Default covers the first two cohorts together")
     args=parser.parse_args()
     groups,signature,version,default=((RELATION_GROUPS,RELATION_PROTOCOL,"relation-01",RELATION_PUBLIC)
             if args.relations else (GROUPS,PROTOCOL,"material-01",PUBLIC))
     if args.typed:
         groups,signature,version,default=STRUCTURED_GROUPS,TYPED_PROTOCOL,"typed-01",TYPED_PUBLIC
+    if args.shared:
+        groups,signature,version,default=SHARED_GROUPS,SHARED_PROTOCOL,"shared-01",SHARED_PUBLIC
+    if args.choices:
+        from csv import DictReader
+        if (not args.typed and not args.shared) or args.clocks or args.table:
+            parser.error("Use --choices combined with --typed or --shared only")
+        build(groups,signature,version)
+        entries=[event for n in groups for event in choices(n)]
+        if args.write:
+            save_table(args.choices,entries)
+        with args.choices.open(newline="") as src:
+            if list(DictReader(src))!=[{k:str(v) for k,v in item.items()} for item in entries]:
+                raise ValueError("Difference from sealed decisions")
+        print("Choice checks",len(entries),"launches",sum(r["dispatched"] for r in entries))
+        return
     if args.clocks:
         if args.relations or args.table:
             parser.error("Use --clocks FILE for historical clocks, with --typed for the write-gated version")
         verify_protocol(groups,signature)
-        if not args.typed:
+        if not args.typed and not args.shared:
             verify_protocol(RELATION_GROUPS,RELATION_PROTOCOL)
             groups+=RELATION_GROUPS
         phases=[dict(transport(n,m),**submission_gate(n,m)) for n in groups for m in config(n)["order"]]

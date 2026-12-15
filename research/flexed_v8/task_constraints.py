@@ -131,6 +131,42 @@ def pending_images(book,questions):
     return [q for q in questions if book.rows.get(q["view"],{}).get("evidence_image_id")!=q["image_id"]]
 
 
+def scoped_measurements(reply,questions,book,shown):
+    """Separate a mission reminder from the actual attached read.
+
+    The sensor is never an authority on the remaining mission. The only
+    accepted list restates the *exact* other work in the existing ledger.
+    Its presence cannot release, erase or create a field, even if the
+    observation now triggers a further obligation. All actual attachments
+    still have to pass the receiver twice (here and on normal ingestion).
+    """
+    from .dual_sensor import PairLedger
+    if (type(reply) is not dict or "incomplete" not in reply
+            or set(reply)-{"records","incomplete","note"}
+            or "note" in reply and type(reply["note"]) is not str
+            or type(reply.get("records")) is not list or not questions
+            or book.violations or book.conflict):
+        return reply
+    need=reply["incomplete"]
+    if (type(need) is not list or not need or any(type(k) is not str for k in need)
+            or len(need)!=len(set(need))):
+        return reply
+    asked={q["view"] for q in questions}
+    before={k.name for k in book.outstanding}
+    if (not asked<=before or set(need)!=before-asked
+            or any(q["field"]!=book.schema.name(q["view"]) or not book.permits(q["view"])
+                   for q in questions)):
+        return reply
+    for r in reply["records"]:
+        if (type(r) is not dict or set(r)!={"object_id","evidence_image_id","facts"}
+                or type(r.get("facts")) is not dict):
+            return reply
+    only={"records":reply["records"]}
+    if PairLedger.matches_question(book,only,questions,shown):
+        return only
+    return reply
+
+
 def repair(robot,model,request,reply,invoke):
     """One shared, metered chance to clarify an incomplete sensor answer.
 
@@ -255,7 +291,7 @@ def partial_plan(robot,reply,task,*,continuation=False,anchor=None):
                   leading=first[0],aggregate=plan.collective,single=plan.named)
     return plan
 
-def relation_prompt(schema,base,*,typed=False):
+def relation_prompt(schema,base,*,typed=False,constrained=False):
     """Put the optional semantic offer where the normal JSON shape is declared.
 
     GPT need not generate a time policy. A null value or missing field
@@ -283,6 +319,12 @@ def relation_prompt(schema,base,*,typed=False):
                    'field 填实际观察字段。op 选 lt、gt、eq 分别表示小于、大于、等于，value 填任务规定的数值或布尔值。'
                    '整排比较用 all_max 或 all_min 表示并列最多或最少，value 填 null。'
                    '解释写在 reason。请按任务确定这些值，不能确定就不委托。')
+    if constrained:
+        if getattr(schema,"pair_sources",False):
+            condition+=('如果需要委托，work 形状为 {"coverage":"范围","keep_if":{"实际字段":"目标值"},"finish":"H"}。'
+                        '范围填 one 或 all。编号用字符串，直接观察的是否条件用布尔值，不要填写推导条件。')
+        condition+=('work 只含上述字段和后文列出的可选路线或分组偏好。'
+                    '原因与说明写在 work 外的 reason。若有无法表达的执行限制请把 work 写为 null。')
     return base+"""
 这是一次普通的机器人决策。请照常给出 action，同时在同一 JSON 中明确给出 work（对象或 null）。
 该字段只用来表达未完成的检查和证据关系。缺少关系、现场限制不清、另有强制顺序或不愿委托时写 null，由你继续正常执行。

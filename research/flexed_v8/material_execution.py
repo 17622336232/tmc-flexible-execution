@@ -194,13 +194,18 @@ class MaterialWork(PairedWork):
         r,loop=self.robot,self.loop
         current=replace(self.frame(pending=True),sends=frame.sends)
         origin=getattr(signal,"written_at",signal.sent_at)
+        if loop.options.get("use_older_clocks"):
+            from .conditional_choice import role,reservation_basis
+            field=role(self.plan,self.book.schema,self.group)
+            if reservation_basis(r.costs.prior.get("two_views",()),field,len(self.group),loop.options):
+                origin=signal.sent_at
         # Do not probe maps or issue a body action on speculative sites.
         allowed=tuple(k for k in r.flight.goals if k!="H" and r.may_capture(k))
         limit=start+loop.options["compute_ms"]*.001
         result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,loop.options,
                       now-origin,allowed,stored=stored,until=limit)
         result.update(compute_s=perf_counter()-start,at=current.at,preserved=list(stored),
-                      setup_s=origin-signal.sent_at,
+                      setup_s=getattr(signal,"written_at",signal.sent_at)-signal.sent_at,
                       incumbent=dict(order=self.plan.order,follow=self.plan.follow,batch=self.plan.batch,
                                      combine=self.plan.combine_follow,delayed=self.delayed,
                                      group=self.group,visible=known))
@@ -235,7 +240,9 @@ class MaterialWork(PairedWork):
                             choice.update(selected="W",why="changed-or-unavailable")
                     r.log("selection",step=step,stage="after-shutter" if stored else "pending",**choice)
                     if choice["selected"]=="W":
-                        pivot=getattr(signal,"written_at",signal.sent_at)+(choice.get("pivot") or 0.)
+                        base=(signal.sent_at if choice.get("age_from")=="reservation"
+                              else getattr(signal,"written_at",signal.sent_at))
+                        pivot=base+(choice.get("pivot") or 0.)
                         if (not pivoted and choice["why"]=="preserve" and not task.done()
                                 and monotonic()<pivot<r.execution_deadline_monotonic):
                             pivoted=True

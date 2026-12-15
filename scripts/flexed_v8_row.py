@@ -394,7 +394,10 @@ def registration(path,cfg):
         if (cfg["policy"]!=read(policy)["policy"] or Path(cfg["history"])!=history
                 or any(digest(Path(k))!=d for k,d in read(history)["sources"].items())):
             raise ValueError("Changing development history or scheduler")
-        calibration=BASE/("row-cross-cal01" if cross["scene"]=="warehouse" else "row-cross-cal02")
+        calibration=BASE/{"warehouse":"row-cross-cal01","campus":"row-cross-cal02",
+                          "equipment":"row-cal11"}[cross["scene"]]
+        if cross["scene"]=="equipment" and (goals!=stops(4) or cross["family"]!="cracks"):
+            raise ValueError("Wrong calibrated capability")
         p=calibration/"simulation/probe.json"
         audit=calibration/"gates-01.json"
         frames=read(audit)

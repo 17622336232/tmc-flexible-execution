@@ -52,6 +52,7 @@ class RowRobot:
             self.used_clarification=False
         self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
         self.packet_ok=None
+        self.separate_outstanding=settings['policy'].get('separate_outstanding',False)
         book=Ledger
         if getattr(self.inspection,"pair_sources",False):
             from .dual_sensor import PairLedger
@@ -194,6 +195,12 @@ class RowRobot:
             stage=self.stage_plan is not None and bool(data.get("question_photos"))
             reader=self.read_access and bool(data.get("question_photos"))
             dual=self.dual_reader and bool(data.get("question_photos"))
+            if dual and self.separate_outstanding and self.timing_scope:
+                from .task_constraints import scoped_measurements
+                observed=scoped_measurements(result,data["question_photos"],self.ledger,shown)
+                if observed is not result:
+                    self.log("verified-disjoint-work",call=model.calls,remaining=len(result["incomplete"]))
+                    result=observed
             if dual or (reader or stage) and self.separate_grants:
                 from .continuation import sensor_only
                 observation=sensor_only(result,self.ledger.sites)
@@ -415,7 +422,8 @@ class Loop:
                 from .material_execution import MaterialWork
                 if self.options.get("relation_binding"):
                     from .task_constraints import relation_prompt
-                    self.system=relation_prompt(schema,base_system,typed=self.options.get("typed_guards",False))
+                    self.system=relation_prompt(schema,base_system,typed=self.options.get("typed_guards",False),
+                                                constrained=self.options.get("separate_outstanding",False))
                 else:
                     self.system=base_system+"\n"+material_prompt(schema)
                 self.linked=MaterialWork(self)
