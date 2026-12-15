@@ -229,6 +229,41 @@ def paired_history(rows,counts):
     return tables
 
 
+def common_cohort(rows,counts):
+    """All four methods on exactly the same tasks. Never impute a missing arm."""
+    methods=("original","srdrone","typefly","flexed")
+    blocks={g:{} for g in counts}
+    for r in rows:
+        g,k=r["group"],r["method"]
+        if g not in blocks or k in blocks[g]:
+            raise ValueError("Unknown or duplicate task")
+        blocks[g][k]=r
+    missing={g:[k for k in methods if k not in b] for g,b in blocks.items()}
+    paired=sorted(g for g,v in missing.items() if not v)
+    for g in paired:
+        if len({float(blocks[g][k]["cap_s"]) for k in methods})!=1:
+            raise ValueError("Mismatched time budgets")
+    passed=lambda g,k:blocks[g][k]["passed"]=="True"
+    joint=[g for g in paired if all(passed(g,k) for k in methods)]
+    def table(groups):
+        out={}
+        for k in methods:
+            if not groups:
+                continue
+            values=[blocks[g][k] for g in groups]
+            fields=("restricted_s","elapsed_s","wait_s","service_s","body_s","overlap_s","dispatched")
+            out[k]=dict(complete=sum(passed(g,k) for g in groups),
+                        failed=[g for g in groups if not passed(g,k)],
+                        means={f:mean(float(v[f]) for v in values) for f in fields})
+        return dict(groups=groups,methods=out)
+    return dict(all_attempts=table(paired),all_succeeded=table(joint),
+                missing={g:v for g,v in missing.items() if v},
+                sizes={n:sum(counts[g]==n for g in paired) for n in sorted(set(counts.values()))},
+                scope="Counts retain every attempted outcome in a matched block. "
+                      "Elapsed, service and wait on a failure end at interruption. "
+                      "Only restricted time uses the full failure cap. Joint success is conditional.")
+
+
 def public_summary(path,rows):
     """Public history, no access to images, model outputs or expected results."""
     cfgs={}
@@ -245,6 +280,7 @@ def public_summary(path,rows):
     counts={g:v["count"] for g,v in cfgs.items()}
     active=[r for r in rows if r["method"]=="flexed"]
     return dict(csv=digest(path),matched=paired_history(rows,counts),started=len(rows),
+                four_way=common_cohort(rows,counts),
                 unstarted=sum(len(v["order"]) for v in cfgs.values())-len(rows),
                 passed=sum(r["passed"]=="True" for r in rows),
                 sends=sum(int(r["dispatched"]) for r in rows),
@@ -266,6 +302,12 @@ def main():
         public=public_summary(args.public_check,rows)
         if args.out:
             write(args.out,public)
+        for key in ("all_attempts","all_succeeded"):
+            part=public["four_way"][key]
+            print(key,len(part["groups"]),"method / passes / mean capped s / observed wait s / calls")
+            for arm,report in part["methods"].items():
+                print(arm,report["complete"],*(round(report["means"][k],3)
+                          for k in ("restricted_s","wait_s","dispatched")))
         print("Size / control / matched / both, flexed-only, reference-only, neither / conditional win-tie-loss / median saved %")
         for pair in public["matched"]:
             info=pair.get("conditional")

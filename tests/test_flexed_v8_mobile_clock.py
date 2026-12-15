@@ -186,3 +186,26 @@ class LocalAttemptLimit(unittest.TestCase):
         for rows in ([response],[response,{}],[response,dict(response,error={"code":"timeout"})]):
             self.assertFalse(local_limit(record,rows,2,2))
         self.assertFalse(local_limit(record,[response]*2,2,3))
+
+class CommonCohort(unittest.TestCase):
+    def test_joint_subset_does_not_replace_failures_or_impute_unsent(self):
+        from scripts.flexed_v8_mobile_analysis import common_cohort
+        sizes={"a":5,"b":3,"c":3}
+        def arm(g,k):
+            ok=g!="b" or k!="typefly"
+            cap=720 if g=="a" else 540
+            return dict(group=g,method=k,passed=str(ok),elapsed_s=10,wait_s=3,body_s=7,
+                        service_s=5,overlap_s=2,restricted_s=10 if ok else cap,cap_s=cap,dispatched=1)
+        rows=[arm(g,k) for g in ("a","b") for k in ("typefly","srdrone","flexed","original")]
+        rows.append(arm("c","original"))
+        r=common_cohort(rows,sizes)
+        self.assertEqual(r["all_attempts"]["groups"],["a","b"])
+        self.assertEqual(r["all_succeeded"]["groups"],["a"])
+        self.assertEqual(r["all_attempts"]["methods"]["typefly"]["means"]["restricted_s"],275)
+        self.assertEqual(r["all_attempts"]["methods"]["typefly"]["failed"],["b"])
+        self.assertEqual(r["missing"]["c"],["srdrone","typefly","flexed"])
+        self.assertEqual(common_cohort([rows[-1]],{"c":3})["all_succeeded"]["methods"],{})
+        with self.assertRaises(ValueError):
+            common_cohort(rows+rows,sizes)
+        with self.assertRaises(ValueError):
+            common_cohort([dict(rows[0],cap_s=33),*rows[1:]],sizes)
