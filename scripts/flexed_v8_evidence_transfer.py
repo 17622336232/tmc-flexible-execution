@@ -202,6 +202,199 @@ def run():
     return data
 
 
+def rebind_name(goal,template,current):
+    """Controlled test of a changed ID only. Never supplies an online instruction."""
+    if (not goal or not goal.target or goal.orders or goal.rank or template.count(goal.target)!=1
+            or not isinstance(current,str)):
+        raise ValueError("An isolated target replacement is required")
+    left,_,right=template.partition(goal.target)
+    if not left or not right or not current.startswith(left) or not current.endswith(right):
+        raise ValueError("Task wording changed")
+    token=current[len(left):-len(right)]
+    if not token or left+token+right!=current:
+        raise ValueError("Ambiguous reference")
+    return Goal.parse(dict(target=token,orders={},fields=list(goal.fields),rank=None,
+                           tests=[list(v) for v in goal.tests]),current)
+
+
+def view_state(goal,rows,roster=(),*,covered=False):
+    """Derive outstanding evidence without making an open inventory exhaustive."""
+    present=tuple(roster) if roster else tuple(sorted({v[0] for v in rows}))
+    if covered and (not roster or set(roster)!={v[0] for v in rows}):
+        raise ValueError("Coverage needs a witnessed inventory")
+    g=goal.progress(present,rows,closed=covered)
+    return dict(positive=list(g.selected),excluded=list(g.rejected),waiting=list(g.pending),
+                missing={n:list(fields) for n,fields in g.needs},settled=g.settled)
+
+
+def verify_boolean_projection(goal,spec,rows,result):
+    """Post hoc oracle for missing fields. Enumerate, never impute a reading."""
+    from itertools import product
+    from experiments.task_attack.evaluate import _selected
+    if (set(goal.fields)!=set(spec["required"]) or goal.target!=spec.get("target")
+            or not set(goal.fields)<={"blocked","extinguisher_present"}):
+        raise ValueError("Not the registered Boolean task")
+    represented={n for name in ("positive","excluded","waiting") for n in result[name]}
+    scope={goal.target} if goal.target else {r[0] for r in rows}|represented
+    if goal.target and represented!=scope:
+        raise ValueError("Out-of-scope target result")
+    for name in scope:
+        seen={}
+        for n,k,v,pic in rows:
+            if n!=name or k not in spec["required"]:
+                continue
+            if type(v) is not bool or not pic or k in seen and seen[k]!=v:
+                raise ValueError("Ambiguous support")
+            seen[k]=v
+        missing=sorted(set(spec["required"])-set(seen))
+        possible=[_selected(dict(seen,**dict(zip(missing,values))),name,spec)
+                  for values in product((False,True),repeat=len(missing))]
+        label="excluded" if not any(possible) else ("waiting" if missing else "positive")
+        if [k for k in ("positive","excluded","waiting") if name in result[k]]!=[label]:
+            raise ValueError("Missing value was used as a fact")
+    if result["settled"] and (not scope or result["waiting"]):
+        raise ValueError("Cannot certify incomplete observations")
+
+
+def hide_one_source(goals,rows):
+    """Hold the witnessed identities fixed. Remove all claims from one photo.
+
+    The roster remains open, even when a picture was the only supporting
+    source for a subject. Measure logical dependence, never travel saved.
+    """
+    from scripts.flexed_v8_language import example
+    roster=sorted({r[0] for r in rows})
+    results=[]
+    for key in ("fire_and_access","fire_safety"):
+        goal=goals[key]
+        original=view_state(goal,rows,roster)
+        for pic in sorted({r[3] for r in rows}):
+            keep=[r for r in rows if r[3]!=pic]
+            partial=view_state(goal,keep,roster)
+            verify_boolean_projection(goal,example(key,0)[2],keep,partial)
+            if (partial["settled"] or not set(partial["positive"])<=set(original["positive"])
+                    or not set(partial["excluded"])<=set(original["excluded"])):
+                raise ValueError("Removing evidence produced a new finding")
+            lost=sorted(set(partial["waiting"])-set(original["waiting"]))
+            results.append(dict(task=key,hidden=pic,reopened=lost,
+                                subjects=sorted({r[0] for r in rows if r[3]==pic})))
+    return results
+
+
+def campus_geometry():
+    """Postflight only. Masks and hidden scene labels never enter the projection."""
+    from research.flexed_v8.inspection_referee import visibility
+    from research.flexed_v8.mobile_referee import geometry
+    from scripts.continuing_crossworld_views import copied_renderer
+    from scripts.continuing_sensor_visibility import bodies,camera
+    cal=BASE/"row-cross-cal02"
+    world=cal/"simulation"
+    robot=world/"private/robot"
+    run=read(world/"probe.json")
+    frames=read(cal/"gates-01.json")
+    if (not run["complete"] or run["sends"] or len(frames)!=8
+            or geometry(world,robot,transfer=dict(scene="campus"))!=frames
+            or geometry(world,robot,transfer=dict(scene="campus",mode="survey"))!=read(cal/"survey-gates-01.json")):
+        raise ValueError("Changed calibration evidence")
+    devices=read(world/"private/truth.json")["devices"]
+    accepted=[]
+    with copied_renderer(world) as (w,r):
+        registry=bodies(w,r)
+        for pic,frame in frames.items():
+            meta=read(robot/(pic+".json"))
+            k=meta["key"]
+            if not frame["valid"] or k!=frame["site"]:
+                raise ValueError("Invalid calibration photo")
+            _,mask=camera(r,meta)
+            def supports(role):
+                return visibility(registry,mask,role+k[1:],devices[int(k[1:])-1],
+                                  "campus",survey=role=="S")[0]
+            accepted.append(dict(station=k,source=frame["sha256"],identity_and_access=supports("S"),
+                                 mount=supports("D")))
+    return accepted
+
+
+def transfer_campus(*,attachments=None):
+    """New instructions applied only to admissible earlier readings. No service."""
+    from scripts.flexed_v8_cross import first_readings
+    from scripts.flexed_v8_language import example
+    families=("fire_and_access","fire_safety","locate_extinguisher")
+    tasks=proposals()
+    text={k:example(k,0)[0] for k in families}
+    goals={k:tasks[v] for k,v in text.items()}
+    # Record observations first. No correctness bit or mask determines membership.
+    records=[]
+    for i in (14,17):
+        root=BASE/("row-cross%d"%i)
+        cfg=read(root/"registration.json")["config"]
+        names=cfg["transfer"]["public_names"]
+        for method in cfg["order"]:
+            sites=first_readings(root,method,cfg,names,"blocked")
+            rows=[(r["name"],"blocked",r["measurement"],r["fingerprint"]) for r in sites.values()]
+            complete=(len(rows)==len(names) and set(names)=={r[0] for r in rows}
+                      and set(sites)=={"S%d"%(j+1) for j in range(len(names))})
+            if len({r[0] for r in rows})!=len(rows):
+                raise ValueError("Ambiguous physical identity")
+            status={k:view_state(goals[k],rows,names,covered=complete) for k in families}
+            records.append(dict(group=root.name,method=method,covered=complete,rows=rows,results=status))
+    approved={v["source"]:v for v in read(OUT/"trace.json") if v["family"] in (*families,"clear_exit")}
+    older=[]
+    reviews=[]
+    for kind in ("continuing","natural-pilot","existing-gpt-pilot","revision-study","flexed-v6"):
+        for path in sorted((Path("outputs")/kind).rglob("model_calls.jsonl")):
+            meta=path.parents[2]/"manifest.json"
+            if "robot" not in path.parts or not meta.is_file() or read(meta).get("study_stage")!="development":
+                continue
+            h=digest(path)
+            if h not in approved:
+                continue
+            prior=approved.pop(h)
+            calls=lines(path)
+            task=calls[0]["input"]["authorized_task"]
+            plain=task.partition(" 报告中以 object_id")[0]
+            family=prior["family"]
+            renamed=family=="locate_extinguisher"
+            if (plain!=example(family,0)[0] and not renamed or
+                    any(c["reasoning_effort"]!="max" or c["model"]!="gpt-6.1-terra" for c in calls)):
+                raise ValueError("Wrong historical scope")
+            rule=rebind_name(goals[family],text[family],plain) if renamed else tasks[plain]
+            trace=archive(path.parent,rule,task,calls)
+            # Never stitch different trials, even for the same public identifier.
+            rows=[(n,f,v,digest(path.parent/(pic+".jpg"))) for n,f,v,pic in trace["observed"]]
+            if attachments is not None:
+                for row,original in zip(rows,trace["observed"]):
+                    attachments[h,row[3]]=path.parent/(original[3]+".jpg")
+            samples={}
+            for key in ("fire_and_access","fire_safety"):
+                samples[key]=view_state(goals[key],rows)
+            if renamed:
+                samples[family]=view_state(rule,rows)
+            older.append(dict(log=h,source=family,renamed=renamed,subject=rule.target,
+                              rows=rows,results=samples))
+            reviews.append((prior,trace,path.parents[2]/"clean_coverage.json"))
+    if approved or len(older)!=16:
+        raise ValueError("Historical study incomplete")
+    # Independent checks follow all projections. No result selects a new action.
+    for entry in records+older:
+        entry["removals"]=hide_one_source(goals,entry["rows"])
+        for key,result in entry["results"].items():
+            rule=goals[key]
+            spec=example(key,0)[2]
+            if key=="locate_extinguisher" and entry.get("renamed"):
+                rule=rebind_name(rule,text[key],text[key].replace(rule.target,entry["subject"]))
+                spec=dict(spec,target=entry["subject"])
+            verify_boolean_projection(rule,spec,entry["rows"],result)
+    for entry,(old,trace,audit_path) in zip(older,reviews):
+        verified=check_prior(trace,audit_path)
+        if (not verified or verified["verified_subject_field_frame"]!=len(trace["observed"])
+                or not entry["renamed"] and (verified!=old["review"] or trace["points"]!=old["trace"])):
+            raise ValueError("Reported source not supported by original review")
+        entry["old_verification"]=verified
+    return dict(sends=0,medium=records,old_max=older,
+                scope="Observation and condition transfer only. The historical camera contracts differ. "
+                      "No new permission, photo, measured time saving or mission score.")
+
+
 def aggregate(data):
     included=[r for r in data if r["status"]=="projected"]
     review=[r["review"] for r in included if r["review"]]
@@ -221,8 +414,21 @@ def aggregate(data):
 
 if __name__=="__main__":
     ap=ArgumentParser()
-    ap.add_argument("mode",choices=("run","verify"))
+    ap.add_argument("mode",choices=("run","verify","campus"))
+    ap.add_argument("--out",type=Path)
+    ap.add_argument("--camera",action="store_true",help="After projections, recheck the local simulator calibration")
     args=ap.parse_args()
+    if args.mode=="campus":
+        if not args.out:
+            ap.error("Provide an unused local analysis path")
+        data=transfer_campus()
+        if args.camera:
+            data["calibration"]=campus_geometry()
+        write(args.out,data)
+        print("Prior observations only",len(data["medium"]),len(data["old_max"]))
+        raise SystemExit(0)
+    if args.out or args.camera:
+        ap.error("Only campus analysis uses a new output path or calibration")
     rows=run()
     summary=aggregate(rows)
     if args.mode=="run":

@@ -388,6 +388,53 @@ class Collective(TestCase):
         for malformed in ("S1'|'S7", "S1'|'S3'|'S1?","S1'|S2", "S1'|'H", "S1'||'S2"):
             self.assertFalse(set(requested_views(malformed)) <= set(SITES))
 
+    def test_source_identity_separates_program_and_scenario(self):
+        from scripts.flexed_v8_loop_contrast import source_identity
+        base={"scripts/flexed_v8_row.py":"a","research/core.py":"b","config.json":"c"}
+        portable={"/archived/scripts/flexed_v8_row.py":"a","research/core.py":"b","config.json":"other"}
+        sig=source_identity(dict(files=base))
+        self.assertEqual(source_identity(dict(files=portable)),sig)
+        self.assertNotEqual(source_identity(dict(files=dict(base,**{"research/core.py":"c"}))),sig)
+        for bad in ({"data":"1"},{"/archived/other.py":"a"},{**base,**portable}):
+            with self.assertRaises(ValueError):
+                source_identity(dict(files=bad))
+
+    def test_cross_replay_cuts_at_unmatched_directive_photo_or_condition(self):
+        from scripts.flexed_v8_loop_contrast import SurveyLog,survey_event
+        from hashlib import sha256
+        raw=b"photo"
+        data=dict(geometry=dict(station="S1"),authorized_task="current",memory="",execution_clock={})
+        response=dict(output=dict(records=[dict(object_id="S1")]),input=data,
+                      instructions_sha256=sha256(b"q").hexdigest(),image_sha256=[sha256(raw).hexdigest()])
+        original=survey_event(dict(event="selection",step=1,at="S1",target="S2",selected="wait"))
+        self.assertNotEqual(original,survey_event(dict(original,selected="advance-survey")))
+        self.assertEqual(original,survey_event(dict(original,t=99.9)))
+        old=survey_event(dict(event="receipt",accepted=[],remaining=["S1"]))
+        self.assertNotEqual(old,survey_event(dict(old,accepted=["S1"])))
+        log=object.__new__(SurveyLog)
+        log.calls=0
+        log.stop_before_delivery=False
+        log.request_budget=SimpleNamespace(limit=1)
+        log.reached=[]
+        log.dispatch_signal=None
+        log.tape=[response]
+        for prompt,pic,request in (("p",raw,data),("q",b"new",data),
+                ("q",raw,dict(data,memory="different")),("q",raw,dict(data,authorized_task="changed"))):
+            with self.assertRaises(ValueError):
+                log.request(prompt,request,[dict(data=pic)])
+            self.assertEqual(log.calls,0)
+        log.tape=[dict(response,error=dict(code="timeout"))]
+        with self.assertRaises(ValueError):
+            log.request("q",data,[dict(data=raw)])
+        log.tape=[response]
+        log.stop_before_delivery=True
+        with self.assertRaises(ValueError):
+            log.request("q",data,[dict(data=raw)])
+        log.stop_before_delivery=False
+        self.assertEqual(log.request("q",dict(data,execution_clock={"elapsed_seconds":1}),
+                                     [dict(data=raw)]),response["output"])
+        self.assertEqual(log.calls,1)
+
     def test_fixed_work_bound_preserves_both_lanes_and_rejects_cycles(self):
         from scripts.flexed_v8_cross import two_lane_floor
         # Pickup, next pickup and return. Single server, one physical lane.

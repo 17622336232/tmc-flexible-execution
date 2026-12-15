@@ -134,5 +134,66 @@ class Archive(unittest.TestCase):
             call["input"]["current_image_id"]="../image"
             self.assertEqual(binding(f,call),set())
 
+
+class CampusEvidence(unittest.TestCase):
+    def test_optional_observation_cannot_invent_a_negative(self):
+        from itertools import product
+        from scripts.flexed_v8_evidence_transfer import view_state,verify_boolean_projection
+        for family in ("fire_and_access","fire_safety","locate_extinguisher"):
+            goal=parsed(family)
+            name=goal.target or "CP-03"
+            spec=example(family,0)[2]
+            for values in product((None,False,True),repeat=2):
+                rows=[(name,k,v,"photo") for k,v in zip(("blocked","extinguisher_present"),values)
+                      if v is not None]
+                for closed in (False,True):
+                    if closed and not rows:
+                        with self.assertRaises(ValueError):
+                            view_state(goal,rows,[name],covered=True)
+                        continue
+                    result=view_state(goal,rows,[name],covered=closed)
+                    verify_boolean_projection(goal,spec,rows,result)
+                    if not closed and not goal.target:
+                        self.assertFalse(result["settled"])
+                    if family=="fire_safety" and values[1] is None:
+                        self.assertEqual(result["waiting"],[name])
+        with self.assertRaises(ValueError):
+            verify_boolean_projection(parsed("fire_and_access"),example("fire_and_access",0)[2],
+                    [("p","blocked",False,"img")],dict(positive=["p"],excluded=[],waiting=[],settled=True))
+
+    def test_one_shared_exposure_changes_two_decisions(self):
+        from scripts.flexed_v8_evidence_transfer import view_state,hide_one_source
+        both="fire_and_access"
+        missing="fire_safety"
+        goals={k:parsed(k) for k in (both,missing)}
+        rows=[("A","blocked",True,"one"),("A","extinguisher_present",True,"one"),
+              ("B","blocked",False,"one"),("B","extinguisher_present",False,"one"),
+              ("C","blocked",False,"two"),("C","extinguisher_present",True,"two")]
+        a=view_state(goals[both],rows)
+        b=view_state(goals[missing],rows)
+        self.assertEqual(a["positive"],["C"])
+        self.assertEqual(b["positive"],["B"])
+        self.assertFalse(a["settled"] or b["settled"])
+        drops=hide_one_source(goals,rows)
+        self.assertEqual([v["reopened"] for v in drops if v["hidden"]=="one"],[["A","B"],["A","B"]])
+        self.assertEqual([v["reopened"] for v in drops if v["hidden"]=="two"],[["C"],["C"]])
+        other=rows+[("A","blocked",True,"independent")]
+        self.assertEqual(next(v["reopened"] for v in hide_one_source(goals,other)
+                              if v["task"]==both and v["hidden"]=="one"),["B"])
+
+    def test_only_target_name_may_change_in_the_control(self):
+        from scripts.flexed_v8_evidence_transfer import rebind_name,view_state
+        family="locate_extinguisher"
+        g=parsed(family)
+        text=example(family,0)[0]
+        changed=text.replace(g.target,"CP-02")
+        subject=rebind_name(g,text,changed)
+        self.assertEqual(subject.target,"CP-02")
+        self.assertFalse(view_state(subject,[(g.target,"extinguisher_present",True,"p")])["settled"])
+        self.assertTrue(view_state(subject,[("CP-02","extinguisher_present",False,"p")])["settled"])
+        for other in (text+"x",text.replace(g.target,""),text.replace(g.target,"CP-02 或 CP-04")):
+            with self.assertRaises(ValueError):
+                rebind_name(g,text,other)
+
 if __name__=="__main__":
     unittest.main()

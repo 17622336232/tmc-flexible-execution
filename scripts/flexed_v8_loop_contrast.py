@@ -97,6 +97,240 @@ class ObservedPrices(control.RowRobot):
         model.request=observed
 
 
+class SurveyStream(OnPath):
+    """Replay direct observations. Home may be followed by a report request."""
+    def __init__(self,account,folder,motion):
+        from research.flexed_v8.attachments import shown_ids
+        super().__init__(account,folder,motion)
+        for q in account.tape:
+            data=q["input"]
+            fb=data.get("last_tool_feedback") or {}
+            if (not data.get("pending_recheck") or not data["recent_actions"]
+                    or set(fb)!={"position","yaw","ok","station","note"}
+                    or fb!=data["recent_actions"][-1].get("feedback")):
+                continue
+            # A deferred early frame, then an odometry sample, then a fresh
+            # exposure at the same station. Recover only the numeric sample.
+            at=data["geometry"]["station"]
+            frames=[]
+            for pic,h in zip(shown_ids(data),q["image_sha256"]):
+                frame=read(account.check("private/robot/"+pic+".json"))
+                if frame["key"]==at:
+                    if frame["epoch"]!=self.epoch or frame["sha256"]!=h:
+                        raise ValueError("Changed odometry source")
+                    frames.append(frame)
+            if len(frames)!=2:
+                continue
+            a,b=sorted(frames,key=lambda r:r["received"])
+            sensor=dict(fb["position"],yaw=fb["yaw"])
+            j,=[i for i,r in enumerate(self.trace) if r.get("name")==a["exposure"]]
+            if (fb["station"]!=at or b["image_id"]!=data["current_image_id"]
+                    or j+1>=len(self.trace) or self.trace[j+1].get("name")!=b["exposure"]
+                    or a["received"]>=b["camera_begin"] or not close(sensor,self.goals[at])
+                    or any(distance(sensor,r["position"])>.005 or abs(sensor["yaw"]-r["yaw"])>.005
+                           for r in frames)):
+                raise ValueError("Unmatched intermediate pose")
+            self.after_frame[a["exposure"]]=sensor
+
+    def move(self,k,*,single=False,waypoint=None):
+        if k!="H":
+            if self.active=="H" and self.route:
+                raise ValueError("Unsupported departure after return")
+            return super().move(k,single=single,waypoint=waypoint)
+        home=next((r for r in self.flight if r["event"]=="move_start" and
+                   (r["key"]=="H" or r["key"].startswith("home-leg-"))),None)
+        if not home or not close(home["origin"],self.pose) or self.active=="H":
+            raise ValueError("Different return origin")
+        while self.step<len(self.trace) and self.trace[self.step]["event"]=="move_end":
+            key=self.trace[self.step]["key"]
+            if key!="H" and not key.startswith("home-leg-"):
+                raise ValueError("Different mission before return")
+            event=self.consume("move_end",key)
+            begin=next(r for r in reversed(self.flight) if r["event"]=="move_start" and r["t"]<event["t"])
+            if begin["key"]!=key:
+                raise ValueError("Missing return segment")
+            self.motion+=event["t"]-begin["t"]
+            self.active=key
+            self.route.append(key)
+        if self.active!="H" or not close(self.goals["H"],self.pose):
+            raise ValueError("Incomplete return")
+
+
+def survey_event(row):
+    """Compare decisions, grants and binding receipts. Never compare acceleration time."""
+    fields={"receipt":("call","accepted","remaining","offer","conflict","violations"),
+            "advance":("step","origin","site","selected"),
+            "commissioned-read":("step","at","image"),
+            "commissioned-action":("via","site","image","goal"),
+            "selection":("step","at","selected","target"),
+            "survey-choice":("step","at","selected","target"),
+            "read-control-offer":("granted","requested"),
+            "read-control-returned":("reason",),
+            "work-update":("call","scope","finish","on_survey")}
+    kind=row["event"]
+    if kind not in fields:
+        return None
+    result=dict(event=kind)
+    for k in fields[kind]:
+        v=row.get(k)
+        result[k]=list(v) if isinstance(v,tuple) else v
+    return result
+
+
+class ReplaySurvey(ObservedPrices):
+    """Fail at the first mismatching decision, not just a mismatching final report."""
+    def bind(self,model):
+        self.matched=0
+        self.replay_tape=model
+        model.stop_before_delivery=False
+        path="private/robot/scheduler.jsonl"
+        source=[] if path not in model.seals and model.tape[0].get("error") else lines(model.check(path))
+        self.expected=[v for entry in source
+                       if (v:=survey_event(entry)) is not None]
+        self.difference=None
+        super().bind(model)
+
+    def log(self,kind,**info):
+        super().log(kind,**info)
+        choice=survey_event(dict(event=kind,**info))
+        if choice is None:
+            return
+        old=self.expected[self.matched] if self.matched<len(self.expected) else {}
+        if self.difference or old!=choice:
+            self.replay_tape.stop_before_delivery=True
+            self.difference=self.difference or dict(old=old,replayed=choice)
+            raise ValueError("Decision or receipt changed")
+        self.matched+=1
+
+
+class SurveyLog(Recorded):
+    """Old image data and model responses only. No model transport."""
+    def request(self,prompt,data,images):
+        from hashlib import sha256
+        if self.stop_before_delivery:
+            raise ValueError("Earlier change")
+        if self.calls>=len(self.tape):
+            raise ValueError("Additional decision required")
+        old=self.tape[self.calls]
+        if sha256(prompt.encode()).hexdigest()!=old["instructions_sha256"]:
+            raise ValueError("Prompt changed")
+        if [sha256(e["data"]).hexdigest() for e in images]!=old["image_sha256"]:
+            raise ValueError("Photo changed")
+        if old.get("error"):
+            raise ValueError("No earlier answer: "+old["error"]["code"])
+        answer=super().request(prompt,data,images)
+        if self.stop_before_delivery:
+            raise ValueError("Decision or receipt changed")
+        return answer
+
+
+def study_transfer(ep):
+    """Current code, each registered public contract, and no information after divergence."""
+    from scripts.flexed_v8_row import public_controls
+    root=ep.parent
+    reg=read(root/"registration.json")
+    cfg=reg["config"]
+    if (ep.name!="flexed" or cfg["id"]!=root.name or cfg["study"]!="development"
+            or cfg["transfer"].get("mode")!="survey"):
+        raise ValueError("Requires the archived FlexED ordinary survey")
+    def support(path):
+        if digest(path)!=reg["files"].get(str(path)):
+            raise ValueError("Changed historical inputs")
+        return read(path)
+    h=support(Path(cfg["history"]))
+    whole="cross-reading-01/clock-only.json" if "whole_clock_sha256" in cfg else "cross-survey-calibration-01/clocks.json"
+    h.update(leg_span=cfg["policy"]["leg_span"],whole_surveys=support(BASE/whole))
+    if "decision_clock_sha256" in cfg:
+        h["decision_clocks"]=support(BASE/"survey-decision-clocks-01/clocks.json")
+    if "read_clock_sha256" in cfg:
+        h["commissioned"]=support(BASE/"cross-role-01/costs.json")["mobile"]
+    code=source_identity(reg)
+    tape=SurveyLog(ep,cfg)
+    settings=public_controls(cfg)
+    item=dict(group=cfg["id"],snapshot=code,reproduced=False,sends=0)
+    with TemporaryDirectory() as base:
+        p=Path(base)
+        flight=SurveyStream(tape,p/"flight",None)
+        robot=ReplaySurvey(flight,h,settings,p)
+        try:
+            d,z=control.run(robot,cfg["instruction"],p,lambda *a,**kw:None,cfg["deadline"],
+                         model=tape,trace=Timeline(p/"timeline.jsonl"),method=ep.name,
+                         settings=settings,started=monotonic())
+            if getattr(robot.inspection,"single_target",False) and isinstance(d,dict) and "records" in d:
+                from research.flexed_v8.target_scope import target_records
+                d=dict(d,records=target_records(robot.ledger,d["records"]))
+            if (d!=read(tape.check("result.json")).get("report") or tape.calls!=len(tape.tape)
+                    or z["calls"]!=tape.calls or flight.step!=len(flight.trace)
+                    or robot.matched!=len(robot.expected) or robot.difference):
+                raise ValueError("Different report, route, receipts or calls")
+            if (flight.active!="H" or robot.ledger.outstanding or not robot.ledger.permits("H")
+                    or robot.ledger.conflict or robot.ledger.violations):
+                raise ValueError("Incomplete original handoff")
+            for row in d["records"]:
+                pic=row["evidence_image_id"]
+                previous=read(tape.check("private/robot/"+pic+".json"))
+                current=read(p/(pic+".json"))
+                if (any(previous[k]!=current[k] for k in ("sha256","key","epoch","exposure"))
+                        or digest(p/(pic+".jpg"))!=previous["sha256"]):
+                    raise ValueError("Changed final observation")
+            item.update(reproduced=True)
+        except (RuntimeError,ValueError) as problem:
+            item.update(cut=str(problem)[:128])
+        retained=sum(v["event"]=="receipt" for v in robot.expected[:robot.matched])
+        item.update(matched_receipts=retained,earlier_requests=len(tape.tape),matched_events=robot.matched,
+                    action_count=flight.step,divergence=robot.difference)
+    original=audit(ep,cfg)
+    item.update(earlier_success=original["passed"])
+    if item["reproduced"] and not original["passed"]:
+        raise ValueError("Cannot promote an earlier failure")
+    return item
+
+
+def source_identity(reg):
+    from hashlib import sha256
+    import json
+    sources={}
+    for name,value in reg["files"].items():
+        if not name.endswith((".py",".sh")):
+            continue
+        path=Path(name)
+        if path.is_absolute():
+            if path.parts[-2:]!=("scripts","flexed_v8_row.py"):
+                raise ValueError("Unexpected non-portable source")
+            name="scripts/flexed_v8_row.py"
+        if name in sources:
+            raise ValueError("Ambiguous source")
+        sources[name]=value
+    if not sources:
+        raise ValueError("No code hashes")
+    return sha256(json.dumps(sources,sort_keys=True).encode()).hexdigest()
+
+
+def cross_snapshot():
+    """Account for mixed versions. No launch, old world reset, or rescoring."""
+    from collections import defaultdict
+    from scripts.flexed_v8_cross import validate
+    groups=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
+    sources=defaultdict(list)
+    rows=[]
+    for group in sorted(groups):
+        folder=BASE/group
+        reg=read(folder/"registration.json")
+        cfg=reg["config"]
+        if cfg!=read("config/flexed_v8_cross_"+group[-2:]+".json"):
+            raise ValueError("Public config and registered study disagree")
+        for arm in cfg["order"]:
+            if read(folder/arm/"start.json")["registration"]!=digest(folder/"registration.json"):
+                raise ValueError("Different versions in a group")
+        sources[source_identity(reg)].append(group)
+        if cfg["transfer"].get("mode")=="survey":
+            rows.append(study_transfer(folder/"flexed"))
+    return dict(sends=0,sources=dict(sources),rows=rows,
+        scope="Current controller under each original public contract and available history. "
+              "Exact dialogue except the replay clock. Preserved poses on a recorded route. "
+              "No changed input can release another stored response. No claim about new outcomes or durations.")
+
+
 def held_order_boundary(proposal,journal,request,body):
     """Post-hoc timing cut for a new check that retained an old command.
 
@@ -511,12 +745,22 @@ def study(ep,*,fixed=False,confirmed=False):
 
 if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
-    p.add_argument("groups",nargs="+")
+    p.add_argument("groups",nargs="*")
+    p.add_argument("--cross-snapshot",action="store_true",help="All archived original survey instructions, no service")
     p.add_argument("--fixed-controls",action="store_true")
     p.add_argument("--confirm-first",action="store_true")
     p.add_argument("--arm",choices=("flexed","early-group","without-history"),default="flexed")
     p.add_argument("--out",type=Path,required=True)
     a=p.parse_args()
+    if a.cross_snapshot:
+        if a.groups or a.confirm_first or a.fixed_controls or a.arm!="flexed":
+            p.error("Use the full cross-task register without extra controls")
+        results=cross_snapshot()
+        write(a.out,results)
+        print("Snapshots",len(results["sources"]),"Reproduced",sum(r["reproduced"] for r in results["rows"]))
+        raise SystemExit(0)
+    if not a.groups:
+        p.error("Provide a group or choose the transfer audit")
     if a.confirm_first:
         if a.fixed_controls:
             p.error("Choose one intervention")

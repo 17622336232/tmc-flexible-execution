@@ -370,6 +370,100 @@ def section(key):
 {limit_note(root,cfg,rows)}{details}<a class="up" href="#overview">回到完整任务一览 ↑</a></section>"""
 
 
+def campus_page(out):
+    """Local evidence removal controls. Include every archived multi-ID frame."""
+    from scripts.flexed_v8_evidence_transfer import transfer_campus,proposals,view_state
+    from scripts.flexed_v8_language import example
+    if out.suffix!=".html" or BASE.resolve() not in out.resolve().parents:
+        raise ValueError("Keep archived images local")
+    attachments={}
+    history=transfer_campus(attachments=attachments)
+    rules=proposals()
+    questions={"fire_and_access":"有灭火器，且通道畅通","fire_safety":"缺少灭火器"}
+    cases=[]
+    for row in history["old_max"]:
+        for pic in sorted({v["hidden"] for v in row["removals"] if len(v["subjects"])>1}):
+            observations=[v for v in row["rows"] if v[3]==pic]
+            cases.append((observations,row,pic))
+    if not cases:
+        raise ValueError("Missing shared exposures")
+    cases.sort(key=lambda x:-len(x[0]))
+    content=[]
+    for i,(observations,row,pic) in enumerate(cases,1):
+        p=attachments[row["log"],pic]
+        if digest(p)!=pic or p.suffix!=".jpg":
+            raise ValueError("Different earlier picture")
+        raw=b64encode(p.read_bytes()).decode("ascii")
+        ids=sorted({r[0] for r in observations})
+        roster=sorted({r[0] for r in row["rows"]})
+        keep=[r for r in row["rows"] if r[3]!=pic]
+        def facts(name):
+            t=[]
+            for obj,key,value,_ in observations:
+                if name!=obj:
+                    continue
+                if key=="blocked":
+                    t.append("通道被堵" if value else "通道畅通")
+                elif key=="extinguisher_present":
+                    t.append("有灭火器" if value else "没有灭火器")
+            return "，".join(t)
+        def panel(kind,photos):
+            rule=rules[example(kind,0)[0]]
+            z=view_state(rule,photos,roster)
+            showing=photos is row["rows"]
+            if not showing:
+                older=row["results"][kind]
+                changed=sorted(set(z["waiting"])-set(older["waiting"]))
+                expected,=[v["reopened"] for v in row["removals"] if v["task"]==kind and v["hidden"]==pic]
+                if changed!=expected:
+                    raise ValueError("Evidence intervention differs")
+            cells=[]
+            for name in ids:
+                if name in z["waiting"]:
+                    status,css="待查","unseen"
+                elif name in z["positive"]:
+                    status,css="列入报告","yes"
+                else:
+                    status,css="排除","no"
+                explanation=facts(name) if showing else "这张照片的读数已移除"
+                cells.append(f'<div class="which"><b>{escape(name)}</b><span class="{css}">{status}</span>'
+                             f'<small>{explanation}</small></div>')
+            return "".join(cells)
+        def question(kind,label):
+            return (f'<div class="case"><h3>{label}</h3><div class="in">{panel(kind,row["rows"])}</div>'
+                    f'<div class="gone">{panel(kind,keep)}</div></div>')
+        boxes="".join(question(k,t) for k,t in questions.items())
+        content.append(f"""<section><div class="top">共享照片 {i:02d}　/　{len(observations)} 条已核对读数</div>
+<h2>{escape(" 和 ".join(ids))}</h2>
+<input class="toggle" id="omit{i}" type="checkbox"><label for="omit{i}">暂时拿走这张照片</label>
+<div class="pair"><figure><img class="in" alt="此前校园模拟巡查现场" src="data:image/jpeg;base64,{raw}">
+<div class="gone placeholder">这张图和它支持的全部读数均已移除</div></figure>
+<div class="claims">{boxes}</div></div>
+<small>只列出图中已有真实读数的对象。其余照片保留，缺失的字段仍然未知。未据此确认整排检查完成。</small></section>""")
+    markup=f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>FlexED · 证据复用检查</title><style>{STYLE}
+main{{max-width:1100px}}section{{position:relative}}figure{{aspect-ratio:16/9;background:#e9efef}}
+.pair{{display:grid;grid-template-columns:1.13fr 1fr;gap:20px;align-items:center;margin:15px 0}}
+.claims{{display:grid;gap:14px}}.case{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}}
+.case h3{{grid-column:span 2;margin:0}}.case .in,.case .gone{{grid-column:span 2;grid-template-columns:1fr 1fr;gap:7px}}
+.case .in{{display:grid}}.which{{padding:10px;background:#f2f6f6;border-radius:6px}}.which span{{float:right;font-weight:650;font-size:14px}}
+.which small{{margin-top:7px}}.yes{{color:#006850}}.no{{color:#526676}}.unseen{{color:#945116}}
+.gone,.toggle:checked~.pair .in{{display:none}}.toggle:checked~.pair .gone{{display:grid}}
+.placeholder{{place-items:center;height:100%;color:#46616c}}.toggle{{accent-color:#087568;width:17px;height:17px;vertical-align:middle}}
+label{{cursor:pointer;color:#17566a}}.toggle:checked+label{{color:#934412}}
+@media(max-width:850px){{.pair{{grid-template-columns:1fr}}.which span{{display:block;float:none}}}}
+</style><body><main><div class="top">FLEXED　/　证据复用　·　离线检查</div>
+<h1>同一张照片，换个任务还够用吗？</h1>
+<p>对照图旁的两个问题。勾选“暂时拿走这张照片”，看哪些点需要重新核查。取消勾选即可恢复。</p>
+<small>从 16 趟旧版校园开发记录中提取全部 {len(cases)} 张有多个编号读数的照片，按读数数量排序。只复用核验过的文字和图像关联，不补读画面。旧版 max 的观察与 medium 的条件分开保存。结果只用于检查证据。</small>
+{''.join(content)}</main></body></html>"""
+    with out.open("x") as f:
+        f.write(markup)
+    print(out,len(cases))
+
+
 def render(groups,out):
     if (out.suffix!=".html" or BASE.resolve() not in out.resolve().parents or not groups
             or len(set(groups))!=len(groups) or not set(groups)<=set(TITLES)):
@@ -395,6 +489,12 @@ def render(groups,out):
 if __name__=="__main__":
     ap=ArgumentParser()
     ap.add_argument("--out",type=Path,required=True)
-    ap.add_argument("groups",nargs="+")
+    ap.add_argument("--campus",action="store_true",help="Interactive removal of each archived shared campus photo")
+    ap.add_argument("groups",nargs="*")
     args=ap.parse_args()
-    render(args.groups,args.out)
+    if args.campus and not args.groups:
+        campus_page(args.out)
+    elif args.groups and not args.campus:
+        render(args.groups,args.out)
+    else:
+        ap.error("Choose the photo intervention or the named groups")
