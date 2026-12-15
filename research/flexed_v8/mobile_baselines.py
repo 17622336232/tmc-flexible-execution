@@ -78,7 +78,23 @@ class MobileSkills(Skills):
     def view(self):
         return self.robot.active()
 
+    def step(self,op,args):
+        if op=="iv" and args==["found"] and getattr(self.contract.schema,"single_target",False):
+            t=monotonic()
+            hit=self.contract.schema.match(self.contract) is not None
+            rec=dict(op=op,args=args,started=t,ended=monotonic(),ok=True,value=hit,
+                     view=self.view(),pose=self.robot.snapshot(),observations=self.state())
+            if len(self.history)>=128:
+                raise SkillError("Bounded language action limit")
+            self.history.append(rec)
+            self.log("action",**rec)
+            return hit,False
+        return super().step(op,args)
+
     def state(self):
+        if getattr(self.contract.schema,"single_target",False):
+            match=self.contract.schema.match(self.contract)
+            return {k:k==match for k in self.contract.facts}
         if getattr(self.contract.schema,"survey_only",False):
             return {k:True for k in self.contract.facts}
         return self.contract.facts
@@ -155,6 +171,9 @@ class MobileSkills(Skills):
         answer=self.request(READ_ROW,data,images)
         self.accept(answer,data)
         self.reads.append((arg,sorted(self.records)))
+        if getattr(self.contract.schema,"single_target",False):
+            if self.contract.schema.match(self.contract) in keys:
+                return True
         if not all(k in self.state() for k in keys):
             raise SkillError("Unresolved interpretation")
         return bool(self.state()[keys[0]])

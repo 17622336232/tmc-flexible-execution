@@ -164,7 +164,14 @@ def score(folder,cfg):
     masks=read(folder/"masks.json")
     devices=read(world/"private/truth.json")["devices"]
     transfer=cfg.get("transfer")
-    if transfer and transfer.get("mode")=="survey":
+    named=(transfer or {}).get("scope")=="one"
+    if named:
+        from .target_referee import named_reference,named_item
+        required=named_reference(cfg,devices)
+        parse=lambda row,sites:named_item(row,sites,transfer["family"])
+        is_release=lambda value:False
+        second=None
+    elif transfer and transfer.get("mode")=="survey":
         required,family=survey_reference(cfg,devices)
         parse=lambda row,sites:survey_entry(row,sites,family,"provided_counts" in transfer)
         is_release=lambda value:False
@@ -187,7 +194,7 @@ def score(folder,cfg):
                 required["D"+str(i)]=d["identity"]
     aggregate=(transfer or {}).get("condition",{}).get("op")
     collective=aggregate in ("all_min","all_max")
-    sites={k for k in required if k[0]=="S"}
+    sites=({"S%d"%(i+1) for i in range(cfg["count"])} if named else {k for k in required if k[0]=="S"})
     errors=[]
     sends=lines(robot/"sends.jsonl")
     requests=lines(robot/"model_calls.jsonl")
@@ -319,6 +326,11 @@ def score(folder,cfg):
                     continue
                 if not collective and k.startswith("S") and is_release(v):
                     affirmative.setdefault(k,received)
+                if named:
+                    # Even an optional search trace cannot silently declare the
+                    # wrong physical target or mark the target as a non-match.
+                    if dict(v)["asset_id"]!=devices[int(k[1:])-1]["identity"] or dict(v)["selected"]!=(k in required):
+                        errors.append("wrong-identity:"+k)
                 support.setdefault(item,(received,index))
                 readings.setdefault(k,set()).add(v)
         if collective:

@@ -25,6 +25,10 @@ def offer_prompt(prompt,schema,*,first):
     head,sep,extra=prompt.partition(schema.offer())
     if not sep or extra:
         raise ValueError("Expected a first ordinary survey turn")
+    if getattr(schema,"single_target",False):
+        return head+FIRST.replace("全部检查工位名数组","候选搜索工位名数组（包含全部 Sn，仅表示没找到时的备选顺序）").replace(
+            "允许先拍齐再合问","允许在未找到时先取多张再合问").replace(
+            "证据齐全且","仅目标证据已齐且")
     return head+FIRST
 
 

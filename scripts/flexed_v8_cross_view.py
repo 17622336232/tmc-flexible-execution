@@ -11,7 +11,8 @@ from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 NAMES={"srdrone":"SRDrone","typefly":"TypeFly","original":"原版 GPT","flexed":"FlexED"}
 TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":"并列最少","row-cross04":"并列最多",
         "row-cross05":"校园禁停位","row-cross06":"按颜色找货",
-        "row-cross07":"全仓盘点","row-cross08":"校园找车","row-cross09":"核对订单"}
+        "row-cross07":"全仓盘点","row-cross08":"校园找车","row-cross09":"核对订单",
+        "row-cross10":"指定通道","row-cross11":"指定货位"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -70,6 +71,8 @@ def title(row):
         parts=[r["asset_id"]]
         if "vehicle_present" in r:
             parts.extend(["黄线" if r["restricted"] else "白线","有车" if r["vehicle_present"] else "无车"])
+        if "blocked" in r:
+            parts.append("受阻" if r["blocked"] else "畅通")
         if "box_count" in r:
             parts.append(str(r["box_count"])+" 箱")
         if "order_count" in r:

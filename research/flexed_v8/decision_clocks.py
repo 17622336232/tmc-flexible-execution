@@ -73,6 +73,21 @@ def adjust(priced,s,prices,options):
         gross=single-priced["motion_and_spares_s"]-options["compute_ms"]/1000.
         saving=gross-group
         yes=saving>options["margin"]
+        if options.get("single_target"):
+            home=[prices.travel(k,"H") for k in s.order]
+            if any(not 0<t<=options["home_bound"] for t in home):
+                out.update(why="missing-stop-cost",compute_s=priced["compute_s"]+perf_counter()-start)
+                return out
+            # A group reaches the final camera even if an earlier one
+            # carried the target. A one-at-a-time search may go straight home.
+            stop=min(stopping_costs(s.order,blocks["blocks"],legs,home))
+            out.update(all_sites_price=dict(selected="combine" if yes else "single",gain_s=saving),
+                       return_s=home,earliest_stop_reference_s=stop,
+                       remaining_positions=len(home),uncertain_order="uniform public permutation")
+            single=stop-home[-1]
+            gross=single-priced["motion_and_spares_s"]-options["compute_ms"]/1000.
+            saving=gross-group
+            yes=saving>options["margin"]
         out.update(selected="combine" if yes else "single",
                    why="supported-decision-clocks" if yes else "keep-overlapped-decisions",
                    single_reference_s=single,measured_upper_s=group,gain_s=saving,
@@ -87,3 +102,19 @@ def adjust(priced,s,prices,options):
     if out["compute_s"]>options["compute_ms"]/1000:
         out.update(selected="single",why="calculation-limit")
     return out
+
+def stopping_costs(order,blocks,legs,home):
+    """Expected time until an observed stop, subject to one random permutation.
+
+    Price each fixed prefix policy on every position. Give individual
+    decisions ideal overlaps, even on a hit. The same natural endpoint
+    follows the actual judgment. No knowledge of the realized permutation.
+    """
+    if (len(order)!=4 or len(set(order))!=4 or len(home)!=4
+            or any(not isfinite(v) or v<=0 for v in home)):
+        raise ValueError("Missing return from a possible stopping point")
+    for block in blocks:
+        for row in block["series"]:
+            cost(row,legs)
+            prices=[sum(max(row[j],legs[j]) for j in range(n))+row[n]+home[n] for n in range(4)]
+            yield sum(prices)/4

@@ -146,6 +146,11 @@ class Ledger:
         return self.remaining(self.facts)
 
     def remaining(self,state):
+        if getattr(self.schema,"single_target",False):
+            if self.schema.match(self):
+                return []
+            unobserved=[k for k in self.offer or self.sites if k not in self.facts]
+            return [SimpleNamespace(name=k) for k in unobserved or [self.schema.target]]
         missing=[]
         for k in self.offer or self.sites:
             if k not in state:

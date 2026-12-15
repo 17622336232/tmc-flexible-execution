@@ -201,6 +201,19 @@ def fixture(cfg):
     if "transfer" in cfg or re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]):
         from research.flexed_v8.inspection import Inspection
         t=cfg["transfer"]
+        if t.get("scope")=="one":
+            profile={"row-cross10":("campus","locate_access","CP-",("blocked",)),
+                     "row-cross11":("warehouse","locate_boxes","BAY-",("box_count","color"))}
+            scene,family,prefix,fields=profile[cfg["id"]]
+            sensor=public_controls(cfg)["inspection"]
+            if (t.get("mode")!="survey" or t["scene"]!=scene or t["family"]!=family
+                    or sensor.properties!=fields or sensor.registry!=tuple(prefix+"%02d"%n for n in range(1,5))
+                    or t.get("explicit_choice") is not True or cfg["count"]!=4 or x is not None
+                    or set(t)!={"mode","scene","family","scope","properties","subject","public_names","explicit_choice"}
+                    or "decision_clock_sha256" not in cfg or "whole_clock_sha256" in cfg
+                    or cfg["study"]!="development" or set(cfg["order"])!={"srdrone","typefly","original","flexed"}):
+                raise ValueError("Unexpected named search")
+            return None
         spec=Inspection.load(t)
         if getattr(spec,"survey_only",False):
             contracts={"row-cross05":("campus","parking",("restricted","vehicle_present"),"vehicle_present"),
@@ -248,7 +261,12 @@ def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
-        controls=platform(cfg)
+        if cfg["transfer"].get("scope")=="one":
+            from research.flexed_v8.target_scope import TargetSurvey
+            controls=dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
+                          inspection=TargetSurvey.bind(cfg["transfer"],cfg["instruction"]))
+        else:
+            controls=platform(cfg)
         if "provided_counts" in cfg["transfer"]:
             from research.flexed_v8.supplied import SuppliedSurvey
             controls["inspection"]=SuppliedSurvey.from_instruction(
@@ -434,6 +452,9 @@ def controller_run(folder,reg,method):
             model=client(robot,{k:cfg[k] for k in ("per_arm","per_request")})
             report,stats=run(public,cfg["instruction"],robot,record,timeout,model=model,
                 trace=Timeline(robot/"timeline.jsonl"),method=run_method,settings=controls,started=started)
+            if getattr(public.inspection,"single_target",False) and isinstance(report,dict) and "records" in report:
+                from research.flexed_v8.target_scope import target_records
+                report=dict(report,records=target_records(public.ledger,report["records"]))
             outcome.update(report=report,stats=stats)
         except Exception as exc:
             outcome["error"]=dict(type=type(exc).__name__,code=getattr(exc,"code",None),

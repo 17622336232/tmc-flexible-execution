@@ -101,11 +101,30 @@ def choose_pending(s,target,costs,opt,proof):
                                opt["move_bound"]+opt["check_bound"]+opt["photo_bound"])
     if tail<0:
         return no
+    # A named search can stop on this very receipt. Reserve all remaining
+    # visits above, but never count a future camera as certainly useful.
+    hit=0.
+    if opt.get("single_target"):
+        if (not s.verified_finish or s.collective_tails!=((),) or not opt.get("single_pass_camera")
+                or len(s.work())<2 or s.at!=s.work()[0]):
+            return no
+        home,away=costs.travel(s.at,"H"),costs.travel(target,"H")
+        if not (0<home<=opt["home_bound"] and 0<away<=opt["home_bound"]):
+            return no
+        hit=1./len(s.work())
     def cost(mode,r):
         if r.status!="complete" or r.duration>opt["service_bound"]:
             return Price(s.remaining,s.remaining,1,1)
         wait=r.duration-s.age
         duration=tail+(wait+motion+photo if mode=="wait" else max(wait,motion+photo))
+        if hit:
+            # Same measured pending service and unchanged continuation on
+            # a miss. On a hit pay the full non-cancellable movement and
+            # return from the new pose, including an unused photograph.
+            done=wait+home if mode=="wait" else max(wait,motion+photo)+away
+            if max(done,duration)>=s.remaining:
+                return Price.unknown(s.remaining)
+            duration=hit*done+(1.-hit)*duration
         if duration>=s.remaining:
             return Price.unknown(s.remaining)
         return Price(duration,duration)
@@ -116,4 +135,7 @@ def choose_pending(s,target,costs,opt,proof):
     decision.update(measured_context=len(alive),matched_failures=sum(r.status!="complete" for r in alive),
                     comparison_branches=len(s.collective_tails),next_approach_s=motion,shutter_s=photo,
                     prior_trigger_rate_used=False)
+    if hit:
+        decision.update(conditional_hit_mass=hit,home_here_s=home,home_after_s=away,
+                        hit_rule="one public ID, random placement among unseen sites")
     return decision

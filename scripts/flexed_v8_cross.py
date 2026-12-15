@@ -36,10 +36,11 @@ def validate_rows(rows):
     out={}
     for key,b in groups.items():
         cfg=read("config/flexed_v8_cross_"+key[-2:]+".json")
+        named=cfg["transfer"].get("scope")=="one"
         if (key!=cfg["id"] or [r["method"] for r in b]!=cfg["order"]
                 or set(cfg["order"])!={"original","srdrone","typefly","flexed"}
                 or any(not 0<int(r["dispatched"])<=cfg["per_arm"] or float(r["cap_s"])!=cfg["deadline"]
-                       or not cfg["count"]<=int(r["required"])<=2*cfg["count"]
+                       or (int(r["required"])!=1 if named else not cfg["count"]<=int(r["required"])<=2*cfg["count"])
                        or int(r["delivered"])>int(r["required"]) for r in b)):
             raise ValueError("Registration differs or a position is missing")
         by={r["method"]:r for r in b}
@@ -67,7 +68,8 @@ def summary(table):
     cohorts={"development":list(groups)}
     for key,cfg in specs.items():
         transfer=cfg["transfer"]
-        name=("one_pass" if transfer.get("mode")=="survey" else
+        name=("single_target" if transfer.get("scope")=="one" else
+              "one_pass" if transfer.get("mode")=="survey" else
               "compare_all" if transfer["condition"]["op"] in ("all_min","all_max") else "local")
         for tag in (name,transfer["scene"]):
             cohorts.setdefault(tag,[]).append(key)

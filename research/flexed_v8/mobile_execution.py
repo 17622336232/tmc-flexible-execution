@@ -226,6 +226,7 @@ class Loop:
         self.policy_method="flexed" if method in ("without-merge","without-transit","without-detail-merge") else method
         self.options=dict(settings["policy"],single_pass_camera=bool(
             getattr(getattr(robot,"inspection",None),"survey_only",False)))
+        self.options["single_target"]=getattr(getattr(robot,"inspection",None),"single_target",False)
         if settings.get("explicit_choice"):
             if not getattr(robot.inspection,"survey_only",False):
                 raise ValueError("Explicit survey choice requires a one-pass camera")
@@ -891,6 +892,7 @@ class Loop:
         retry=self.return_window.fresh_retry(self,prior,data,images)
         eligible=(self.method!="common" and (not self.recovery_due or retry) and not self.ids.debt and not self.ids.active
                   and offer and at!="H" and not self.ledger.conflict
+                  and not (self.options["single_target"] and self.ledger.permits("H"))
                   and not self.ledger.violations and self.robot.fresh()
                   and data["geometry"]["station"]==at and sha256(images[-1]["data"]).hexdigest()==image_sha256)
         def ask():
@@ -1205,6 +1207,11 @@ class Loop:
                                   facts=self.ledger.facts,epoch=self.robot.epoch)
                 self.robot.log("conditional-reserve",step=step,debt=missing,due=future,at=here,
                                source=self.held[0]["exposure"] if self.held else None)
+        if (early and self.options["single_target"] and self.ledger.permits("H")
+                and (goal=="H" or action.get("type")=="record")):
+            self.archive()
+            self.robot.log("search-overrun",step=step,site=self.robot.active())
+            early=None
         if early:
             now=self.robot.active()
             if goal==now:
