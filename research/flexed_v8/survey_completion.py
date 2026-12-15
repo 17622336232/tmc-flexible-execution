@@ -5,6 +5,7 @@ four-image transport ceiling. No camera or task-specific answer enters the
 cost comparison. The ordinary continuation stays available on rejection.
 """
 from collections import defaultdict
+from itertools import permutations
 from math import isfinite
 from statistics import median
 from time import perf_counter
@@ -45,7 +46,14 @@ def whole(s,costs,opt,intent,method):
     if method=="without-history":
         result.update(selected="combine")
         return finish("authorized-without-price")
-    if not intent.after_survey or not s.collective_tails and not intent.on_finish:
+    # A singleton empty suffix has no detail itinerary to delegate. Unlike
+    # an unknown suffix, it admits no movement during the final read. A
+    # record-only continuation still needs an actual return grant.
+    terminal_only=s.collective_tails==((),)
+    if terminal_only:
+        if not intent.on_finish or not s.verified_finish:
+            return finish("unpriced-record-continuation")
+    elif not intent.after_survey or not s.collective_tails and not intent.on_finish:
         return finish("unpriced-record-continuation")
     minimum=max(opt["min_rows"],4)
     observed=costs.prior.get("whole_surveys",())
@@ -53,10 +61,20 @@ def whole(s,costs,opt,intent,method):
             or any(not r["valid"] or not r["usable"] or not isfinite(r["seconds"])
                    or not 0<r["seconds"]<=opt["service_bound"] for r in observed)):
         return finish("no-complete-history")
-    source=clock_source(s,costs,opt)
-    sample=empirical_scenarios(s,costs.prior,minimum,source=source)
-    if not sample or not costs.shots:
-        return finish("no-single-clock")
+    if terminal_only:
+        # One independent matched single per prior layout. No need to
+        # borrow the ordering or a possible return leg of another task.
+        if (len(observed)!=len(path) or any(r.get("kind")!="multi-field"
+                or type(r.get("single")) not in (int,float) or not isfinite(r["single"])
+                or not 0<r["single"]<=opt["service_bound"] for r in observed)):
+            return finish("no-matched-terminal-history")
+    else:
+        source=clock_source(s,costs,opt)
+        sample=empirical_scenarios(s,costs.prior,minimum,source=source)
+        if not sample:
+            return finish("no-single-clock")
+    if not costs.shots:
+        return finish("no-shutter-clock")
     shot=median(costs.shots)
     legs=[costs.front_duration(a,b,minimum)+shot for a,b in zip(path,path[1:])]
     if (not 0<shot<=opt["photo_bound"] or any(not shot<t<=opt["move_bound"]+shot for t in legs)):
@@ -64,20 +82,34 @@ def whole(s,costs,opt,intent,method):
     # Over all consistent historical projections, keep the fastest singles.
     # The old task's stopping time, outcomes and route are never projected.
     blocks=defaultdict(list)
-    for r in sample[0]:
-        price=[]
-        for keep in indices(len(s.order),source):
-            times=[r["duration"][i] for i in keep[-len(path):]]
-            last=times[-1] if s.collective_tails else 0.
-            price.append(sum(max(a,b) for a,b in zip(times,legs))+last)
-        blocks[r["group"]].append(min(price))
-    baseline=robust(blocks)
+    if terminal_only:
+        # Charge the last response in full. Give sequential reads the
+        # fastest assignment of observed service times to the measured legs.
+        # These are timing sensitivities, not 24 independent task trials.
+        times=tuple(r["single"] for r in observed)
+        prices=[sum(max(a,b) for a,b in zip(order,legs))+order[-1]
+                for order in permutations(times)]
+        baseline=min(prices)
+        result.update(finish_after_all=True,alternate_single_upper_s=max(prices),
+                      permutations_checked=len(prices))
+        layouts=len(observed)
+    else:
+        for r in sample[0]:
+            price=[]
+            for keep in indices(len(s.order),source):
+                times=[r["duration"][i] for i in keep[-len(path):]]
+                last=times[-1] if s.collective_tails else 0.
+                price.append(sum(max(a,b) for a,b in zip(times,legs))+last)
+            blocks[r["group"]].append(min(price))
+        baseline=robust(blocks)
+        layouts=len(blocks)
     hold=sum(legs)+3*shot
     maximum=max(r["seconds"] for r in observed)
     overhead=opt["compute_ms"]/1000
     saved=baseline-hold-maximum-overhead
     result.update(single_reference_s=baseline,motion_and_spares_s=hold,
-                  measured_upper_s=maximum,gain_s=saved,prior_layouts=len(blocks),
+                  measured_upper_s=maximum,gain_s=saved,prior_layouts=layouts,
+                  latest_profitable_group_s=baseline-hold-overhead-opt["margin"],
                   group_layouts=len(observed),permitted_terminal_overlap=not bool(s.collective_tails),
                   risk_note="Conditional on valid readings. Reject measured extra losses. Small-sample risk remains.")
     if saved>opt["margin"]:

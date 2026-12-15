@@ -37,7 +37,8 @@ def geometry(ep,robot,*,transfer=None):
             frame=dict(agreement=agreement,sha256=digest(photo),valid=False,site=key)
             if re.fullmatch("[SD][1-6]",key):
                 if transfer:
-                    valid,areas=visibility(registry,mask,key,truth["devices"][int(key[1:])-1],transfer["scene"])
+                    valid,areas=visibility(registry,mask,key,truth["devices"][int(key[1:])-1],transfer["scene"],
+                                           survey=transfer.get("mode")=="survey")
                     frames[src.stem]=dict(frame,areas=areas,valid=bool(valid and agreement>=.90))
                     continue
                 station="equipment_station_%02d"%int(key[1:])
@@ -97,7 +98,14 @@ def score(folder,cfg):
     masks=read(folder/"masks.json")
     devices=read(world/"private/truth.json")["devices"]
     transfer=cfg.get("transfer")
-    if transfer:
+    if transfer and transfer.get("mode")=="survey":
+        from .inspection_referee import survey_expected,survey_item
+        family=transfer["family"]
+        required=survey_expected(cfg,devices)
+        parse=lambda row,sites:survey_item(row,sites,family)
+        is_release=lambda value:False
+        second=None
+    elif transfer:
         from .inspection_referee import expected,item as typed_item,released
         family=transfer["family"]
         required=expected(cfg,devices)

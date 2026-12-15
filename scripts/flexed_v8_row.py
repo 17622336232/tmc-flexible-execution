@@ -202,6 +202,15 @@ def fixture(cfg):
         from research.flexed_v8.inspection import Inspection
         t=cfg["transfer"]
         spec=Inspection.load(t)
+        if getattr(spec,"survey_only",False):
+            contracts={"row-cross05":("campus","parking",("restricted","vehicle_present"),"vehicle_present"),
+                       "row-cross06":("warehouse","color_search",("box_count",),"box_count")}
+            if (contracts.get(cfg["id"])!=(t["scene"],t["family"],spec.properties,spec.color_when)
+                    or cfg["count"]!=4 or cfg["study"]!="development" or x is not None
+                    or "whole_clock_sha256" in cfg
+                    or set(cfg["order"])!={"srdrone","typefly","original","flexed"}):
+                raise ValueError("Unregistered one-pass comparison")
+            return None
         templates={("warehouse","shortage"):("box_count<3","asset_id"),
                    ("campus","fire_and_access"):("blocked=false","extinguisher_present")}
         if spec.collective:
@@ -286,6 +295,15 @@ def registration(path,cfg):
                 or {v["site"] for v in frames.values() if v["valid"]}!=set(goals)):
             raise ValueError("Unverified measurement geometry")
         package.extend([policy,calibration/"registration.json",p,audit])
+        if cross.get("mode")=="survey":
+            from scripts.flexed_v8_survey_calibration import ROOT as source,support as matched
+            clocks=source/"clocks.json"
+            if read(clocks)!=matched():
+                raise ValueError("Survey clock history changed")
+            package.extend([clocks,source/"summary.json",source/"registration.json",
+                            Path("scripts/flexed_v8_survey_calibration.py"),Path("experiments/task_attack/tasks.py"),
+                            Path("experiments/task_attack/evaluate.py")])
+            package.extend(sorted(source.glob("*/digests.json")))
         if "whole_clock_sha256" in cfg:
             from scripts.flexed_v8_cross_photos import ROOT, support
             clocks=ROOT/"clock-only.json"
@@ -310,6 +328,11 @@ def controller_run(folder,reg,method):
     robot=folder/"private/robot"
     robot.mkdir(parents=True,exist_ok=False)
     history=read(cfg["history"])
+    if cfg.get("transfer",{}).get("mode")=="survey":
+        clocks=BASE/"cross-survey-calibration-01/clocks.json"
+        if digest(clocks)!=reg["files"][str(clocks)]:
+            raise ValueError("Changed paired clocks")
+        history=dict(history,whole_surveys=read(clocks))
     if "whole_clock_sha256" in cfg:
         support_path=BASE/"cross-reading-01/clock-only.json"
         if digest(support_path)!=cfg["whole_clock_sha256"]:
@@ -547,6 +570,11 @@ def main():
                          equipment_count=template["count"],seed={"warehouse":610781,"campus":610782}[scene])
                 if not re.fullmatch(r"cross-cal[0-9]{2}",args.group) or cfg["seed"]==template["seed"]:
                     raise ValueError("Require separate camera calibration")
+                if template["transfer"].get("mode")=="survey":
+                    expected={"cross-cal03":("warehouse",610783),"cross-cal04":("campus",610784)}
+                    if args.group not in expected or expected[args.group][0]!=scene or path!=["S1","S2","S3","S4","H"]:
+                        raise ValueError("Require an independent four-view calibration")
+                    cfg["seed"]=expected[args.group][1]
                 poses=stations(scene,cfg["equipment_count"])
             write_json(directory/"registration.json",dict(settings=cfg,route=path,goals=poses,
                        source=digest(Path(__file__)),sends=0,mode="unscored calibration"))

@@ -50,7 +50,10 @@ class RowRobot:
         self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,
                     dynamic=False,state_version=self.epoch)}}
         if self.inspection:
-            self.scene["catalog"]["scene_conditions"]["capability"]=self.inspection.card()
+            card=self.scene["catalog"]["scene_conditions"]
+            card["capability"]=self.inspection.card()
+            if getattr(self.inspection,"survey_only",False):
+                card["service_poses"]={k:v for k,v in flight.goals.items() if k=="H" or k in self.ledger.sites}
         self._end=flight.until
 
     @property
@@ -98,6 +101,8 @@ class RowRobot:
             raise RuntimeError("Epoch or shared resource limit")
         if not self.ledger.permits(k):
             self.log("denied",requested=k,missing=[v.name for v in self.ledger.outstanding])
+            if getattr(self.inspection,"survey_only",False):
+                raise ValueError("Finish the independent survey before returning. Only Sn and H exist.")
             if self.inspection:
                 raise ValueError("The matching survey must have returned and triggered review. Finish all evidence before H.")
             raise ValueError("Position is not released. Check this cabinet's returned positive or finish all readings before H.")
@@ -376,6 +381,10 @@ class Loop:
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
             return
+        one_pass=getattr(self.ledger.schema,"survey_only",False)
+        if one_pass and (self.robot.last_return or {}).get("stop"):
+            self.robot.log("survey-veto",step=self.step+1,reason="immediate-or-reported")
+            return
         precheck=0.
         if pending and pending.get("committed") and not pending["unanswered"]:
             from .survey_reserve import reserve
@@ -391,7 +400,9 @@ class Loop:
         choice=None
         if (self.options.get("sweep_pipeline") and not pending and not self.recovery_due and not self.releases
                 and self.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False):
-            if (self.options.get("flexible_width") and not self.options.get("disable_width_plan")
+            # The previous per-pair and triple models were calibrated on
+            # single-field checks and a possible conditional itinerary.
+            if (not one_pass and self.options.get("flexible_width") and not self.options.get("disable_width_plan")
                     and (not state.facts or self.options.get("resume_width") and not self.protected
                          and not self.survey_tail and not self.sweep and not self.front_repairs
                          and not self.repair_front and not self.retained and not self.ids.debt)):

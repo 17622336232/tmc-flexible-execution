@@ -104,6 +104,10 @@ class Ledger:
         return {k:self.schema.state_value(k,v) for k,v in values.items()} if self.schema else values
 
     def continuations(self):
+        # The sole terminal branch for a one-pass survey contains no
+        # follow-up visits. The final result still has to precede return.
+        if getattr(self.schema,"survey_only",False) and not self.conflict and not self.violations:
+            return ((),)
         if not self.collective or self.conflict or self.violations:
             return ()
         from .collective import possibilities
@@ -146,7 +150,8 @@ class Ledger:
         for k in self.offer or self.sites:
             if k not in state:
                 missing.append(k)
-            elif state[k] is True and detail(k) not in state:
+            elif (not getattr(self.schema,"survey_only",False)
+                  and state[k] is True and detail(k) not in state):
                 missing.append(detail(k))
         return [SimpleNamespace(name=k) for k in missing]
 

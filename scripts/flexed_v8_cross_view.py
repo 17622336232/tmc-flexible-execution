@@ -9,7 +9,8 @@ from research.flexed_v8.referee import read
 from scripts.flexed_v8_mobile_analysis import BASE,audit,clock_data
 
 NAMES={"srdrone":"SRDrone","typefly":"TypeFly","original":"原版 GPT","flexed":"FlexED"}
-TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":"并列最少","row-cross04":"并列最多"}
+TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":"并列最少","row-cross04":"并列最多",
+        "row-cross05":"校园禁停位","row-cross06":"按颜色找货"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -56,6 +57,17 @@ small{display:block}
 
 def title(row):
     f=row["facts"]
+    if "reading" in f:
+        r=f["reading"]
+        parts=[r["asset_id"]]
+        if "vehicle_present" in r:
+            parts.extend(["黄线" if r["restricted"] else "白线","有车" if r["vehicle_present"] else "无车"])
+        if "box_count" in r:
+            parts.append(str(r["box_count"])+" 箱")
+        if "color" in r:
+            parts.append({"red":"红色","blue":"蓝色","white":"白色"}.get(r["color"],r["color"]))
+        parts.append("入选" if r["selected"] else "未入选")
+        return escape(" · ".join(parts),quote=True)
     if "box_count" in f:
         return str(f["box_count"])+" 箱"
     if "blocked" in f:

@@ -27,6 +27,9 @@ class Inspection:
 
     @classmethod
     def load(cls,config):
+        if config.get("mode")=="survey":
+            from .survey import Survey
+            return Survey.load(config)
         condition=config["condition"]
         v=cls(config["first"],condition["op"],condition["value"],config["second"],
               config["survey"],config["detail"],config.get("max_surveys",3))

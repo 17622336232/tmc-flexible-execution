@@ -79,6 +79,8 @@ class MobileSkills(Skills):
         return self.robot.active()
 
     def state(self):
+        if getattr(self.contract.schema,"survey_only",False):
+            return {k:True for k in self.contract.facts}
         return self.contract.facts
 
     def capture(self):
@@ -129,6 +131,8 @@ class MobileSkills(Skills):
         if schema:
             if prompt==READ_ROW:
                 prompt="只用 question_photos 及所附图片回答，返回一个 JSON。"+schema.query()
+            if getattr(schema,"survey_only",False):
+                return super().request(schema.paper_prompt(prompt,TYPE_ROW),parameters,attachments)
             if prompt==TYPE_ROW:
                 prompt=TYPE_ROW.replace("正面检查返回是否有裂纹，近照返回是否读到编号。iv('正面工位') 查询先前的裂纹结果。",
                     "i 或 p 对 S 返回是否触发复核（"+schema.branch()+"），对 D 返回是否成功取得判断。iv('S2') 查询该处是否触发复核。复核结果为否仍是成功判读。")

@@ -73,7 +73,7 @@ def item(r,sites,family):
     return k,value,src
 
 
-def visibility(registry,mask,k,d,scene):
+def visibility(registry,mask,k,d,scene,*,survey=False):
     """Every proof must be from this object's surfaces, including negative claims."""
     import numpy as np
     h,w=mask.shape
@@ -121,4 +121,81 @@ def visibility(registry,mask,k,d,scene):
                       region("extinguisher_mount_0.2",155,29,3,.07)])
     else:
         raise ValueError("Unregistered camera platform")
+    if survey:
+        # At each standard full-bay pose, require the actual identity panel
+        # independently of the task outcome. A neighboring label is unusable.
+        if not k.startswith("S"):
+            return False,sizes
+        ident=region("reference_identity",1500,88,15,.04)
+        if scene=="campus":
+            if d["vehicle_present"]:
+                visible=region("vehicle",6000,90,55,.06) and region("vehicle_cabin",840,65,25,.06)
+            else:
+                # An obstruction can hide the back line. Require the line
+                # or the full centrally visible nonvehicle obstruction.
+                visible=(region("parking_back_line",155,80,1,.09) or
+                         region("exit_obstruction",1100,40,21,.12))
+            good=good and visible
+        good=good and ident
     return bool(good),sizes
+
+def survey_expected(config,devices):
+    """Score against the public task generator only after the robot has stopped."""
+    from random import Random
+    from experiments.task_attack.evaluate import _selected
+    from experiments.task_attack.tasks import SCENES,make_task,object_facts
+    family=config["transfer"]["family"]
+    order=[k for k in SCENES if not k.endswith("_labels")]
+    instruction,spec,_=make_task(family,devices,Random(610845+order.index(family)))
+    if instruction.partition(" 报告中以 object_id")[0]!=config["instruction"]:
+        raise ValueError("Instruction differs from the independently generated request")
+    expected={}
+    for i,d in enumerate(devices,1):
+        r=dict(asset_id=d["identity"],selected=_selected(object_facts(d),d["identity"],spec))
+        if family=="parking":
+            r.update(restricted=d["restricted"],vehicle_present=d["vehicle_present"])
+            if d["vehicle_present"]:
+                r["color"]=d["color"]
+        elif family=="color_search":
+            r["box_count"]=d["box_count"]
+            if d["box_count"]>0:
+                r["color"]=d["color"]
+        else:
+            raise ValueError("Unregistered one-pass task")
+        expected["S%d"%i]=tuple(sorted(r.items()))
+    if len({d["identity"] for d in devices})!=len(devices):
+        raise ValueError("Non-unique physical identities")
+    return expected
+
+
+def survey_item(row,sites,family):
+    """Use a separate strict field/type check, including false and absent."""
+    if (not isinstance(row,dict) or not isinstance(row.get("object_id"),str)
+            or row["object_id"] not in sites or not isinstance(row.get("facts"),dict)
+            or set(row["facts"])!={"reading"} or not isinstance(row.get("evidence_image_id"),str)
+            or not row["evidence_image_id"]):
+        return None
+    r=row["facts"]["reading"]
+    if (not isinstance(r,dict) or not isinstance(r.get("asset_id"),str) or not r["asset_id"].strip()
+            or type(r.get("selected")) is not bool):
+        return None
+    required={"asset_id","selected"}
+    if family=="parking":
+        if any(type(r.get(k)) is not bool for k in ("vehicle_present","restricted")):
+            return None
+        required.update(("vehicle_present","restricted"))
+        has_color=r["vehicle_present"]
+    elif family=="color_search":
+        if type(r.get("box_count")) is not int or r["box_count"]<0:
+            return None
+        required.add("box_count")
+        has_color=r["box_count"]>0
+    else:
+        raise ValueError("Unregistered survey")
+    if has_color:
+        required.add("color")
+        if type(r.get("color")) is not str or not r["color"].strip():
+            return None
+    if set(r)!=required:
+        return None
+    return row["object_id"],tuple(sorted(r.items())),row["evidence_image_id"]
