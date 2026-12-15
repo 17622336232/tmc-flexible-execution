@@ -255,7 +255,7 @@ def partial_plan(robot,reply,task,*,continuation=False,anchor=None):
                   leading=first[0],aggregate=plan.collective,single=plan.named)
     return plan
 
-def relation_prompt(schema,base):
+def relation_prompt(schema,base,*,typed=False):
     """Put the optional semantic offer where the normal JSON shape is declared.
 
     GPT need not generate a time policy. A null value or missing field
@@ -277,6 +277,12 @@ def relation_prompt(schema,base):
         condition=("全排都要检查时 coverage 写 all。detail_if 用条件式准确说明何时复查。"
                    "单点比较按相机定义；整排最多或最少分别写 all_max("+schema.first+") 或 all_min("+schema.first+")，并列全取。"
                    "注意复查和提前取图是不同要求。")
+    if typed and not getattr(schema,"pair_sources",False):
+        condition=('全排都要检查时 coverage 写 all。若委托，请用这个 JSON 结构，不得把整句话写入 detail_if。'
+                   '{"coverage":"all","detail_if":{"field":"测量字段","op":"比较符","value":null},"finish":"H"}。'
+                   'field 填实际观察字段。op 选 lt、gt、eq 分别表示小于、大于、等于，value 填任务规定的数值或布尔值。'
+                   '整排比较用 all_max 或 all_min 表示并列最多或最少，value 填 null。'
+                   '解释写在 reason。请按任务确定这些值，不能确定就不委托。')
     return base+"""
 这是一次普通的机器人决策。请照常给出 action，同时在同一 JSON 中明确给出 work（对象或 null）。
 该字段只用来表达未完成的检查和证据关系。缺少关系、现场限制不清、另有强制顺序或不愿委托时写 null，由你继续正常执行。
@@ -287,7 +293,7 @@ def relation_prompt(schema,base):
 若普通决策已收齐所有实拍证据，可在回 H 的 move 附 report 的 outcome 为 accepted、include_verified 为 true 授权到位交付。"""
 
 
-def bind_relation(robot,reply,task):
+def bind_relation(robot,reply,task,*,typed=False):
     """Validate a compact response now or at a later normal observation.
 
     Absence of a proposal is not a grant. A later offer has effect only
@@ -309,12 +315,25 @@ def bind_relation(robot,reply,task):
     if not start or start=="H" or not book.permits(start) or start in book.rows:
         return None
     if "coverage" not in work:
+        if typed:
+            # The new protocol is identified by the registered interface,
+            # not inferred from a missing key. Never synthesize coverage.
+            return None
         # Still understand a complete historical form, but never relax
         # its vetoes when an ordinary answer does not fit the new dialect.
         plan=partial_plan(robot,reply,task)
         return (plan,False) if plan else None
     if work.pop("coverage")!=("one" if named else "all"):
         return None
+    if typed and not dual:
+        from .relation_terms import verified
+        kind=verified(work.get("detail_if"),book.schema)
+        robot.log("condition-verification",kind_verified=kind or "unverified")
+        if not kind:
+            return None
+        # Translate a proven equality locally. Keep the untouched model
+        # response and its wording in the original private receipt.
+        work["detail_if"]=book.schema.rule
     if named and (not isinstance(work.get("keep_if"),dict)
                   or work["keep_if"].get("asset_id")!=book.schema.target):
         return None

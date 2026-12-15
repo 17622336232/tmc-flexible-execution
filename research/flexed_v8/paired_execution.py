@@ -124,7 +124,7 @@ class PairedWork:
             t=perf_counter()
             if relation:
                 from .task_constraints import bind_relation
-                bound=bind_relation(r,reply,data.get("authorized_task"))
+                bound=bind_relation(r,reply,data.get("authorized_task"),typed=loop.options.get("typed_guards",False))
                 # A missing adjunct keeps the normal path. A decline,
                 # rejected proposal, or revoked offer ends solicitation.
                 self.allow_offer=isinstance(reply,dict) and "work" not in reply and not reply.get("report")

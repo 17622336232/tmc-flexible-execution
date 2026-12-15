@@ -10,12 +10,16 @@ from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
-from scripts.flexed_v8_material_protocol import GROUPS,files
+from scripts.flexed_v8_material_protocol import GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,files
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
 PROTOCOL="9a29a9b6c4d63fd7bfefffc4e740a609d2b5bc7e770a61d436530e6b4c62a30b"
 PUBLIC=Path("docs/FLEXED_V8_MATERIAL_METRICS.csv")
+RELATION_PROTOCOL="0620a9c0782c976c62bac8837bad58cfa623744b8eb8ba9f6dba01551c930222"
+RELATION_PUBLIC=Path("docs/FLEXED_V8_RELATION_METRICS.csv")
+TYPED_PROTOCOL="f09a2034ed766a36b2e7c97d15056742fc37f2c301d4c35b9208e41023cf8aa7"
+TYPED_PUBLIC=Path("docs/FLEXED_V8_TYPED_METRICS.csv")
 
 
 def verify_protocol(groups,protocol):
@@ -28,7 +32,7 @@ def verify_protocol(groups,protocol):
         files(m["config"],m)
 
 
-def possibilities_at(cfg,events,request,event):
+def possibilities_at(cfg,events,request,event,selection=None):
     """Classify work from the visible prefix only, before reading any result.
 
     Known-next work can be covered by an ordinary asynchronous controller.
@@ -56,10 +60,21 @@ def possibilities_at(cfg,events,request,event):
     results=set()
     # Use both conservatively when a historical log did not record a
     # follow-up batching preference. Require the actual request to match.
-    for combine in (False,True):
+    state=(selection or {}).get("incumbent")
+    if cfg.get("typed_guards") and not state:
+        raise ValueError("Missing incumbent before departure")
+    if state:
+        if (state["visible"]!=ledger.facts or sorted(state["group"])!=sorted(asked)
+                or state["order"]!=grant["order"] or sorted(state["follow"])!=sorted(grant["follow"])):
+            raise ValueError("Candidate changed the visible prefix")
+        # Camera attachment order can be preserved when the itinerary
+        # changes. Use the actual collection group for physical succession.
+        grant=state
+        asked=tuple(state["group"])
+    for combine in ((state["combine"],) if state else (False,True)):
         plan=Plan(tuple(grant["order"]),tuple(grant["follow"]),bool(grant["batch"]),combine,
                   True,True,True,getattr(schema,"single_target",False),(),"prefix",ledger.collective,not dual)
-        for delayed in (False,True):
+        for delayed in ((state["delayed"],) if state else (False,True)):
             if plan.next(ledger.facts,delayed)!=asked:
                 continue
             for bits in plan.active_bits(ledger.facts):
@@ -114,7 +129,7 @@ def departure_evidence(events,grade,calls,jobs,body,cfg):
                 raise ValueError("No previous shutter at second departure")
         issued[key]=name
         kind=name[0]
-        effect=possibilities_at(cfg,events,calls[step-1],event)
+        effect=possibilities_at(cfg,events,calls[step-1],event,q)
         legs[effect]+=1
         legs[kind]+=1
         legs["second"]+=int(q["stage"]=="after-shutter")
@@ -144,6 +159,95 @@ def departure_evidence(events,grade,calls,jobs,body,cfg):
                 uncredited_motion_s=round(unlinked,6),commitments=" ".join(detail))
 
 
+def submission_gate(n,method="flexed"):
+    """Keep submission, time overlap and eventual contribution separate."""
+    cfg=config(n)
+    base=BASE/cfg["id"]/method
+    grade=read(base/"grade.json")
+    events=lines(base/"private/robot/scheduler.jsonl")
+    calls=lines(base/"private/robot/model_calls.jsonl")
+    body=clock_data(base)[1]
+    after=before=absent=0
+    used_after=0
+    overlap=adopted=0.
+    credits={(v["step"],v["key"]) for v in grade["adopted"]}
+    for event in events:
+        if event["event"]!="advance":
+            continue
+        step,site=event["step"],event["site"]
+        call=calls[step-1]
+        rel=call.get("connection_phase_seconds",{}).get("submitted")
+        planned=call["dispatched_monotonic_seconds"]
+        finish=call["return_monotonic_seconds"]
+        leg=next((a for a in body if a[0]>=event["t"] and a[2]=="move"),None)
+        if not leg or leg[3]!=site or not planned<=event["t"]<=leg[0]<finish:
+            raise ValueError("No physical commitment in the service interval")
+        if rel is None:
+            absent+=1
+            continue
+        submitted=planned+rel
+        if not planned<=submitted<=finish:
+            raise ValueError("Invalid submission time")
+        if event["t"]>=submitted:
+            after+=1
+            used_after+=int((step,site) in credits)
+        else:
+            before+=1
+        if cfg.get("typed_guards") and (event.get("local_write") is None or
+                abs(submitted-event["local_write"])>1e-5):
+            raise ValueError("Missing emission event at decision")
+        segments=[leg]
+        if (step,site) in credits:
+            p=grade["evidence"][site]["camera"]
+            shot=next(a for a in body if a[0]==p and a[2]=="photo" and a[3]==site)
+            segments.append(shot)
+        dt=sum(max(0.,min(finish,b)-max(submitted,a)) for a,b,*_ in segments)
+        overlap+=dt
+        if (step,site) in credits:
+            adopted+=dt
+    if cfg.get("typed_guards") and (before or absent):
+        raise ValueError("Advance before local write")
+    if adopted>overlap or overlap>grade["overlap_s"]+.0001:
+        raise ValueError("Extra overlap attributed to released work")
+    return dict(pre_write=before,no_write=absent,post_write=after,post_write_adopted=used_after,
+                verified_after_write_s=round(adopted,6))
+
+
+def transport(n,method):
+    """Only aggregate clocks. A reservation and a successful write differ."""
+    from scripts.flexed_v8_service_phases import split
+    folder=BASE/config(n)["id"]/method
+    body=clock_data(folder)[1]
+    grade=read(folder/"grade.json")
+    rows=lines(folder/"private/robot/model_calls.jsonl")
+    before=after=first=0.
+    submitted=complete=setup_timeouts=0
+    for call in rows:
+        detail=split(call,body)
+        link=detail["connection"]
+        if not link:
+            raise ValueError("Insufficient phase information")
+        a=call["dispatched_monotonic_seconds"]
+        b=call["return_monotonic_seconds"]
+        t=link["marks"].get("submitted")
+        submitted+=int(t is not None)
+        complete+=int(detail["complete"])
+        setup_timeouts+=int(detail["failure"]=="timeout" and link["last"]=="connecting")
+        mid=a+t if t is not None else b
+        pre=sum(max(0.,min(mid,end)-max(a,start)) for start,end,*_ in body)
+        post=sum(max(0.,min(b,end)-max(mid,start)) for start,end,*_ in body)
+        before+=mid-a-pre
+        after+=b-mid-post
+        first+=detail["blocked_pre_s"]
+    if (abs(before+after-grade["wait_s"])>1e-5 or not 0<=complete<=submitted<=len(rows)
+            or len(rows)!=grade["sends"]):
+        raise ValueError("Unmatched service clocks")
+    return dict(group=config(n)["id"],method=method,attempts=len(rows),written=submitted,
+                valid_responses=complete,connecting_timeouts=setup_timeouts,
+                blocked_until_write_s=round(before,6),blocked_after_write_s=round(after,6),
+                blocked_until_text_s=round(first,6))
+
+
 def record(n,method,version="material-01"):
     cfg=config(n)
     folder=BASE/cfg["id"]/method
@@ -155,7 +259,7 @@ def record(n,method,version="material-01"):
     jobs,body,_=clock_data(folder)
     item=departure_evidence(events,grade,calls,jobs,body,cfg)
     group=next((e for e in events if e.get("stage")=="grouping"),{})
-    grant=next((e for e in events if e["event"]=="pair-delegation"),{})
+    grant=next((e for e in events if e["event"]=="pair-delegation" and e["accepted"]),{})
     first=literal_plan(calls[0].get("output") or {},method)
     widths=[len(c["input"]["question_photos"]) for c in calls if c["input"].get("question_photos")]
     quotes=[e for e in events if e["event"]=="selection" and e.get("stage") in ("pending","after-shutter")]
@@ -181,7 +285,43 @@ def record(n,method,version="material-01"):
     priced={e["step"] for e in quotes if any("gain_s" in v for v in e.get("scores",{}).values())}
     if not priced<=eligible:
         raise ValueError("Price without a proposal")
-    return dict(base,**first,**item,delegated=bool(grant.get("accepted")),
+    relations={}
+    if cfg.get("relation_binding"):
+        observations=[e for e in events if e["event"]=="relation-response"]
+        confirmations=[e for e in observations if e["status"]=="confirmed"]
+        if len(confirmations)>1 or bool(confirmations)!=bool(grant):
+            raise ValueError("Renewed or unbound offer")
+        if any(e["status"]!="omitted" for e in observations[:-1]):
+            raise ValueError("Asked again after cancellation or delegation")
+        # The grant sequence has its step on relation-response. It is
+        # the immediate predecessor of pair-delegation on this path.
+        call=confirmations[0]["step"] if grant else 0
+        if grant and (call<1 or events.index(grant)!=events.index(confirmations[0])+1
+                      or grant.get("step",call)!=call):
+            raise ValueError("Offer and delegation are not adjacent")
+        work={}
+        if call:
+            if call>len(calls) or calls[call-1]["input"].get("question_photos"):
+                raise ValueError("A camera cannot issue a relation")
+            work=calls[call-1]["output"].get("work") or {}
+            if not work or confirmations[0]["step"]!=call:
+                raise ValueError("No ordinary offer at handoff")
+            first=literal_plan(calls[call-1]["output"],method)
+        relations=dict(offer_call=call,offer_status=" ".join(e["status"] for e in observations),
+             offer_compact=bool(work.get("coverage")),provided_stations=len(work.get("sweep",[])),
+             observed_at_offer=confirmations[0]["visible"] if confirmations else 0,
+             active_after_offer=bool(grant and widths),
+             late_start=call>1,primary_ready=bool(first["planned_batch"]))
+    if cfg.get("typed_guards"):
+        checked=[e["kind_verified"] for e in events if e["event"]=="condition-verification"]
+        relations["checked_guard"]=" ".join(checked)
+        if (grant and cfg["transfer"].get("mode")!="paired"
+                and (len(checked)!=1 or checked[0] not in ("typed","literal","expression"))):
+            raise ValueError("No proven sensor condition")
+        phase=submission_gate(n,method)
+        if phase["post_write"]!=len(item["commitments"].split()) or phase["pre_write"] or phase["no_write"]:
+            raise ValueError("Unverified timing of committed actions")
+    return dict(base,**first,**item,**relations,delegated=bool(grant.get("accepted")),
                 complete_except_transport=bool(completed),timeout_count=sum(
                     (c.get("error") or {}).get("code")=="timeout" for c in calls),
                 preparation_s=round(setup,6),initial_prep_s=round(prep[0],6),
@@ -211,6 +351,13 @@ def public(file=PUBLIC,groups=GROUPS,version="material-01"):
         raise ValueError("Missing comparison or wrong order")
     for r in rows:
         qty=lambda k:int(r[k])
+        if "offer_call" in r:
+            if (not 0<=qty("offer_call")<=qty("dispatched") or (r["delegated"]=="True")!=(qty("offer_call")>0)
+                    or (r["late_start"]=="True")!=(qty("offer_call")>1)
+                    or (r["active_after_offer"]=="True")!=(qty("offer_call")>0 and qty("readers")>0)
+                    or qty("provided_stations")>4 or qty("observed_at_offer")>8
+                    or (r["method"]!="flexed" and (r["offer_status"] or qty("offer_call")))):
+                raise ValueError("Invalid ordinary handoff")
         widths=list(map(int,r["question_widths"].split()))
         if (r["version"]!=version or not 0<=qty("priced_jobs")<=qty("eligible_jobs")<=qty("checked_jobs")
                 or not 0<=qty("second_legs")<=min(qty("local_legs"),qty("next_legs"))
@@ -260,12 +407,39 @@ def main():
     parser=ArgumentParser()
     parser.add_argument("--write",action="store_true")
     parser.add_argument("--audit",action="store_true")
-    parser.add_argument("--table",type=Path,default=PUBLIC)
+    parser.add_argument("--table",type=Path)
+    family=parser.add_mutually_exclusive_group()
+    family.add_argument("--relations",action="store_true")
+    family.add_argument("--typed",action="store_true")
+    parser.add_argument("--clocks",type=Path,help="Audit local writes. Default covers the first two cohorts together")
     args=parser.parse_args()
+    groups,signature,version,default=((RELATION_GROUPS,RELATION_PROTOCOL,"relation-01",RELATION_PUBLIC)
+            if args.relations else (GROUPS,PROTOCOL,"material-01",PUBLIC))
+    if args.typed:
+        groups,signature,version,default=STRUCTURED_GROUPS,TYPED_PROTOCOL,"typed-01",TYPED_PUBLIC
+    if args.clocks:
+        if args.relations or args.table:
+            parser.error("Use --clocks FILE for historical clocks, with --typed for the write-gated version")
+        verify_protocol(groups,signature)
+        if not args.typed:
+            verify_protocol(RELATION_GROUPS,RELATION_PROTOCOL)
+            groups+=RELATION_GROUPS
+        phases=[dict(transport(n,m),**submission_gate(n,m)) for n in groups for m in config(n)["order"]]
+        if args.write:
+            save_table(args.clocks,phases)
+        from csv import DictReader
+        with args.clocks.open(newline="") as src:
+            observed=list(DictReader(src))
+        if observed!=[{k:str(v) for k,v in item.items()} for item in phases]:
+            raise ValueError("Timing table does not match reserved jobs and write clocks")
+        print("Reconciled",len(phases),"flights",
+              {k:round(sum(v[k] for v in phases),6) for k in phases[0] if k not in ("group","method")})
+        return
+    table=args.table or default
     if args.write:
-        save_table(args.table,build())
-    rows=public(args.table)
-    if args.audit and rows!=[{k:str(v) for k,v in r.items()} for r in build()]:
+        save_table(table,build(groups,signature,version))
+    rows=public(table,groups,version)
+    if args.audit and rows!=[{k:str(v) for k,v in r.items()} for r in build(groups,signature,version)]:
         raise ValueError("Numerical rows do not match the sealed trials")
     print(json.dumps(summary(rows),indent=2))
 

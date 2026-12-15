@@ -415,7 +415,7 @@ class Loop:
                 from .material_execution import MaterialWork
                 if self.options.get("relation_binding"):
                     from .task_constraints import relation_prompt
-                    self.system=relation_prompt(schema,base_system)
+                    self.system=relation_prompt(schema,base_system,typed=self.options.get("typed_guards",False))
                 else:
                     self.system=base_system+"\n"+material_prompt(schema)
                 self.linked=MaterialWork(self)

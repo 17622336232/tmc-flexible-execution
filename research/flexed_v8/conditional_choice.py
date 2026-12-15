@@ -113,18 +113,35 @@ def role(plan,schema,group):
     return "extinguisher_present"
 
 
+def post_write(row):
+    at=row.get("write_s")
+    if type(at) not in (int,float) or not 0<=at<=row["duration"]:
+        return None
+    return row["duration"]-at
+
+
 def support(plan,facts,group,field,history,age,opt):
     """Joint outcomes and actual elapsed survival at the observable search stage."""
     rank=1+sum(k.startswith("S") for k in facts) if field=="identity_match" else 0
-    samples=[Sample(str(i),v["block"],v["duration"],tuple(v["outcome"]),
-                    "censored" if v["status"]=="timeout" else v["status"])
-             for i,v in enumerate(history) if v["n"]==len(group) and v["field"]==field
-             and (not rank or v.get("rank")==rank)]
+    # Conditional on an observed local write, connection failures are
+    # impossible for this live question. Keep them in all future costs
+    # and in the end-to-end score. Never subtract a population average
+    # from a different record or discard a post-submission timeout.
+    written=opt.get("require_write",False)
+    samples=[]
+    for i,v in enumerate(history):
+        if v["n"]!=len(group) or v["field"]!=field or rank and v.get("rank")!=rank:
+            continue
+        seconds=post_write(v) if written else v["duration"]
+        if seconds is not None:
+            samples.append(Sample(str(i),v["block"],seconds,tuple(v["outcome"]),
+                           "censored" if v["status"]=="timeout" else v["status"]))
     active,unknown=survival(samples,age)
     count=len({v.block for v in active})
     groups=windows(active,n=opt["resamples"],minimum=opt["min_rows"]) if (
         count>=opt["min_rows"] and not unknown and any(r.status=="complete" for r in active)) else {}
     return groups,dict(field=field,rank=rank,support=len(active),blocks=count,
+                      age_from="local-write" if written else "reservation",
                       censored=len(unknown),pivot=median([v.duration for v in samples]) if samples else None)
 
 
@@ -145,6 +162,89 @@ def project(plan,schema,group,field,sample):
         return tuple(v is hint for v in sample.outcome)
     # No prediction by negating a missing hint.
     return None
+
+
+
+def panel_parameters(counts,width):
+    """Exchangeable within-row correlation, estimated on completed *old* panels."""
+    mean=sum(counts)/(width*len(counts))
+    cross=sum(t*(t-1) for t in counts)/(len(counts)*width*(width-1))
+    rho=max(0.,min(1.,(cross-mean*mean)/(mean*(1-mean)))) if 0<mean<1 else 0.
+    return mean,rho
+
+
+def estimate_rate(p,rho,seen,positive):
+    return ((1-rho)*p+rho*positive)/(1-rho+rho*seen) if seen else p
+
+
+def cross_validate_counts(counts,width):
+    """Leave a layout out, then predict the next release after each prefix.
+
+    By exchangeability sum analytically over all without-replacement
+    prefixes. This uses historical *reported* releases, not evaluator labels.
+    """
+    from math import comb
+    baseline=adaptive=0.
+    for i,count in enumerate(counts):
+        p,rho=panel_parameters(counts[:i]+counts[i+1:],width)
+        for n in range(1,width):
+            for y in range(max(0,n+count-width),min(count,n)+1):
+                mass=comb(count,y)*comb(width-count,n-y)/comb(width,n)
+                truth=(count-y)/(width-n)
+                q=estimate_rate(p,rho,n,y)
+                baseline+=mass*(p*p+truth*(1.-2*p))
+                adaptive+=mass*(q*q+truth*(1.-2*q))
+    scale=len(counts)*(width-1)
+    return baseline/scale,adaptive/scale
+
+
+def update_joint(groups,plan,schema,group,facts,field,history,options):
+    """Update a joint return law from the mission's already accepted readings.
+
+    Each historical panel contributes at most once. Repeated or permuted
+    image sets carry no additional layout weight. Preserve actual service
+    time with each answer and keep censoring and failure mass unchanged.
+    """
+    if (not options.get("observed_rate") or plan.named or plan.collective
+            or len(group)!=1 or group[0] not in plan.order):
+        return groups,{}
+    observed=[facts[k] for k in plan.order if k in facts]
+    if not observed or any(type(v) is not bool for v in observed):
+        return groups,{}
+    width=len(plan.order)
+    panels={}
+    for row in history:
+        if row["field"]==field and row["n"]==width and row["status"]=="complete":
+            sample=Sample("panel",row["block"],row["duration"],tuple(row["outcome"]))
+            signs=project(plan,schema,plan.order,field,sample)
+            if signs is not None:
+                panels.setdefault(sample.block,set()).add(sum(signs))
+    counts=tuple(sorted(next(iter(v)) for v in panels.values() if len(v)==1))
+    if len(counts)<=options["min_rows"] or width<=1:
+        return groups,{"rate_update":"sparse-panels"}
+    baseline,updated=cross_validate_counts(counts,width)
+    p,rho=panel_parameters(counts,width)
+    note=dict(layouts=len(counts),base=p,correlation=rho,seen=len(observed),positive=sum(observed),
+              loo_base=baseline,loo_adaptive=updated)
+    if not updated<baseline or not 0<rho<1 or not 0<p<1:
+        return groups,dict(rate_update="preserve",rate=note)
+    q=estimate_rate(p,rho,len(observed),sum(observed))
+    note["adjusted"]=q
+    factors={}
+    for row in groups["empirical"]:
+        signs=project(plan,schema,group,field,row)
+        if signs is not None:
+            factors[row.key]=q/p if signs[0] else (1-q)/(1-p)
+    posterior={}
+    for name,values in groups.items():
+        mass=sum(v.weight for v in values if v.key in factors)
+        norm=sum(v.weight*factors[v.key] for v in values if v.key in factors)
+        if not mass or not norm:
+            posterior[name]=values
+        else:
+            posterior[name]=[replace(v,weight=v.weight*factors[v.key]*mass/norm)
+                             if v.key in factors else v for v in values]
+    return posterior,dict(rate_update="updated",rate=note)
 
 
 def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
@@ -199,6 +299,7 @@ class Calendar:
         self.retained={}
         self.losses={}
         self.risk_cache={}
+        self.surfaces={}
 
     def move(self,a,b):
         if (a,b) not in self.legs:
@@ -258,7 +359,70 @@ class Calendar:
             self.risk_cache[remaining]=min(1.,total)
         return self.risk_cache[remaining]
 
-    def price(self,program,route,sample,*,repairable=True):
+    def visible_after(self,world,path):
+        """A comparison key for the *next* window, never a launch rule.
+
+        Today's pending group will be known then. Later images will not.
+        Rank/tie bits don't exist until all measurements are in.
+        """
+        if self.plan.collective:
+            if any(k in self.plan.order for part in path[1:] for k in part):
+                return ()
+            return tuple(world[k] for k in self.plan.order)
+        if self.plan.named:
+            return tuple(world[k] for k in path[0] if k.startswith("S"))
+        return tuple(world[k] for k in path[0] if k in self.plan.order)
+
+    def by_receipt(self,paths,tags):
+        grouped={}
+        for path,tag in zip(paths,tags):
+            grouped.setdefault(tag,[]).append(path)
+        return {tag:self.guaranteed(group) for tag,group in grouped.items()}
+
+    def guaranteed(self,paths):
+        """Which successor was already certain at the *next* request?
+
+        Consider all legal worlds consistent with that newly released
+        question, including ones with zero historical probability. No
+        condition that is only revealed by that question can release a leg.
+        """
+        links={}
+        for path in paths:
+            if len(path)>1:
+                links.setdefault(path[1],set()).add(path[2][0] if len(path)>2 else None)
+        return {k:next(iter(v)) for k,v in links.items() if len(v)==1 and None not in v
+                and not (self.plan.gated and opposite(next(iter(v))) in k)}
+
+    def transferable(self,pose,sources,tail,successors):
+        """A reference may use an upcoming wait to do the same physical work.
+        Reaching B now can foreclose a later opportunity rather than save
+        a full leg. Only the immediate, already known job is considered.
+        """
+        if not successors or len(tail)<2 or self.options.get("disable_forward"):
+            return 0.
+        first=tail[0]
+        nxt=successors.get(first)
+        if (not nxt or nxt in sources or any(k in sources and k!=pose for k in first)
+                or first[-1]==nxt):
+            return 0.
+        key=(first,nxt)
+        if key not in self.surfaces:
+            duration=self.service(first)
+            job=role(self.plan,self.schema,first),len(first)
+            if job in self.extrapolated:
+                duration=0.
+            elif self.options.get("require_write"):
+                # The body waits for local submission even when the
+                # history contains a long connection setup.
+                windows=[(v["block"],post_write(v)) for v in self.costs.prior.get("two_views",())
+                         if (v["field"],v["n"])==job and v["status"]=="complete"
+                         and post_write(v) is not None]
+                duration=(median(t for _,t in windows) if
+                          len({k for k,_ in windows})>=self.options["min_rows"] else 0.)
+            self.surfaces[key]=min(duration,self.move(first[-1],nxt)+self.shot)
+        return self.surfaces[key]
+
+    def price(self,program,route,sample,*,repairable=True,examine=None):
         H=self.frame.seconds
         if (sample.status not in ("complete","unresolved") or
                 sample.status=="unresolved" and not (self.frame.repair_available and repairable)):
@@ -290,6 +454,8 @@ class Calendar:
             sources=frozenset(k for k in sources if k==pose and len(route)>1 and (
                   route[1][0]==k or self.retained.get((route[1],k),False))
                   or k!=pose and len(route)>1 and route[1]==(k,))
+        if examine is not None:
+            examine[1]=self.transferable(pose,sources,route[1:],examine[0])
         t+=self.tail(pose,sources,route[1:])
         loss=float(t>H)
         return Price(min(t,H),min(t,H),loss,loss)
@@ -304,6 +470,11 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
     plan=calendar.plan
     data={}
     compatible={}
+    protect=calendar.options.get("protect_next_wait",False)
+    tags=tuple(calendar.visible_after(w,a) if protect else () for w,a in zip(worlds,routes))
+    original_links=calendar.by_receipt(routes,tags) if protect else {():{}}
+    changed_links=calendar.by_receipt(other,tags) if protect else {():{}}
+    largest=0.
     # Acquiring a grouped photo first need not change the question order.
     # MaterialWork.question restores the approved field order by ID.
     if any(sorted(map(sorted,a[1:]))!=sorted(map(sorted,b[1:])) for a,b in zip(routes,other)):
@@ -319,16 +490,24 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
             return {"excluded":"calculation-limit"}
         signs=project(plan,schema,group,field,s)
         if signs not in compatible:
-            compatible[signs]=set((a,b) for w,a,b in zip(worlds,routes,other)
+            compatible[signs]=set((a,b,tag) for w,a,b,tag in zip(worlds,routes,other,tags)
                       if signs is None or sorted(w[k] for k in group)==sorted(signs))
         paths=compatible[signs]
         if not paths:
             return {"excluded":"incompatible-returns"}
         gain,risk=float("inf"),-1.
-        for a,b in paths:
-            left=calendar.price(reference,a,s)
-            right=calendar.price(candidate,b,s)
+        for a,b,tag in paths:
+            old=[original_links[tag],0.]
+            new=[changed_links[tag],0.]
+            left=calendar.price(reference,a,s,examine=old if protect else None)
+            right=calendar.price(candidate,b,s,examine=new if protect else None)
             difference=left.lower-right.upper
+            if protect and not (left.failure_high or right.failure_high):
+                # Stress the change without ever rewarding it for a future
+                # launch. We only debit a possible loss to the reference.
+                foregone=max(0.,old[1]-new[1])
+                largest=max(largest,foregone)
+                difference-=foregone
             # A later failed service ends both paired programs at H.
             # Never credit time saved on that mass. Protect the negative
             # case too, without diluting it by predicted outages.
@@ -349,7 +528,7 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
     # second dispatch check after the first shutter closes.
     net=min(gains.values())-max(1,len(candidate.visits))*calendar.options["compute_ms"]*.001
     delta=max(risks.values())
-    return dict(gain_s=net,risk_delta=delta,worst_gain_group=min(gains,key=gains.get),
+    return dict(gain_s=net,risk_delta=delta,foregone_s=largest,worst_gain_group=min(gains,key=gains.get),
                 empirical=gains["empirical"],accepted=net>calendar.options["margin"] and delta<=0.)
 
 
@@ -415,6 +594,9 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     result.update(diagnostic)
     if not groups:
         return finish("no-history-support")
+    groups,correction=update_joint(groups,plan,schema,group,facts,field,
+                                   costs.prior.get("two_views",()),options)
+    result.update(correction)
     calendar=Calendar(plan,schema,frame,costs,options,age,stored)
     accepted=[]
     projections={}

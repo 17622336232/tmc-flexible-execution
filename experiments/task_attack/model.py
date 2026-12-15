@@ -128,7 +128,13 @@ class ModelClient:
             record['preparation_seconds']['transport_and_reservation'] = record['dispatched_monotonic_seconds']-start
             self.calls += 1
             if self.experiment and self.dispatch_signal is not None:
-                self.dispatch_signal.set()
+                reserved = getattr(self.dispatch_signal, 'on_reservation', None)
+                if callable(reserved):
+                    # Only a timestamp is observable. A reserved attempt
+                    # need not have written any part of the attachment.
+                    reserved(record['dispatched_monotonic_seconds'], lambda: clock.get('submitted'))
+                else:
+                    self.dispatch_signal.set()
 
         try:
             args = dict(model=MODEL,instructions=instructions,text=text,access_token=token,

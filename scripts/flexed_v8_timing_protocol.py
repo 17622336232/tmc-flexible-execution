@@ -86,7 +86,7 @@ def service_type(t,view):
     return t["first" if view=="S" else "second"]
 
 
-def services(*,paired=False,history=HISTORY,include_search=False):
+def services(*,paired=False,history=HISTORY,include_search=False,include_writes=False):
     rows=[]
     sample=defaultdict(lambda:defaultdict(list))
     for ix,n in enumerate(history):
@@ -148,6 +148,12 @@ def services(*,paired=False,history=HISTORY,include_search=False):
                                  outcome=outcomes if status=="complete" else [],status=status))
                 if include_search:
                     rows[-1].update(rank=1+len(previous) if field=="identity_match" else 0)
+                if include_writes:
+                    offset=r.get("connection_phase_seconds",{}).get("submitted")
+                    if (offset is None and not error or offset is not None and
+                            (type(offset) not in (int,float) or not 0<=offset<=duration)):
+                        raise ValueError("Inconsistent local submission history")
+                    rows[-1]["write_s"]=offset
                 if field in ("blocked","box_count") and q[0]["view"][0]=="S" and len(q) in (1,4):
                     sample[(field,ix)][arm].append((tuple(z["view"] for z in q),rows[-1]))
     if not paired:

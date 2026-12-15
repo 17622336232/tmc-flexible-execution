@@ -12,6 +12,48 @@ from .native import Dispatch
 from .paired_execution import PairedWork
 
 
+class WrittenDispatch:
+    """Observe the transport's local write receipt before any intervention.
+
+    A failed connection spends one attempt without releasing motion.
+    The elapsed age uses the post-write part of each historical sample.
+    The whole cost of future services still includes setup. The signal proves
+    a local write only. Remote acceptance and interpretation are separate.
+    """
+    def __init__(self):
+        from threading import Event
+        self.bound=Event()
+        self.attempt=None
+        self.written_at=None
+
+    def on_reservation(self,at,read_submission):
+        if self.attempt is not None:
+            raise ValueError("One departure signal per reserved job")
+        self.attempt=at,read_submission
+        self.bound.set()
+
+    def is_set(self):
+        if self.written_at is None and self.bound.is_set():
+            start,read=self.attempt
+            stamp=read()
+            if type(stamp) in (float,int) and 0<=start<=stamp<=monotonic():
+                self.sent_at=start
+                self.written_at=stamp
+        return self.written_at is not None
+
+    def wait(self,timeout):
+        if self.is_set():
+            return True
+        if self.bound.is_set():
+            # The transport owns the write clock. Only poll when waiting
+            # for that timestamp; no request, retries or look-ahead.
+            from time import sleep
+            sleep(timeout)
+        else:
+            self.bound.wait(timeout)
+        return self.is_set()
+
+
 class MaterialWork(PairedWork):
     """The physical camera may advance independently of the semantic service.
 
@@ -151,12 +193,17 @@ class MaterialWork(PairedWork):
         now=monotonic()
         r,loop=self.robot,self.loop
         current=replace(self.frame(pending=True),sends=frame.sends)
+        origin=getattr(signal,"written_at",signal.sent_at)
         # Do not probe maps or issue a body action on speculative sites.
         allowed=tuple(k for k in r.flight.goals if k!="H" and r.may_capture(k))
         limit=start+loop.options["compute_ms"]*.001
         result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,loop.options,
-                      now-signal.sent_at,allowed,stored=stored,until=limit)
-        result.update(compute_s=perf_counter()-start,at=current.at,preserved=list(stored))
+                      now-origin,allowed,stored=stored,until=limit)
+        result.update(compute_s=perf_counter()-start,at=current.at,preserved=list(stored),
+                      setup_s=origin-signal.sent_at,
+                      incumbent=dict(order=self.plan.order,follow=self.plan.follow,batch=self.plan.batch,
+                                     combine=self.plan.combine_follow,delayed=self.delayed,
+                                     group=self.group,visible=known))
         if perf_counter()>=limit:
             result.update(selected="W",why="calculation-limit")
         return result,now+max(0.,limit-start)
@@ -166,7 +213,7 @@ class MaterialWork(PairedWork):
         if self.saved:
             return ask(),None
         step=loop.step
-        signal=Dispatch()
+        signal=WrittenDispatch() if loop.options.get("require_write") else Dispatch()
         model.dispatch_signal=signal
         target=None
         try:
@@ -188,7 +235,7 @@ class MaterialWork(PairedWork):
                             choice.update(selected="W",why="changed-or-unavailable")
                     r.log("selection",step=step,stage="after-shutter" if stored else "pending",**choice)
                     if choice["selected"]=="W":
-                        pivot=signal.sent_at+(choice.get("pivot") or 0.)
+                        pivot=getattr(signal,"written_at",signal.sent_at)+(choice.get("pivot") or 0.)
                         if (not pivoted and choice["why"]=="preserve" and not task.done()
                                 and monotonic()<pivot<r.execution_deadline_monotonic):
                             pivoted=True
@@ -197,7 +244,8 @@ class MaterialWork(PairedWork):
                         break
                     proof=dict(choice["proof"],valid_until=expires)
                     issued,_=launch(loop,task,lambda:r.move(site,single=True),proof=proof,event="advance",
-                                 step=step,site=site,origin=r.active(),selected=choice["selected"],sent=signal.sent_at)
+                                 step=step,site=site,origin=r.active(),selected=choice["selected"],sent=signal.sent_at,
+                                 local_write=getattr(signal,"written_at",None))
                     if not issued:
                         break
                     if stored:
