@@ -145,6 +145,32 @@ class LatestCohort(TestCase):
             self.assertEqual((r["survey_widths"],int(r["local_checks"])),("4",4))
             self.assertFalse(int(r["same_image_questions"])+int(r["duplicate_in_program"]))
 
+    def test_omit_every_task_family_as_a_whole(self):
+        from scripts.flexed_v8_results_view import families,family_checks
+        groups=families()
+        checks={r["omitted"]:r for r in family_checks(groups)}
+        report=Path("docs/FLEXED_V8_FINDINGS.md").read_text(encoding="utf-8")
+        self.assertEqual(set(checks),{None}|{task for task,_ in groups.values()})
+        self.assertEqual(len(checks[None]["common_ids"]),20)
+        for task,item in checks.items():
+            self.assertEqual(set(item["ids"]),{i for i,(t,b) in groups.items() if t!=task})
+            common={i for i in item["ids"] if all(v["passed"]=="True" for v in groups[i][1].values())}
+            self.assertEqual(set(item["common_ids"]),common)
+            def means(which):
+                return " / ".join("%.2f"%item[which][m] for m in ("original","srdrone","typefly","flexed"))
+            cols=[task or "全部保留",str(len(item["ids"])),means("restricted"),str(len(common)),means("elapsed")]
+            self.assertIn("|"+"|".join(cols)+"|",report)
+            for m,value in item["restricted"].items():
+                costs=[float(v["elapsed_s"]) if v["passed"]=="True" else 720.
+                       for v in (groups[i][1][m] for i in item["ids"])]
+                self.assertAlmostEqual(value,sum(costs)/len(costs),5)
+        dropped=checks["指定点位找灭火器"]
+        self.assertEqual((len(dropped["ids"]),len(dropped["common_ids"])),(27,19))
+        self.assertEqual(dropped["passed"],dict(original=22,srdrone=26,typefly=25,flexed=25))
+        self.assertEqual(round(dropped["elapsed"]["flexed"],2),61.56)
+        self.assertLess(checks[None]["elapsed"]["flexed"],checks[None]["elapsed"]["srdrone"])
+        self.assertGreater(dropped["elapsed"]["flexed"],dropped["elapsed"]["srdrone"])
+
     def test_full_overview_and_replay_population(self):
         from scripts.flexed_v8_results_view import families,overview
         groups=families()
@@ -153,6 +179,7 @@ class LatestCohort(TestCase):
         page=overview(groups)
         self.assertIn("689 次模型尝试",page)
         self.assertIn("超时后交齐",page)
+        self.assertIn("仍有 19 个布局四方都成功",page)
         self.assertNotIn("image_id",page)
         from html.parser import HTMLParser
         class Anchors(HTMLParser):

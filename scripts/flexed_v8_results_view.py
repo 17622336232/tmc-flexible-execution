@@ -274,6 +274,54 @@ def families():
     return groups
 
 
+def family_checks(groups):
+    """Omit each public family in turn, without ever changing the stored rows.
+
+    Both the restricted analysis and the descriptive common-success analysis
+    retain whole matched layouts. Do not average percentages across layouts.
+    """
+    for omitted in [None, *sorted({task for task,_ in groups.values()})]:
+        retained={n:b for n,(task,b) in groups.items() if task!=omitted}
+        if not retained:
+            continue
+        common={n:b for n,b in retained.items() if all(b[m]["passed"]=="True" for m in ARM)}
+        yield dict(omitted=omitted,ids=tuple(retained),common_ids=tuple(common),
+                   passed={m:sum(b[m]["passed"]=="True" for b in retained.values()) for m in ARM},
+                   restricted={m:mean(float(b[m]["restricted_s"]) for b in retained.values()) for m in ARM},
+                   elapsed={m:mean(float(b[m]["elapsed_s"]) for b in common.values())
+                            for m in ARM} if common else {})
+
+
+def family_panel(groups):
+    checks=list(family_checks(groups))
+    html=['<article id="families"><h2>分别去掉一类任务后，谁更快？</h2>',
+          '<p>第一行保留全部布局。以后每行暂时去掉一整类任务，四种方法始终比较相同的布局。'
+          '每行都是对同一份开发记录的重新计算，不能当作新试验。</p>']
+    for key,caption in (("restricted","① 计入全部失败，每格为严格通过数和受限均时（秒）"),
+                        ("elapsed","② 只看四方都严格通过的布局，每格为平均完成时间（秒）")):
+        html.append('<h3>'+caption+'</h3><div class="scroll"><table><thead><tr><th>暂时去掉的任务</th>'
+                    '<th>比较布局数</th>'+''.join('<th>'+NAMES[m]+'</th>' for m in ARM)+'</tr></thead><tbody>')
+        for row in checks:
+            ids=row["ids" if key=="restricted" else "common_ids"]
+            name=escape(row["omitted"] or "全部保留")
+            html.append(('<tr>' if row["omitted"] else '<tr class="our">')+
+                        '<td>'+name+'</td><td>'+str(len(ids))+'</td>')
+            for m in ARM:
+                prefix=('%d/%d · '%(row["passed"][m],len(ids))) if key=="restricted" else ''
+                html.append('<td>'+prefix+('%.2f'%row[key][m] if ids else '—')+'</td>')
+            html.append('</tr>')
+        html.append('</tbody></table></div>')
+    target=next((r for r in checks if r["omitted"]=="指定点位找灭火器"),None)
+    if target and target["elapsed"]:
+        times=target["elapsed"]
+        html.append('<p>去掉指定编号找灭火器的全部 %d 个布局，仍有 %d 个布局四方都成功。'
+                    '在这些布局中，FlexED 平均 %.2f 秒，原版 GPT %.2f 秒，SRDrone %.2f 秒，TypeFly %.2f 秒。</p>'%(
+                        len(groups)-len(target["ids"]),len(target["common_ids"]),times["flexed"],
+                        times["original"],times["srdrone"],times["typefly"]))
+    html.append('<p class="sub">第一张表保留了各组的失败代价。四方共同通过的均时不能代表所有任务的表现。</p></article>')
+    return ''.join(html)
+
+
 def overview(groups):
     """Plain HTML, all revisions retained. No external resources or live service."""
     def cells(name):
@@ -295,7 +343,7 @@ def overview(groups):
          '每个布局四种方法各做一趟，同一架仿真无人机、同一场景、同一基础模型 GPT-6.1 Terra medium。</p>',
          '<p>先看最近两批。每批单独计分。八批之间程序有修订，累计结果只用来追踪开发。</p>',
          '<a href="#recent">最近两批</a><a href="#all">按任务看全部记录</a>'
-         '<a href="#orders">看逐次决策和时间线</a></header>',
+         '<a href="#families">去掉一类任务再比较</a><a href="#orders">看逐次决策和时间线</a></header>',
          '<article><h2>三次不同的决定</h2>',
          '<p><strong>等答复</strong>　61 组要找指定编号。先飞和先拍都能做，但事前估计代价偏高，'
          '机器人选择等。第一个点恰好就是目标。事后看，先去拍的选择反而有节省空间。</p>',
@@ -338,6 +386,7 @@ def overview(groups):
             out.append("<tr><td>"+tag+"</td>"+"".join(
                        "<td>"+status(groups[n][1][m])+"</td>" for m in ARM)+"</tr>")
         out.append("</tbody></table></div></details>")
+    out.append(family_panel(groups))
     out.append('<article id="orders"><h2>最近十二组的每次飞行和选择</h2>'
                '<p>上行是飞行和拍照，下行是实际模型调用。两行同时有色块意味着它们同时进行。'
                '每组下方列出等待、先拍和先走的估计。早出发、拍到、允许送读、提交证据分别核对。</p>'
