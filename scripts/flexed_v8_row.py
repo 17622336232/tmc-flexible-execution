@@ -204,6 +204,10 @@ def fixture(cfg):
         spec=Inspection.load(t)
         templates={("warehouse","shortage"):("box_count<3","asset_id"),
                    ("campus","fire_and_access"):("blocked=false","extinguisher_present")}
+        if spec.collective:
+            if cfg["id"]!="row-cross03" or t["scene"]!="warehouse" or t["family"]!="shortage":
+                raise ValueError("Unregistered comparison platform")
+            templates[("warehouse","shortage")]=("all_min(box_count)","asset_id")
         if (not re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]) or x is not None
                 or (spec.rule,spec.second)!=templates.get((t["scene"],t["family"]))
                 or set(cfg["order"])!={"srdrone","typefly","original","flexed"}

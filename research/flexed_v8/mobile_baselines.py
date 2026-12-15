@@ -114,9 +114,14 @@ class MobileSkills(Skills):
                 prompt="只用 question_photos 及所附图片回答，返回一个 JSON。"+schema.query()
             if prompt==TYPE_ROW:
                 prompt=TYPE_ROW.replace("正面检查返回是否有裂纹，近照返回是否读到编号。iv('正面工位') 查询先前的裂纹结果。",
-                    "i 或 p 对 S 返回是否触发复核（"+schema.rule+"），对 D 返回是否成功取得判断。iv('S2') 查询该处是否触发复核。复核结果为否仍是成功判读。")
+                    "i 或 p 对 S 返回是否触发复核（"+schema.branch()+"），对 D 返回是否成功取得判断。iv('S2') 查询该处是否触发复核。复核结果为否仍是成功判读。")
+                if schema.collective:
+                    # A saved Boolean from a partial comparison cannot turn
+                    # true later. Illustrate the dynamic condition only.
+                    prompt=prompt.replace("示例局部条件写法 _1=i('S2');?_1==True{i('D2');} 。也可用 ?iv('S2')==True{i('D2');} 。",
+                        "仅在全部 S 结果已返回后使用动态条件，局部写法 ?iv('S2')==True{i('D2');} 。")
             prompt=prompt.replace("the stored crack judgment is positive there",
-                                  "the stored survey value satisfies "+schema.rule+" there")
+                                  ("all surveys have returned and the bay qualifies under the requested comparison. Recheck every bay via Visible after all readings, including ties" if schema.collective else "the stored survey value satisfies "+schema.rule+" there"))
         return super().request(prompt,parameters,attachments)
 
     def accept(self,reply,parameters):

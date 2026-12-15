@@ -39,8 +39,8 @@ def bundle(data,first,second,geometry,order,remaining,released,elapsed,anchor,*,
         if schema:
             # Bind both releases to full raw field values. False and zero
             # are real observations, not missing or unsuccessful responses.
-            supported=(bool(rows) and all(set(row)=={schema.first} and schema.matches(row[schema.first])
-                         for row in rows) and not any(e.get("object_id")==k for e in entries))
+            supported=(schema.supported(scope,source,entries)
+                       and not any(e.get("object_id")==k for e in entries))
         else:
             supported=any(row.get("cracked") is True for row in rows) and not any(
                 "asset_id" in row or ("cracked" in row and row["cracked"] is not True) for row in rows)

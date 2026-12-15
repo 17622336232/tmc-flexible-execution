@@ -110,7 +110,8 @@ def restart(loop):
         return State(ledger.offer,ledger.facts,k,0.,r.execution_deadline_monotonic-monotonic(),
                 loop.model.request_budget.limit-loop.model.calls,3,r.motion_limit-r.flight.motion,
                 verified_finish=r.intent.on_finish,
-                local_detail=local_grant(opt,r.intent))
+                local_detail=local_grant(opt,r.intent),
+                collective_tails=ledger.continuations() if getattr(ledger,"collective",False) else ())
     s=state()
     if opt.get("reprice_paused"):
         from .frontier_batches import resumed

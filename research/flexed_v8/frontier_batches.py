@@ -57,11 +57,18 @@ def continuation(s,opt):
         return None
     paid=[0.,0.,0]
     count=0
-    for pattern in product((False,True),repeat=len(path)):
-        current={k for k in s.order if s.facts.get(k) is True}
-        current.update(k for k,value in zip(path,pattern) if value)
+    alternatives=getattr(s,"collective_tails",())
+    possibilities=alternatives or tuple({k for k in s.order if s.facts.get(k) is True}
+                     |{k for k,value in zip(path,pattern) if value}
+                     for pattern in product((False,True),repeat=len(path)))
+    for current in possibilities:
         for loss in (None,)+path:
-            t,f,q=inbound(s.order,current,loss,opt,s.facts,local_detail=s.local_detail)
+            if alternatives:
+                # A missing measurement must be acquired before any detail.
+                from .collective import verified_suffix
+                t,f,q=verified_suffix(s.order,current,loss,opt,s.local_detail)
+            else:
+                t,f,q=inbound(s.order,current,loss,opt,s.facts,local_detail=s.local_detail)
             paid[0]=max(paid[0],t+h+p+a+2*c)
             paid[1]=max(paid[1],f+h)
             paid[2]=max(paid[2],q+1)
@@ -233,12 +240,16 @@ def valuation(s,costs,opt,rows,*,screened=False):
         if not 0<=q["overlap_s"]<=q["duration"] or not isfinite(q["duration"]):
             return []
         credit[q["group"]].append(q["overlap_s"])
-    # The terminal travel belongs to the reference. Give it even the
-    # most optimistic leave-one-layout-out historical mean.
+    # A whole-row comparison cannot release a detail or home before
+    # the final count. Previous tasks' early return legs are infeasible
+    # here, for every controller, even with the same camera and distances.
     credits=[mean(v) for v in credit.values()]
-    if len(credits)<minimum:
+    if getattr(s,"collective_tails",()):
+        last=0.
+    elif len(credits)<minimum:
         return []
-    last=max(mean(credits),(sum(credits)-min(credits))/(len(credits)-1))
+    else:
+        last=max(mean(credits),(sum(credits)-min(credits))/(len(credits)-1))
     path=forward(s)
     shot=median(costs.shots)
     legs=[(costs.front_duration(a,b,minimum) if opt.get("measured_front_cost")

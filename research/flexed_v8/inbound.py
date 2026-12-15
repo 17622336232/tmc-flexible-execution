@@ -125,8 +125,21 @@ def capacity(state,target,options):
     retry_steps=max(2,return_bound(state.at,target),
                     max((return_bound(a,b) for a,b in zip(head[1:],head[2:]) if overlaps(a,b)),default=0))
     branches={}
-    for bits in product((False,True),repeat=len(open_sites)):
-        released=dict(zip(open_sites,bits))
+    tails=getattr(state,"collective_tails",())
+    if tails:
+        # A single late result can change the status of many earlier sites.
+        # This branch key exists only after the entire measurement phase.
+        if (not target.startswith("S") or set(open_sites)!=(set(state.order)-set(state.facts))
+                or any(k not in state.order or value is not False for k,value in state.facts.items())
+                or any(not subset or set(subset)-set(state.order) for subset in tails)):
+            return dict(ok=False,why="inconsistent-collective")
+        keys=("comparison",)
+        domains={"comparison":tuple(range(len(tails)))}
+    else:
+        keys=open_sites
+        domains={k:(False,True) for k in keys}
+    for bits in product(*(domains[k] for k in keys)):
+        released=({k:k in tails[bits[0]] for k in state.order} if tails else dict(zip(open_sites,bits)))
         nominal=tail_order(state,released,head)
         choices=(completion_routes(position,nominal,state.local_detail)
                  if options.get("reserve_terminal_order") and position in open_sites else ((nominal,0),))
@@ -146,8 +159,8 @@ def capacity(state,target,options):
     # suffix, since this experiment has no intermediate release dates/TTL.
     def test(recovery):
         path=(Segment("one-recovery",(),{():recovery},entry=position,exit=position),
-              Segment("released-details-and-home",open_sites,branches,entry=position,exit="H"))
-        result=certify(path,{k:(False,True) for k in open_sites},{k:first[0] for k in open_sites},
+              Segment("released-details-and-home",keys,branches,entry=position,exit="H"))
+        result=certify(path,domains,{k:first[0] for k in keys},
                   Limits(state.remaining,energy=state.motion_left,sends=state.sends,origin=position,destination="H"),
                   prefix=Load(*first,exit=position),depth=0)
         return path,result

@@ -365,7 +365,8 @@ class Loop:
                    verified_finish=self.robot.intent.on_finish,
                    local_detail=local_grant(self.options,self.robot.intent),
                    retry_window=rejoin_permitted(self,self.robot.intent),
-                   retry_spent=self.return_window.spent(self,self.robot.intent))
+                   retry_spent=self.return_window.spent(self,self.robot.intent),
+                   collective_tails=self.ledger.continuations())
         if pending and (pending["order"]!=state.order or pending["facts"]!=state.facts
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
@@ -392,7 +393,7 @@ class Loop:
                 from .frontier_batches import propose as variable_plan
                 from .detail_route import authorized
                 trial=variable_plan(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed,
-                          released_pair=authorized(self.robot.intent) and self.ids.misses==3
+                          released_pair=not state.collective_tails and authorized(self.robot.intent) and self.ids.misses==3
                           and not (self.ids.blocked or self.ids.debt or self.ids.book or self.ids.suffix))
                 if trial["selected"]=="combine":
                     choice=trial
@@ -400,7 +401,7 @@ class Loop:
                     precheck+=trial["compute_s"]
                     self.robot.log("front-schedule-declined",step=self.step+1,decision=trial)
             from .sweep import applicable,propose
-            if not choice and applicable(state,self.options):
+            if not choice and not state.collective_tails and applicable(state,self.options):
                 trial=propose(state,self.robot.costs,self.options,self.policy_method,self.robot.intent.on_owed)
                 if trial["selected"]=="combine":
                     choice=trial
@@ -408,6 +409,10 @@ class Loop:
                     precheck+=trial["compute_s"]
                     self.robot.log("sweep-rejected",step=self.step+1,reason=trial["why"],
                                    estimate=trial.get("value"),proof=trial["proof"])
+        if not choice and state.collective_tails:
+            # The old two-site shortcut depends on independent local triggers.
+            # Preserve the general packet search or re-evaluate a single in flight.
+            choice=dict(selected="single",why="await-collective-release",compute_s=0.)
         if not choice:
             choice=pair_select(state,self.robot.costs,self.options,self.policy_method,recovery=pending,
                               can_redirect=self.robot.intent.on_owed)
@@ -895,7 +900,8 @@ class Loop:
                             verified_finish=bool(self.options.get("standing_offer") and prior.on_finish),
                             local_detail=local_grant(self.options,prior),
                             retry_window=rejoin_permitted(self,prior),
-                            retry_spent=self.return_window.spent(self,prior))
+                            retry_spent=self.return_window.spent(self,prior),
+                            collective_tails=self.ledger.continuations() if at.startswith("S") else ())
                         if paired:
                             from .pair_schedule import overlap
                             debt=tuple((self.cover or {}).get("unanswered",()))
@@ -1227,13 +1233,12 @@ class Loop:
             goal="H"
             reply={**reply,"action":action,"report":dict(outcome="accepted",include_verified=True)}
         rep=reply.get("report")
-        if (isinstance(rep,dict) and rep.get("include_verified") is True and rep.get("outcome")=="accepted"
-                and self.ledger.permits("H") and not self.ledger.violations and
-                not rep.get("records") and (goal=="H" or action.get("type")=="submit")):
+        verified=self.ledger.verified_records(rep) if rep else None
+        if verified is not None and (goal=="H" or action.get("type")=="submit"):
             if goal=="H":
                 fb=execute(action)
             if self.robot.active()=="H" and (not fb or fb.get("ok")) and self.robot.fresh():
-                reply={**reply,"action":{"type":"submit"},"report":{**rep,"records":list(self.ledger.rows.values())}}
+                reply={**reply,"action":{"type":"submit"},"report":{**rep,"records":verified}}
                 self.robot.log("authorized-home-submit",step=step)
         return reply,fb
 

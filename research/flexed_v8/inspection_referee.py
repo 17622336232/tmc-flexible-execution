@@ -9,9 +9,13 @@ def expected(config,devices):
     t=config["transfer"]
     fields={}
     if t["family"]=="shortage":
+        op=t.get("condition",{}).get("op","lt")
+        if op not in ("lt","all_min","all_max"):
+            raise ValueError("Missing reference for requested selection")
+        counts=[d["box_count"] for d in devices]
         for i,d in enumerate(devices,1):
             fields["S%d"%i]=d["box_count"]
-            if d["box_count"]<3:
+            if (d["box_count"]<3 if op=="lt" else d["box_count"]==(min(counts) if op=="all_min" else max(counts))):
                 fields["D%d"%i]=d["identity"]
     elif t["family"]=="fire_and_access":
         for i,d in enumerate(devices,1):
@@ -34,6 +38,19 @@ def released(family,value):
     if family=="fire_and_access":
         return value is False
     raise ValueError("Unknown release")
+
+
+def selected(sites,readings,op):
+    """Independent, receipt-level comparison. A missing or disputed count blocks all."""
+    if op not in ("all_min","all_max"):
+        raise ValueError("Unregistered aggregate")
+    if not sites or any(len(readings.get(k,()))!=1 for k in sites):
+        return set()
+    counts={k:next(iter(readings[k])) for k in sites}
+    if any(type(v) is not int or v<0 for v in counts.values()):
+        return set()
+    return {k for k,v in counts.items() if all(
+        v<=other if op=="all_min" else v>=other for other in counts.values())}
 
 
 def item(r,sites,family):

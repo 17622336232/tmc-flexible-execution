@@ -280,8 +280,12 @@ def adjust(state,costs,opt,values,legs,shot):
             # At a late decision the next price may vary across alignments.
             # Do not use the first alignment to credit a different one.
             penalty=0. if v["opening_already_available"] else min(p[2] for p in paths)
-            credits=[(row["credit"],"path"),(v["terminal_credit_s"],"pooled")]
-            if (projected and opt.get("refresh_short_suffix")
+            barrier=bool(getattr(state,"collective_tails",()))
+            # Only a legally reachable destination can overlap a judgment.
+            # All submitted survey results are prerequisites of every detail.
+            credits=[(0. if barrier else row["credit"],"path"),
+                     (0. if barrier else v["terminal_credit_s"],"pooled")]
+            if (not barrier and projected and opt.get("refresh_short_suffix")
                     and any(x is True for x in state.facts.values())):
                 # The active evidence already releases a destination. As an
                 # additional stress allow the reference its entire final wait.

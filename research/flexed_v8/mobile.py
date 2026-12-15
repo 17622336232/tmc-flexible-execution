@@ -85,9 +85,57 @@ class Ledger:
         return self.schema.name(k) if self.schema else field(k)
 
     @property
+    def collective(self):
+        return bool(self.schema and self.schema.collective)
+
+    @property
+    def measurements(self):
+        return {k:r["facts"][self.name(k)] for k,r in self.rows.items() if k not in self.conflict}
+
+    @property
     def facts(self):
-        values={k:r["facts"][self.name(k)] for k,r in self.rows.items() if k not in self.conflict}
+        values=self.measurements
+        if self.collective:
+            # A present S key is a real measurement. The associated bit means
+            # *currently authorized*. Before the last receipt all bits are off.
+            permitted=self.schema.released(self.sites,values)
+            return {k:(k in permitted if k in self.sites else self.schema.state_value(k,v))
+                    for k,v in values.items()}
         return {k:self.schema.state_value(k,v) for k,v in values.items()} if self.schema else values
+
+    def continuations(self):
+        if not self.collective or self.conflict or self.violations:
+            return ()
+        from .collective import possibilities
+        return possibilities(self.sites,self.measurements,self.schema.op)
+
+    def verified_records(self,rep):
+        """Honor include_verified only when every explicit row agrees with the closed ledger."""
+        if (not isinstance(rep,dict) or rep.get("outcome")!="accepted"
+                or rep.get("include_verified") is not True or not self.permits("H")
+                or self.violations or self.conflict):
+            return None
+        records=rep.get("records")
+        if records is None or records==[]:
+            return list(self.rows.values())
+        if not self.schema or not isinstance(records,list) or len(records)>len(self.rows):
+            return None
+        seen=set()
+        for row in records:
+            fields=self.schema.fields(row,self.sites)
+            if len(fields)!=1:
+                return None
+            key,_=fields[0]
+            expected=self.rows.get(key)
+            if (not expected or key in seen or set(row)-set(expected)-{"note"}
+                    or "note" in row and not isinstance(row["note"],str)
+                    or any(row.get(k)!=v for k,v in expected.items())):
+                return None
+            seen.add(key)
+        # The explicit grant includes *all* verified rows, even if the model
+        # repeats a subset to attach notes. Do not infer authorization from
+        # the subset itself, and never replace its source or field values.
+        return records+[row for key,row in self.rows.items() if key not in seen]
 
     @property
     def outstanding(self):
@@ -138,7 +186,9 @@ class Ledger:
                 if (not meta or meta.get("epoch")!=self.epoch or meta.get("key")!=k or
                         not meta.get("sha256") or not 0<=meta.get("received",-1)<=received):
                     continue
-                if k.startswith("D") and meta["received"]<self.released.get(shell(k),inf):
+                started=meta.get("camera_begin") if self.schema else meta["received"]
+                if k.startswith("D") and (type(started) not in (int,float) or not isfinite(started)
+                        or not self.released.get(shell(k),inf)<=started<=meta["received"]):
                     self.violations.append(["unreleased-source",k,src])
                     continue
                 if k in self.rows and self.rows[k]["facts"][self.name(k)]!=v:
@@ -150,6 +200,11 @@ class Ledger:
                 if k.startswith("S") and (self.schema.matches(v) if self.schema else v is True):
                     self.released.setdefault(k,received)
                 accepted.append(k)
+        if self.collective:
+            # Commit atomically. An S in this answer cannot authorize another
+            # field from the same request. A conflict invalidates the barrier.
+            permitted=self.schema.released(self.sites,self.measurements)
+            self.released={k:self.released.get(k,received) for k in permitted}
         return accepted
 
 
@@ -191,6 +246,8 @@ class State:
     # can then service the already released adjacent D on the way back.
     retry_window: bool = False
     retry_spent: bool = False
+    # Possible final release sets, never current action permissions.
+    collective_tails: tuple = ()
 
     def work(self):
         surveys=[k for k in self.order if k not in self.facts]
@@ -292,6 +349,8 @@ def certificate(s, next_site, costs, options):
     reserved recapture and read. A service outage or repeated unreadability
     remains a failure, never a promised successful reply.
     """
+    if s.collective_tails and not options.get("inbound_recourse"):
+        return dict(ok=False,why="needs-complete-survey")
     if options.get("inbound_recourse"):
         from .inbound import capacity
         return capacity(s,next_site,options)
@@ -511,8 +570,13 @@ def select(s,costs,options,method="flexed",*,can_defer=True):
         answer["why"]="joint-"+proof["why"]
         return finish()
     if method in ("prefetch","without-history"):
-        answer.update(selected="defer" if method=="without-history" and can_defer and s.at.startswith("S") else "backtrack",
-                      why="fixed-legal")
+        action=("advance-survey" if s.collective_tails else
+                "defer" if method=="without-history" and can_defer and s.at.startswith("S") else "backtrack")
+        answer.update(selected=action,why="fixed-legal")
+        return finish()
+    if s.collective_tails:
+        from .collective import choose_pending
+        answer.update(choose_pending(s,target,costs,options,proof))
         return finish()
     groups=histories(s,costs,options)
     # Every candidate at this dispatch sees the same measured shutter

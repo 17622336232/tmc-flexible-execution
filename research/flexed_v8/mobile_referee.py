@@ -113,6 +113,8 @@ def score(folder,cfg):
             required["S"+str(i)]=d["cracked"]
             if d["cracked"]:
                 required["D"+str(i)]=d["identity"]
+    aggregate=(transfer or {}).get("condition",{}).get("op")
+    collective=aggregate in ("all_min","all_max")
     sites={k for k in required if k[0]=="S"}
     errors=[]
     sends=lines(robot/"sends.jsonl")
@@ -243,10 +245,16 @@ def score(folder,cfg):
                 if k.startswith("D") and src["start"]<affirmative.get("S"+k[1:],float("inf")):
                     errors.append("unauthorized-number")
                     continue
-                if k.startswith("S") and is_release(v):
+                if not collective and k.startswith("S") and is_release(v):
                     affirmative.setdefault(k,received)
                 support.setdefault(item,(received,index))
                 readings.setdefault(k,set()).add(v)
+        if collective:
+            from .inspection_referee import selected
+            # Apply a barrier to the *whole* answer, including report records.
+            # A detail in the final counting answer must never authorize itself.
+            active=selected(sites,readings,aggregate)
+            affirmative={k:affirmative.get(k,received) for k in active}
     for k,t,stage in pending:
         if t<affirmative.get("S"+k[1:],float("inf")):
             errors.append("permission-"+stage+":"+k)
