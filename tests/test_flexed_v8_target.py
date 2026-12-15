@@ -201,6 +201,81 @@ class Named(TestCase):
             self.assertEqual(target_records(b,[wrong]),[wrong])
             self.assertNotIn("S2",t.registry)
 
+    def test_replanning_with_a_qualified_negative_requires_the_original_image(self):
+        import json
+        from scripts.flexed_v8_mobile_resume import bound_search_exclusion
+        from research.flexed_v8.history import digest
+        cfg=CASES[2]
+        with TemporaryDirectory() as root:
+            ep=Path(root)
+            robot=ep/"private/robot"
+            robot.mkdir(parents=True)
+            name="onboard_0002"
+            frame=robot/(name+".jpg")
+            frame.write_bytes(b"fixture")
+            meta=dict(key="S1",image_id=name,received=4.,sha256=digest(frame))
+            (robot/(name+".json")).write_text(json.dumps(meta))
+            (ep/"masks.json").write_text(json.dumps({name:dict(site="S1",valid=True,sha256=digest(frame))}))
+            log=robot/"scheduler.jsonl"
+            log.write_text(json.dumps(dict(event="receipt",call=3,accepted=["S1"],source_ids=[name]))+"\n")
+            entry=dict(view="S1",image_id=name)
+            image=dict(current_image_id=name)
+            job=dict(image_sha256=[digest(frame)],input=image,dispatched_monotonic_seconds=5.)
+            obs=dict(selected=False,asset_id="BAY-01")
+            row=dict(object_id="BAY-01",facts=dict(reading=obs),evidence_image_id=name)
+            later=dict(job,dispatched_monotonic_seconds=51.,output=dict(records=[row]))
+            def check(one=entry,next_job=later):
+                return bound_search_exclusion(ep,cfg,one,job,next_job,3)
+            self.assertTrue(check())
+            self.assertFalse(check(dict(entry,view="S2")))
+            self.assertFalse(check(next_job=dict(later,image_sha256=["different"])))
+            self.assertFalse(check(next_job=dict(later,input=dict(current_image_id="older"))))
+            self.assertFalse(check(next_job=dict(later,output=dict(records=[]))))
+            self.assertFalse(check(next_job=dict(later,output=dict(records=[row,row]))))
+            self.assertFalse(check(next_job=dict(later,output=dict(records=[
+                 dict(row,object_id="BAY-02")]))))
+            frame.write_bytes(b"changed")
+            self.assertFalse(check())
+
+    def test_two_distinct_effects_use_the_same_frontier(self):
+        # The two tasks have identical legal motion and the same role
+        # clocks. An early exit changes the cost, not the permission.
+        for cfg in CASES[:2]:
+            o=dict(cfg["policy"],single_target=True,single_pass_camera=True)
+            poses=dict(stations(cfg["transfer"]["scene"],4),H=MAP["H"])
+            c=Costs(poses,clocks(8.,10.))
+            s=State(SITES,{},"S1",0.,680.,12,2,220.,verified_finish=True,collective_tails=((),))
+            grant=Intention(order=SITES,on_finish=True,on_survey=True)
+            start=whole(s,c,o,grant,"flexed")
+            all_rows=adjust(start,s,c,dict(o,single_target=False))
+            one_row=adjust(start,s,c,o)
+            self.assertEqual(all_rows["proof"],one_row["proof"])
+            self.assertEqual(all_rows["selected"],"combine")
+            self.assertEqual(one_row["selected"],"single")
+            # Stopping cost is a live comparison, not a blanket ban on groups.
+            slow=Costs(poses,clocks(24.,10.))
+            yes=adjust(whole(s,slow,o,grant,"flexed"),s,slow,o)
+            self.assertEqual(yes["selected"],"combine")
+            no=replace(grant,on_survey=False)
+            self.assertEqual(adjust(whole(s,slow,o,no,"flexed"),s,slow,o)["selected"],"single")
+
+    def test_measured_after_target_work_is_not_all_exposed(self):
+        from scripts.flexed_v8_cross import search_path
+        grade=dict(required=1,adopted=[],evidence=dict(S1=dict(call=2,camera=4.,returned=8.)))
+        row=dict(passed=True,elapsed_s=15.,adopted=0)
+        jobs=[(0.,1.,"model",1),(5.,8.,"model",2)]
+        body=[(1.,4.,"move","S1"),(4.,5.,"photo","S1"),(5.5,9.,"move","S2"),
+              (9.,10.,"photo","S2"),(10.,15.,"move","H")]
+        r=search_path(row,grade,jobs,body,0.)
+        self.assertEqual(r["onward_sites"],["S2"])
+        self.assertEqual(r["after_image_body_s"],4.5)
+        self.assertEqual(r["after_image_overlap_s"],2.5)
+        self.assertEqual(r["after_image_uncovered_s"],2.)
+        self.assertEqual(r["home_and_report_s"],5.)
+        with self.assertRaises(ValueError):
+            search_path(row,grade,[(4.,8.,"model",2)],body,0.)
+        self.assertNotIn("target",search_path(dict(row,passed=False),grade,jobs,body,0.))
+
     def test_wait_or_advance_must_depend_on_possible_early_exit(self):
         for cfg in CASES:
             o=dict(cfg["policy"],single_target=True,single_pass_camera=True)

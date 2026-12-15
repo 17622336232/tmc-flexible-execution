@@ -71,6 +71,9 @@ def summary(table):
         name=("single_target" if transfer.get("scope")=="one" else
               "one_pass" if transfer.get("mode")=="survey" else
               "compare_all" if transfer["condition"]["op"] in ("all_min","all_max") else "local")
+        if transfer.get("scope")=="one":
+            version="physical_id" if transfer.get("reference")=="from_photo" else "station_id"
+            cohorts.setdefault(version,[]).append(key)
         for tag in (name,transfer["scene"]):
             cohorts.setdefault(tag,[]).append(key)
     def cohort(keys):
@@ -85,7 +88,17 @@ def summary(table):
                                       "elapsed_s","overlap_s","serial_same_trace_s")}
         if abs(observed["elapsed_s"]+observed["overlap_s"]-observed["serial_same_trace_s"])>.0001:
             raise ValueError("Overlap not reconciled")
+        # Compare clock components over the exact same successful missions.
+        shared_clocks=shared["all_succeeded"]["groups"]
+        fixed={}
+        for m in ("srdrone","typefly","original","flexed"):
+            success=[r for r in part if r["group"] in shared_clocks and r["method"]==m]
+            if success:
+                fixed[m]={k:sum(float(r[k]) for r in success)/len(success)
+                          for k in ("elapsed_s","dispatched","wait_s","service_s","overlap_s","body_s","other_s",
+                                    "serial_same_trace_s","fixed_3_5s","fixed_6s","fixed_9s")}
         return dict(all_four=shared,matched=matched,flexed_on_success=observed,
+                    same_missions=shared_clocks,same_mission_means=fixed,
                     dispatches=sum(int(r["dispatched"]) for r in part))
     return {name:cohort(keys) for name,keys in cohorts.items()}
 

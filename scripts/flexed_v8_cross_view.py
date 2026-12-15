@@ -126,13 +126,14 @@ def evidence(folder,meta,cap):
             body.append(f'<span title="{text}" class="b{color}" style="left:{(a-start)/cap*100:.4f}%;width:{(b-a)/cap*100:.4f}%">{label}</span>')
         return '<div class="times">'+"".join(body)+"</div>"
     jobs,moves,_=clock_data(folder)
+    status=stop_info(read(folder.parent/"registration.json")["config"],folder,meta)
     passed="通过" if g["strict"] else "未通过"
     reason={"failed-request":"模型请求曾失败。即使后来补齐结果，仍按原规则记为未通过。"}
     detail=" · ".join(escape(reason.get(v,v)) for v in g["failures"])
     t=NAMES[meta["method"]]
     extra=("" if t!="FlexED" else f'。调度器提前取得并采用 {meta["photographed_while_waiting"]} 张，主动推迟 {g["postponements"]} 次')
     return f"""<details{' open' if t=='FlexED' else ''}><summary>{t}　{passed} · {g["delivered"]}/{g["required"]} 项 · 查看时间线和照片</summary>
-<p>{detail}</p><small>模型请求　数字代表第几问，包含与行动重叠的时间</small>{track(jobs,1)}
+{status}<p>{detail}</p><small>模型请求　数字代表第几问，包含与行动重叠的时间</small>{track(jobs,1)}
 <small>移动和拍摄　S 为常规点，D 为近拍点，H 为起点，棕色短线表示拍摄</small>{track(moves,0)}
 <p class="hint">实际行动与模型推理重叠 {g["overlap_s"]:.2f} 秒{extra}。时间线两行使用同一比例，悬停可查看起止时间。</p>
 <div class="pics">{''.join(img for _,img in sorted(photos))}</div></details>"""
@@ -141,13 +142,17 @@ def evidence(folder,meta,cap):
 def behavior(row,folder):
     """Keep apparent success distinct from a verified change in behavior."""
     if not row["passed"]:
+        if "failed-request" in row["errors"]:
+            return "请求失败，未通过"
+        if row["group"]=="row-cross10":
+            return "编号规则冲突，未返航"
         return "未通过"
     events=lines(folder/"private/robot/scheduler.jsonl")
     actions=[]
     if any(e["event"]=="search-overrun" for e in events):
         actions.append("已拍到目标，等待时多走一处")
     if row["adopted"]:
-        actions.append("提前取证并采用 %d 张"%row["adopted"])
+        actions.append("提前动作的证据交付 %d 张"%row["adopted"])
     if row["deferred"]:
         actions.append("推迟复核 %d 次"%row["deferred"])
     used=read(folder/"grade.json")["evidence"]
@@ -182,7 +187,10 @@ def matrix(groups):
             cells.append("<td>"+cell+"</td>")
             if k=="flexed":
                 description=behavior(row,root/k)
-        content.append(f'<tr><td><a href="#{key}">{TITLES[key]}</a></td>{"".join(cells)}<td>{description}</td></tr>')
+        scope=cfg["transfer"]
+        goal=("找到即停" if scope.get("scope")=="one" else "查完整排" if scope.get("mode")=="survey"
+              else "全排比较后复核" if scope["condition"]["op"].startswith("all_") else "单点条件复核")
+        content.append(f'<tr><td><a href="#{key}">{TITLES[key]}</a><small>{goal}</small></td>{"".join(cells)}<td>{description}</td></tr>')
     labels="".join("<th>"+v+"</th>" for v in NAMES.values())
     totals="".join(f"<td>{v}/{len(groups)}</td>" for v in passed.values())
     return f"""<section id="overview"><h2>完整任务一览</h2>
@@ -190,6 +198,26 @@ def matrix(groups):
 <div class="scroll"><table class="matrix"><tr><th>任务</th>{labels}<th>FlexED 实际做了什么</th></tr>
 {''.join(content)}<tr><td>严格通过</td>{totals}<td>每个位置只跑一趟</td></tr></table></div>
 <p class="hint">各组为不同阶段的开发数据。首张实拍、行动、模型判断和返航全部计时。点任务名可核对每方的行动和照片。</p></section>"""
+
+
+def stop_info(cfg,folder,row):
+    """Show what a real early stop did independently of whether it was fast."""
+    if cfg["transfer"].get("scope")!="one":
+        return ""
+    from scripts.flexed_v8_cross import search_path
+    g=read(folder/"grade.json")
+    start=read(folder/"result.json")["started"]
+    data=search_path(row,g,*clock_data(folder)[:2],start)
+    route=" → ".join(escape(k) for k in data["visits"]) or "未到达"
+    if not row["passed"]:
+        why=("有模型请求失败，后续已交齐并返航" if "failed-request" in row["errors"]
+                and row["returned"] and row["required"]==row["delivered"] else "未形成有效交付")
+        return f'<p class="record">检查顺序　{route}。{why}，按规定保留失败。</p>'
+    more="、".join(escape(k) for k in data["onward_sites"])
+    more=f'拍到目标后还去了 {more}。' if more else '拍到目标后没有再去别处取证。'
+    return f"""<p class="record">检查顺序　{route}。第 {data["first_visit"]} 处给出了目标图。
+目标图在 {data["photo_end_s"]:.2f} 秒拍好，{data["found_s"]:.2f} 秒确认。{more}
+回程到交付又用了 {data["home_and_report_s"]:.2f} 秒。</p>"""
 
 
 def section(key):

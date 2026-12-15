@@ -38,7 +38,49 @@ def terminal_timeout(outcome,records,send_count,timeout):
     return bool(abs(dt-timeout)<1 and 0<last.get("effective_timeout_seconds",0)<=timeout)
 
 
-def completed_replan(outcome,grade,records,timeout):
+def bound_search_exclusion(ep,cfg,entry,event,later,index):
+    """A completed single-target search omits negatives from the report.
+
+    Only after seal() independently confirmed the strict failed grade,
+    recognize a negative bound to the same image on the next program
+    turn. Missing, changed and non-target-unrelated views remain unresolved.
+    Never create evidence, turn a failure into success, or infer a slot.
+    """
+    from research.flexed_v8.attachments import shown_ids
+    from research.flexed_v8.target_referee import named_item
+    t=cfg.get("transfer") or {}
+    if t.get("scope")!="one" or t.get("reference")!="from_photo":
+        return False
+    image=entry.get("image_id")
+    key=entry.get("view")
+    if (type(image) is not str or not image.startswith("onboard_") or not image[8:].isalnum()
+            or key not in {"S%d"%(i+1) for i in range(cfg["count"])}):
+        return False
+    robot=ep/"private/robot"
+    meta=read(robot/(image+".json"))
+    mask=read(ep/"masks.json")[image]
+    if (meta["key"]!=key or meta["image_id"]!=image or mask["site"]!=key or not mask["valid"]
+            or {meta["sha256"],mask["sha256"]}!={digest(robot/(image+".jpg"))}):
+        return False
+    for job in (event,later):
+        ids=shown_ids(job["input"])
+        if (len(ids)!=len(job["image_sha256"]) or ids.count(image)!=1
+                or job["image_sha256"][ids.index(image)]!=meta["sha256"]
+                or meta["received"]>job["dispatched_monotonic_seconds"]):
+            return False
+    accepted=[r for r in lines(robot/"scheduler.jsonl")
+              if r.get("event")=="receipt" and r.get("call")==index]
+    if (len(accepted)!=1 or key not in accepted[0]["accepted"] or image not in accepted[0]["source_ids"]):
+        return False
+    hits=[]
+    for row in later["output"].get("records",[]) or []:
+        parsed=named_item(row,(key,),t["family"],linked={image:dict(key=key,valid=True)})
+        if parsed and parsed[2]==image:
+            hits.append(dict(parsed[1]))
+    return len(hits)==1 and hits[0]["selected"] is False
+
+
+def completed_replan(outcome,grade,records,timeout,*,sealed_search=None):
     """Recognize an already completed MiniSpec replan, never authorize a retry.
 
     The scorer is independently rerun by seal() before this check. The
@@ -78,10 +120,13 @@ def completed_replan(outcome,grade,records,timeout):
                       <=later.get("dispatched_monotonic_seconds",0)
             or not abs(event["return_monotonic_seconds"]-event["dispatched_monotonic_seconds"]-timeout)<1.):
         return None
-    if any(not isinstance(x,dict) or not x.get("view") or (
-            grade.get("evidence",{}).get(x["view"],{}).get("call",0)<=i+1)
-            for x in before["question_photos"]):
-        return None
+    for x in before["question_photos"]:
+        if not isinstance(x,dict) or not x.get("view"):
+            return None
+        if grade.get("evidence",{}).get(x["view"],{}).get("call",0)>i+1:
+            continue
+        if not sealed_search or not bound_search_exclusion(*sealed_search,x,event,later,i+2):
+            return None
     return i+1
 
 
@@ -225,7 +270,7 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                     or len(calls)!=g["sends"] or "attempt-ledger" in g["failures"]):
                 if g["strict"] or "attempt-ledger" in g["failures"] or g["restricted_s"]!=cfg["deadline"]:
                     raise RuntimeError("No continuation with unresolved attempt or grade")
-                incident=completed_replan(outcome,g,calls,cfg["per_request"])
+                incident=completed_replan(outcome,g,calls,cfg["per_request"],sealed_search=(ep,cfg))
                 if incident is not None:
                     positions.append(used-len(calls)+incident)
                     replanned.append(name)
@@ -246,7 +291,8 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                        planned=len(cfg["order"]),sealed=len(rows),rows=rows,
                        prior_timeouts_retained=recovered,prior_disconnects_retained=disconnects,
                        prior_local_limits_retained=exhausted,failed_with_later_replan=replanned))
-        summarize()
+        if issue and new:
+            summarize()
         key=review_key(digest(manifest),seals,new)
         print("sealed",len(rows),"used",used,"timeouts retained",recovered,"next",new,flush=True)
         if disconnects:
