@@ -66,6 +66,9 @@ def paired(n):
 
 
 def config(n):
+    if 39<=n<=42:
+        from scripts.flexed_v8_material_protocol import trial
+        return trial(n)
     if 35<=n<=38:
         from scripts.flexed_v8_timing_protocol import trial
         return trial(n)

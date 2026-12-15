@@ -1,0 +1,497 @@
+"""V8 §§IV–V. Prefixes on a live observation, with an explicit conditional suffix.
+
+All arguments are public, already observed, or frozen before the task. Hard
+permissions and resource checks do not depend on frequency of a branch.
+No forecast determines whether a condition is actually satisfied.
+"""
+from dataclasses import dataclass,replace
+from statistics import median
+from time import perf_counter
+from math import isfinite
+
+from .dual_sensor import opposite
+from .experience import Sample,Price,survival,windows
+from .paired_choice import steps
+from .proof import Limits,Load,Segment,certify
+
+
+@dataclass(frozen=True)
+class Prefix:
+    mode: str
+    visits: tuple=()
+    later: bool=False
+
+    @property
+    def label(self):
+        return self.mode+("-defer" if self.later else "")
+
+
+def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=False,
+            until=float("inf"),legs=None):
+    """Prove one causal program, independent of how rare a continuation is.
+
+    frame.sends is the real balance just BEFORE dispatch. The same running
+    service has one slot here and zero additional dispatches at launch.
+    The camera may stop at every leg boundary. A missing or conflicting
+    answer can force a physical return before controller handback.
+    """
+    legs={} if legs is None else legs
+    def edge(a,b):
+        if (a,b) not in legs:
+            legs[a,b]=steps(goals,a,b)
+        return legs[a,b]
+    if (not tours or not all(tours) or (not frame.pending and program.visits)
+            or frame.seconds<=0. or frame.motion<=0. or frame.sends<=0):
+        return dict(ok=False,reason="pose-or-work")
+    m,p,s,h,c=[opt[k+"_bound"] for k in ("move","photo","service","home","check")]
+    spare=1+int(frame.repair_available)
+    peak=[0.,0.,0]
+    interruptions=0
+    rescue=0.
+    def charge(body,shots,calls):
+        work=body*m+shots*p+s*calls+c*(body+shots+2*calls+1)
+        peak[0]=max(peak[0],work)
+        peak[1]=max(peak[1],body*m)
+        peak[2]=max(peak[2],calls)
+    for route in tours:
+        origin=route[0][-1 if frame.pending else 0]
+        if not historical and not stored and origin!=frame.at:
+            return dict(ok=False,reason="pose-or-work")
+        for length in range(len(program.visits)+1):
+            if perf_counter()>=until:
+                return dict(ok=False,reason="calculation-limit")
+            prefix=program.visits[:length]
+            pose=prefix[-1] if prefix else frame.at
+            moved=sum(edge(a,b) if i else 1 for i,(a,b) in enumerate(
+                zip((frame.at,)+prefix,prefix)))
+            # On failure of both original and clarification, the ordinary
+            # receiver can restore to the real point of dispatch. A previous
+            # local shutter is already paid when the second leg is priced.
+            if frame.pending and not historical:
+                back=moved+edge(pose,origin)
+                rescue=max(rescue,back*m+h)
+                charge(back,length+spare,1+spare)
+            # Only the already acquired local source can be spent as a
+            # credit away from its station. No credit for an interrupted
+            # shutter or for any image in a multi-photo batch.
+            rest=route[1:] if frame.pending else route
+            availables=set(stored)
+            if rest and len(rest[0])==1 and rest[0][0] in prefix[:-1]:
+                availables.add(rest[0][0])
+            body=moved
+            photos=length
+            for group in rest:
+                for k in group:
+                    if k in availables and len(group)==1:
+                        continue
+                    body+=edge(pose,k)
+                    pose=k
+                    photos+=1
+            charge(body,photos+spare,len(route)+spare)
+            interruptions+=1
+    # All dependencies inside the segment use Plan.next on actual facts.
+    # Collapse to a componentwise worst case at the common return interface.
+    # No hidden outcome key is asserted to be visible before a receipt.
+    elapsed,motion,calls=peak
+    committed=Load(s,sends=1) if frame.pending else Load(0.)
+    rest=Load(elapsed-committed.seconds,motion,calls-committed.sends,exit="home-ready")
+    safe=certify((Segment("conditional-work",(),{():rest},exit="home-ready",return_energy=h),
+                  Segment("return-and-submit",(),{():Load(h+c,h,exit="H")},
+                          entry="home-ready",exit="H")),{}, {},
+                 Limits(frame.seconds,frame.motion,frame.sends,destination="H"),
+                 prefix=committed,until=until)
+    return dict(ok=safe.admitted,reason=safe.reason,paths=len(tours),interruptions=interruptions,
+                seconds=elapsed+h+c,motion=motion+h,sends=calls,clarification=frame.repair_available,
+                recovery_motion=rescue)
+
+
+def role(plan,schema,group):
+    if plan.gated:
+        return schema.name(group[0])
+    if group[0].startswith("S"):
+        return "identity_match" if plan.named else "blocked"
+    return "extinguisher_present"
+
+
+def support(plan,facts,group,field,history,age,opt):
+    """Joint outcomes and actual elapsed survival at the observable search stage."""
+    rank=1+sum(k.startswith("S") for k in facts) if field=="identity_match" else 0
+    samples=[Sample(str(i),v["block"],v["duration"],tuple(v["outcome"]),
+                    "censored" if v["status"]=="timeout" else v["status"])
+             for i,v in enumerate(history) if v["n"]==len(group) and v["field"]==field
+             and (not rank or v.get("rank")==rank)]
+    active,unknown=survival(samples,age)
+    count=len({v.block for v in active})
+    groups=windows(active,n=opt["resamples"],minimum=opt["min_rows"]) if (
+        count>=opt["min_rows"] and not unknown and any(r.status=="complete" for r in active)) else {}
+    return groups,dict(field=field,rank=rank,support=len(active),blocks=count,
+                      censored=len(unknown),pivot=median([v.duration for v in samples]) if samples else None)
+
+
+def project(plan,schema,group,field,sample):
+    """Predict only the dependency that the current observed field can release."""
+    if sample.status!="complete" or plan.collective or len(group)!=len(sample.outcome):
+        return None
+    if field=="identity_match":
+        return sample.outcome if all(type(v) is bool for v in sample.outcome) else None
+    if group[0] not in plan.order:
+        return None
+    if plan.gated:
+        if not all(schema.valid(schema.first,v) for v in sample.outcome):
+            return None
+        return tuple(schema.matches(v) for v in sample.outcome)
+    hint=dict(plan.filters).get(field)
+    if hint is not None and field in schema.properties:
+        return tuple(v is hint for v in sample.outcome)
+    # No prediction by negating a missing hint.
+    return None
+
+
+def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
+    """Every program has one fixed leading action. It cannot see a reply."""
+    if not plan.advance:
+        return ()
+    next_sites={route[1][0] for route in routes if len(route)>1}
+    # Batched primary questions can also leave a legal camera at the
+    # last stop. The last photograph is not itself a released reading.
+    local=opposite(group[-1]) if group and group[-1] in plan.order else None
+    if local not in next_sites or local not in allowed or local==current or local in stored:
+        local=None
+    # B must be actual future work from this same proposal, not merely a
+    # nearby pose. An unreleased second view of some other object is not B.
+    forward={k for k in next_sites if k in allowed and k!=local and k!=current
+             and k not in stored and (k in plan.order or facts.get(opposite(k)) is True)}
+    out=[]
+    can_forward=not options.get("disable_forward")
+    if local and not options.get("disable_material"):
+        out.append(Prefix("P",(local,),later))
+        if can_forward and not options.get("disable_second_leg") and not later:
+            for target in sorted(forward):
+                out.append(Prefix("P+G",(local,target),later))
+    for target in sorted(forward):
+        if not can_forward:
+            continue
+        out.append(Prefix("G",(target,),later))
+        if (plan.delay and not later and not options.get("disable_defer") and not plan.named
+                and not plan.collective and not plan.combine_follow and group[0] in plan.order
+                and plan.next(facts,True)==group and not stored):
+            out.append(Prefix("G",(target,),True))
+    return tuple(out)
+
+
+
+class Calendar:
+    """Price residual completion from the actual pose and the same paid request.
+
+    Suffix services shared by both schedules use the *same* clock on a
+    comparison. Unsupported common services get their upper bound. They
+    can cancel only after both hard bounds pass with that full duration.
+    """
+    def __init__(self,plan,schema,frame,costs,options,age,stored=()):
+        self.plan,self.schema,self.frame=plan,schema,frame
+        self.costs,self.options,self.age=costs,options,age
+        self.stored=frozenset(stored)
+        self.shot=median(costs.shots)
+        self.legs={}
+        self.reads={}
+        self.tails={}
+        self.extrapolated=set()
+        self.retained={}
+        self.losses={}
+        self.risk_cache={}
+
+    def move(self,a,b):
+        if (a,b) not in self.legs:
+            if not hasattr(self.costs,"front_duration"):
+                value=self.costs.travel(a,b)
+            else:
+                value=self.costs.front_duration(a,b,self.options["min_rows"])
+                if isinstance(value,tuple):
+                    value=value[0]
+            if not (isfinite(value) and value>=0):
+                raise ValueError("Unknown motion cost")
+            self.legs[a,b]=value
+        return self.legs[a,b]
+
+    def service(self,group):
+        key=role(self.plan,self.schema,group),len(group)
+        if key not in self.reads:
+            rows=[r for r in self.costs.prior.get("two_views",()) if
+                  (r["field"],r["n"])==key and r["status"]=="complete"]
+            supported=len({r["block"] for r in rows})>=self.options["min_rows"]
+            if not supported:
+                self.extrapolated.add(key)
+            self.reads[key]=(median(r["duration"] for r in rows) if supported
+                             else self.options["service_bound"])
+            past=[r for r in self.costs.prior.get("two_views",())
+                  if (r["field"],r["n"])==key]
+            # Treat observed missing readings as unrecovered in the
+            # adverse scenario. This is a stress test, not an independence
+            # assumption or a statistical upper confidence bound.
+            self.losses[key]=(sum(v["status"]!="complete" for v in past)/len(past)
+                              if past else None)
+        return self.reads[key]
+
+    def tail(self,pose,sources,remaining):
+        key=pose,sources,remaining
+        if key not in self.tails:
+            t=0.
+            for part in remaining:
+                for site in part:
+                    if site in sources and (pose==site or len(part)==1):
+                        continue
+                    t+=self.move(pose,site)+self.shot
+                    pose=site
+                t+=self.service(part)
+            self.tails[key]=t+self.move(pose,"H")
+        return self.tails[key]
+
+    def exposure_risk(self,remaining):
+        if remaining not in self.risk_cache:
+            total=0.
+            for group in remaining:
+                self.service(group)
+                k=role(self.plan,self.schema,group),len(group)
+                loss=self.losses[k]
+                if loss is not None:
+                    total+=loss
+            self.risk_cache[remaining]=min(1.,total)
+        return self.risk_cache[remaining]
+
+    def price(self,program,route,sample,*,repairable=True):
+        H=self.frame.seconds
+        if (sample.status not in ("complete","unresolved") or
+                sample.status=="unresolved" and not (self.frame.repair_available and repairable)):
+            return Price(H,H,1.,1.)
+        t=0.
+        pose=self.frame.at
+        sources=self.stored
+        service=max(0.,sample.duration-self.age)
+        for i,site in enumerate(program.visits):
+            if t>=service:
+                break
+            t+=self.move(pose,site)
+            pose=site
+            if t<service:
+                t+=self.shot
+                sources=sources|{site}
+            # At a remote reading the ordinary loop also observes the
+            # destination, without adding it to the historical question.
+            elif i>0 and len(route)>1 and route[1][0] in sources:
+                t+=self.shot
+                sources=sources|{site}
+        t=max(t,service)
+        if sample.status=="unresolved":
+            t+=self.options["service_bound"]
+        # A carried D must be the very next singleton. A G shutter
+        # can cross one intervening question only when all continuations
+        # agree on its reuse. This mirrors MaterialWork.on_receipt.
+        if sources:
+            sources=frozenset(k for k in sources if k==pose and len(route)>1 and (
+                  route[1][0]==k or self.retained.get((route[1],k),False))
+                  or k!=pose and len(route)>1 and route[1]==(k,))
+        t+=self.tail(pose,sources,route[1:])
+        loss=float(t>H)
+        return Price(min(t,H),min(t,H),loss,loss)
+
+
+def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,calendar,*,until):
+    """Eq. 5–6. Pair on each still possible future before reducing the set.
+
+    The min/max below is over uncertain *environments*, never a choice
+    of actions made with knowledge of an unobserved condition.
+    """
+    plan=calendar.plan
+    data={}
+    compatible={}
+    # Acquiring a grouped photo first need not change the question order.
+    # MaterialWork.question restores the approved field order by ID.
+    if any(sorted(map(sorted,a[1:]))!=sorted(map(sorted,b[1:])) for a,b in zip(routes,other)):
+        return {"excluded":"different-unpriced-services"}
+    if candidate.visits:
+        final=candidate.visits[-1]
+        # No assumption about a later response when deciding to retain B.
+        for head in {b[1] for b in other if len(b)>1}:
+            calendar.retained[head,final]=all(len(b)>2 and b[2]==(final,)
+                                  for b in other if len(b)>1 and b[1]==head)
+    for s in groups["empirical"]:
+        if perf_counter()>=until:
+            return {"excluded":"calculation-limit"}
+        signs=project(plan,schema,group,field,s)
+        if signs not in compatible:
+            compatible[signs]=set((a,b) for w,a,b in zip(worlds,routes,other)
+                      if signs is None or sorted(w[k] for k in group)==sorted(signs))
+        paths=compatible[signs]
+        if not paths:
+            return {"excluded":"incompatible-returns"}
+        gain,risk=float("inf"),-1.
+        for a,b in paths:
+            left=calendar.price(reference,a,s)
+            right=calendar.price(candidate,b,s)
+            difference=left.lower-right.upper
+            # A later failed service ends both paired programs at H.
+            # Never credit time saved on that mass. Protect the negative
+            # case too, without diluting it by predicted outages.
+            stress=calendar.exposure_risk(a[1:])
+            gain=min(gain,difference,(1.-stress)*difference)
+            risk=max(risk,right.failure_high-left.failure_low)
+        if s.status=="unresolved":
+            # A second missing reply ends the job, with no positive credit.
+            gain=min(gain,0.)
+            risk=max(risk,0.)
+        data[s.key]=gain,risk
+    gains,risks={},{}
+    for k,history in groups.items():
+        weight=sum(s.weight for s in history)
+        gains[k]=sum(data[s.key][0]*s.weight for s in history)/weight
+        risks[k]=sum(data[s.key][1]*s.weight for s in history)/weight
+    # The prefix involving two separate launches must also pay for a
+    # second dispatch check after the first shutter closes.
+    net=min(gains.values())-max(1,len(candidate.visits))*calendar.options["compute_ms"]*.001
+    delta=max(risks.values())
+    return dict(gain_s=net,risk_delta=delta,worst_gain_group=min(gains,key=gains.get),
+                empirical=gains["empirical"],accepted=net>calendar.options["margin"] and delta<=0.)
+
+
+def local_order(plan,group,program,options):
+    """With the entire first batch pending, an adjacent optional check
+    can lead the follow-up acquisition order if it becomes required.
+    Preserve the original grouping, coverage and reporting obligations.
+    """
+    if (program.mode=="P" and plan.delay and not options.get("disable_defer")
+            and len(group)>1 and not plan.named
+            and set(group)<=set(plan.order) and program.visits[0] in plan.follow):
+        site=program.visits[0]
+        return replace(plan,follow=(site,)+tuple(k for k in plan.follow if k!=site))
+    return plan
+
+
+def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),until=None):
+    """The answer is advisory until revalidated at the real departure gate."""
+    start=perf_counter()
+    limit=start+options["compute_ms"]*.001 if until is None else until
+    group=plan.next(facts,later)
+    ref=Prefix("W",(),later)
+    result=dict(selected="W",delayed=later,elapsed=age,alternatives=[],scores={},checks={})
+    def finish(why):
+        result.update(why=why,compute_s=perf_counter()-start)
+        if perf_counter()>=limit:
+            result.update(selected="W",why="calculation-limit",delayed=later)
+        return result
+    if (not frame.pending or not group or not plan.advance or not costs.shots or
+            (not stored and frame.at!=group[-1]) or (stored and frame.at not in stored)):
+        return finish("unbound-or-not-pending")
+    field=role(plan,schema,group)
+    worlds=tuple(plan.active_bits(facts))
+    tours=tuple(plan.route(facts,w,later) for w in worlds)
+    choices=candidates(plan,group,facts,tours,allowed,frame.at,later,stored,options)
+    result["alternatives"]=[k.label for k in choices]
+    edges={}
+    def check(program,paths):
+        witness=reserve(set(paths),frame,costs.goals,options,program,stored,until=limit,legs=edges)
+        result["checks"][program.label]=witness
+        return witness["ok"]
+    if not check(ref,tours):
+        return finish("no-certified-reference")
+    if not choices:
+        return finish("no-authorized-change")
+    valid={}
+    for program in choices:
+        alt=local_order(plan,group,program,options)
+        paths=tours if program.later==later and alt==plan else tuple(
+            alt.route(facts,w,program.later) for w in worlds)
+        if check(program,paths):
+            valid[program]=paths
+    if not valid:
+        return finish("no-joint-continuation")
+    if options.get("disable_experience"):
+        # Ablation only. Use the published stable enumeration order, with
+        # exactly the same generated and certified interventions.
+        first=next(iter(valid))
+        result.update(selected=first.label,target=first.visits[0],visits=first.visits,
+                      delayed=first.later,proof=result["checks"][first.label])
+        return finish("fixed-priority")
+    groups,diagnostic=support(plan,facts,group,field,costs.prior.get("two_views",()),age,options)
+    result.update(diagnostic)
+    if not groups:
+        return finish("no-history-support")
+    calendar=Calendar(plan,schema,frame,costs,options,age,stored)
+    accepted=[]
+    projections={}
+    for program,paths in valid.items():
+        if len(program.visits)>1:
+            # When the entry quote would need a second go-ahead, check
+            # its predicted state using the same history, never the actual
+            # future return. A dropped second leg earns no advance credit.
+            local,target=program.visits
+            if local not in projections:
+                leg=calendar.move(frame.at,local)
+                first=leg+calendar.shot
+                projected=replace(frame,at=local,motion=frame.motion-leg,seconds=frame.seconds-first)
+                successor=select(plan,facts,later,projected,schema,costs,options,
+                                 age+first,allowed,stored=(local,),until=limit)
+                projections[local]=successor
+            second=projections[local]
+            result.update(after_local=dict(selected=second["selected"],why=second["why"],
+                                           support=second.get("blocks",0)))
+            if second["selected"]=="W" or second.get("target")!=target:
+                result["scores"][program.label]={"excluded":"no-supported-second-leg"}
+                continue
+        score=compare(ref,program,worlds,tours,paths,group,schema,field,groups,calendar,until=limit)
+        result["scores"][program.label]=score
+        if score.get("accepted"):
+            accepted.append(program)
+    result.update(common_bounds=sorted(calendar.extrapolated),shot=calendar.shot,
+                  later_outage_stress=max(calendar.risk_cache.values(),default=0.))
+    if not accepted:
+        return finish("preserve")
+    winner=min(accepted,key=lambda k:(-result["scores"][k.label]["gain_s"],len(k.visits),k.label))
+    result.update(selected=winner.label,target=winner.visits[0],visits=winner.visits,
+                  delayed=winner.later,proof=result["checks"][winner.label])
+    return finish("paired-bound")
+
+def request_envelope(statuses,H,repair_available,*,same=True):
+    """Whole-execution bounds when the input service log is incomplete.
+
+    A missing field is repairable only if no earlier repair spent the
+    single allowance. Contradictory complete replies are not agreement.
+    No unknown observation counts as a fast success.
+    """
+    if not statuses:
+        return Price.unknown(H)
+    errors=[v for v in statuses if v!="complete"]
+    if any(k!="unresolved" for k in errors) or len(errors)>int(repair_available):
+        return Price(H,H,1.,1.)
+    if errors or not same:
+        return Price.unknown(H)
+    return Price(0.,H,0.,0.)
+
+
+def width_risk(rows,frame,incumbent,options):
+    """Charge adverse mass of a change in service shape before comparing time.
+
+    Preserves layout weights, clock correlation and censored histories.
+    This covers camera completeness only. A hidden visual error that all
+    readings share remains for the independent task grader to detect.
+    """
+    samples=[]
+    risks={}
+    for row in rows:
+        for j,e in enumerate(row["envelopes"]):
+            single=e.get("single_status",["complete"]*len(e["single"]))
+            together=e.get("group_status",["complete"])
+            unknown=not e["matching"] and all(v=="complete" for v in single+together)
+            prices={k:request_envelope(s,frame.seconds,frame.repair_available,same=not unknown)
+                    for k,s in (("each",single),("together",together))}
+            key=row["block"]+"-"+str(j)
+            other="each" if incumbent=="together" else "together"
+            risks[key]=prices[other].failure_high-prices[incumbent].failure_low
+            samples.append(Sample(key,row["block"],max(sum(e["single"]),e["group"]),
+                                  (),weight=1/len(row["envelopes"])))
+    if not samples:
+        return dict(supported=False,risk_delta=1.)
+    groups=windows(samples,n=options["resamples"],minimum=options["min_rows"])
+    values={k:sum(v.weight*risks[v.key] for v in g)/sum(v.weight for v in g) for k,g in groups.items()}
+    return (dict(supported=True,risk_delta=max(values.values()),empirical=values["empirical"],
+                 worst=max(values,key=values.get),pairs=len(samples))
+            if values else dict(supported=False,risk_delta=1.))

@@ -240,7 +240,7 @@ def typefly_row(s):
                                     break
                                 high=re.fullmatch(r"""(_[0-9]+=)?i\(['"]([SD][1-6])['"]\);""",item)
                                 simple=re.fullmatch(r"""(?:[gv]\(['"]([SD][1-6]|H)['"]\)|c\(\));""",item)
-                                if high and s.contract.permits(high[2]):
+                                if high and s.robot.may_capture(high[2]):
                                     s.log("stream-dispatch",statement=item,stage="acquire")
                                     ok,failed=s.step("v",[high[2]])
                                     if ok and not failed:
@@ -249,7 +249,7 @@ def typefly_row(s):
                                         done.append(item)
                                     pause=True
                                     break
-                                if not simple or (simple[1] and not s.contract.permits(simple[1])):
+                                if not simple or (simple[1] and not s.robot.may_capture(simple[1])):
                                     pause=True
                                     break
                                 s.log("stream-dispatch",statement=item)

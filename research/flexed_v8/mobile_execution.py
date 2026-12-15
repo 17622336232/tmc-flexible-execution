@@ -103,8 +103,12 @@ class RowRobot:
         from .mobile import resolve_station
         return resolve_station(g,self.flight.goals)
 
+    def may_capture(self,k):
+        from .conditional_material import may_capture
+        return may_capture(self,k)
+
     def single_leg(self,k):
-        if not self.ledger.permits(k) or k=="H" or not self.fresh():
+        if not self.may_capture(k) or k=="H" or not self.fresh():
             return False
         try:
             self.flight.platform.check_goal(self.flight.goals[k])
@@ -119,7 +123,7 @@ class RowRobot:
             raise ValueError("Only registered service poses are available. Use the site name as goal.")
         if not self.fresh():
             raise RuntimeError("Epoch or shared resource limit")
-        if not self.ledger.permits(k):
+        if not self.may_capture(k):
             self.log("denied",requested=k,missing=[v.name for v in self.ledger.outstanding])
             if getattr(self.inspection,"survey_only",False):
                 raise ValueError("Finish the independent survey before returning. Only Sn and H exist.")
@@ -141,7 +145,7 @@ class RowRobot:
         raise ValueError("Use move with a service pose. Close-ups require a positive receipt.")
 
     def observe(self):
-        if not self.fresh() or (self.active().startswith("D") and not self.ledger.permits(self.active())):
+        if not self.fresh() or (self.active().startswith("D") and not self.may_capture(self.active())):
             raise RuntimeError("No permission for this exposure")
         name=self.flight.photograph()
         raw=self.flight.frames[name]
@@ -174,6 +178,9 @@ class RowRobot:
                     if (source and source["sha256"]==meta["sha256"]==sha256(item["data"]).hexdigest()
                             and source["key"]==meta["key"] and source["received"]==meta["received"]):
                         shown[key]=source
+            if getattr(self.inspection,"precollect",False):
+                from .conditional_material import limit_payload
+                data,images=limit_payload(self,data,images,shown)
             t=monotonic()
             if self.inspection:
                 instructions,data=self.inspection.adapt_request(instructions,data,self.inspection.offer() in instructions)
@@ -403,7 +410,13 @@ class Loop:
             self.system=base_system+"\n"+plan_prompt(schema)
         if getattr(schema,"pair_sources",False) or getattr(robot,"timing_scope",None):
             from .paired_execution import PairedWork
-            self.linked=PairedWork(self)
+            if self.options.get("material_schedule") and robot.timing_scope:
+                from .task_constraints import material_prompt
+                from .material_execution import MaterialWork
+                self.system=base_system+"\n"+material_prompt(schema)
+                self.linked=MaterialWork(self)
+            else:
+                self.linked=PairedWork(self)
 
     def release(self):
         if getattr(self,"linked",None):
@@ -658,6 +671,10 @@ class Loop:
                        image_id=self.ask_held["image_id"])
 
     def observe(self):
+        # A previous photograph is being read from storage. Keep the
+        # current observation for the next ordinary turn at this same pose.
+        if getattr(getattr(self,"linked",None),"historical",None):
+            return self.linked.current()
         self.represent=None
         if self.held:
             item,self.held=self.held,None
@@ -665,9 +682,12 @@ class Loop:
                 if self.ask_held or self.repair_front:
                     self.represent=item
                 self.robot.log("adopt-exposure",exposure=item[0]["exposure"],site=item[0]["key"])
-                return item
-            raise RuntimeError("Saved observation no longer at reached pose")
-        return self.robot.observe()
+            else:
+                raise RuntimeError("Saved observation no longer at reached pose")
+        else:
+            item=self.robot.observe()
+        linked=getattr(self,"linked",None)
+        return linked.observed(item) if hasattr(linked,"observed") else item
 
     def archive(self):
         # A different physical action displaced the new exposure. Make it

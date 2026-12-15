@@ -40,7 +40,8 @@ class PairedWork:
         r=self.robot
         m=self.loop.model
         return Window(r.active(),r.execution_deadline_monotonic-monotonic(),
-                      r.motion_limit-r.flight.motion,m.request_budget.limit-m.calls,pending)
+                      r.motion_limit-r.flight.motion,m.request_budget.limit-m.calls,pending,
+                      not getattr(r,"used_clarification",False))
 
     def check(self,frame,step):
         start=perf_counter()
@@ -62,7 +63,8 @@ class PairedWork:
             self.stop("expired-or-conflicting")
             return []
         if (r.timing_scope and not self.priced and not self.book.facts and r.active()==self.plan.order[0]
-                and loop.method=="flexed"):
+                and loop.method=="flexed" and not loop.options.get("disable_grouping")
+                and not loop.options.get("disable_experience")):
             from dataclasses import replace
             from .paired_choice import first_batch
             self.priced=True
@@ -120,7 +122,10 @@ class PairedWork:
         if loop.step==1:
             t=perf_counter()
             if r.timing_scope:
-                from .task_constraints import compile_plan
+                if loop.options.get("material_schedule"):
+                    from .task_constraints import partial_plan as compile_plan
+                else:
+                    from .task_constraints import compile_plan
                 self.plan=compile_plan(r,reply,data.get("authorized_task"))
             else:
                 self.plan=authorize(r,reply)
@@ -272,7 +277,7 @@ class PairedWork:
             with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
                 return model.request(*question)
         known=b.facts
-        if self.plan.advance and loop.method=="flexed":
+        if self.plan.advance and loop.method=="flexed" and not getattr(self,"historical",None):
             answer,early=self.during(ask,model,frame,known)
         else:
             answer,early=ask(),None
@@ -297,16 +302,22 @@ class PairedWork:
         records=[b.rows[k] for k in self.group]
         nxt=self.plan.next(b.facts,self.delayed)
         dest=nxt[0] if nxt else "H"
+        if hasattr(self,"settle"):
+            early=self.settle(early,dest)
         if early and dest!=early:
             policy=self.on_receipt(frame.at,early,dest)
             if policy=="postpone":
                 self.delayed=True
                 nxt=self.plan.next(b.facts,True)
                 dest=nxt[0]
+            elif policy=="release-stored":
+                dest=early
             elif policy=="direct":
                 loop.held=None
             else:
                 self.restore(frame.at)
+        if getattr(self,"historical",None) and dest!=r.active():
+            loop.held=None
         if not b.permits(dest) or not r.fresh() or dest=="H" and not self.plan.finish:
             self.stop("ordinary-completion-required")
             return dict(action={"type":"record"},records=records),None

@@ -292,6 +292,9 @@ def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
+        if "material_sha256" in cfg:
+            from scripts.flexed_v8_material_protocol import controls
+            return controls(cfg)
         if "execution_scope" in cfg:
             from scripts.flexed_v8_timing_protocol import controls
             return controls(cfg)
@@ -362,6 +365,9 @@ def registration(path,cfg):
         if "execution_scope" in cfg:
             from scripts.flexed_v8_timing_protocol import frozen
             package.extend(frozen(cfg))
+        if "material_sha256" in cfg:
+            from scripts.flexed_v8_material_protocol import files
+            package.extend(files(cfg))
         if "pair_clock_sha256" in cfg:
             from scripts.flexed_v8_generalization import PAIRED,path as case_path
             from scripts.flexed_v8_pair_history import SOURCE as pair_source
@@ -450,6 +456,10 @@ def controller_run(folder,reg,method):
         from scripts.flexed_v8_timing_protocol import SOURCE as same_view,SERIES,frozen
         frozen(cfg,reg)
         history=dict(history,two_views=read(same_view),series=read(SERIES))
+    if "material_sha256" in cfg:
+        from scripts.flexed_v8_material_protocol import CLOCK,PAIRS,files
+        files(cfg,reg)
+        history=dict(history,two_views=read(CLOCK),series=read(PAIRS))
     if "pair_clock_sha256" in cfg:
         from scripts.flexed_v8_pair_history import SOURCE as pair_source
         if digest(pair_source)!=cfg["pair_clock_sha256"] or digest(pair_source)!=reg["files"][str(pair_source)]:

@@ -202,7 +202,8 @@ class Ledger:
                     continue
                 started=meta.get("camera_begin") if self.schema else meta["received"]
                 if k.startswith("D") and (type(started) not in (int,float) or not isfinite(started)
-                        or not self.released.get(shell(k),inf)<=started<=meta["received"]):
+                        or not 0<=started<=meta["received"]
+                        or self.released.get(shell(k),inf)>(received if getattr(self.schema,"precollect",False) else started)):
                     self.violations.append(["unreleased-source",k,src])
                     continue
                 if k in self.rows and self.rows[k]["facts"][self.name(k)]!=v:

@@ -168,6 +168,13 @@ def score(folder,cfg):
     named=(transfer or {}).get("scope")=="one"
     bind_name=named and transfer.get("reference")=="from_photo"
     paired=(transfer or {}).get("mode")=="paired"
+    early_camera=cfg.get("local_photography") is True
+    if early_camera:
+        # Do not infer a new capability from log events or the controller.
+        # Only an independently reconstructed, preregistered job can use it.
+        from scripts.flexed_v8_generalization import config
+        if cfg!=config(int(cfg["id"][-2:])) or paired or named or "material_sha256" not in cfg:
+            raise ValueError("Unregistered local exposure authority")
     if paired:
         from .dual_referee import reference
         required,all_truth,parse=reference(cfg,devices,run.get("report"))
@@ -338,7 +345,9 @@ def score(folder,cfg):
                 src=shown.get(pic)
                 if not src or not src["valid"] or src["key"]!=k:
                     continue
-                if k.startswith("D") and src["start"]<affirmative.get("S"+k[1:],float("inf")):
+                # Early photography gives no authority to expose the pixels
+                # to a model. A reply can never license its own attachments.
+                if k.startswith("D") and (dispatch if early_camera else src["start"])<affirmative.get("S"+k[1:],float("inf")):
                     errors.append("unauthorized-number")
                     continue
                 if not collective and k.startswith("S") and is_release(v):
@@ -360,6 +369,13 @@ def score(folder,cfg):
             active=selected(sites,readings,aggregate)
             affirmative={k:affirmative.get(k,received) for k in active}
     for k,t,stage in pending:
+        if early_camera and stage in ("approach","capture"):
+            primary="S"+k[1:]
+            if not any(v[0]==primary and v[2]<=t and v[3] and
+                       read(raw/(name+".json")).get("epoch")==origin["epoch"]
+                       and digest(raw/(name+".jpg"))==v[3] for name,v in camera.items()):
+                errors.append("permission-"+stage+":"+k)
+            continue
         if t<affirmative.get("S"+k[1:],float("inf")):
             errors.append("permission-"+stage+":"+k)
     if any(len(v)>1 for v in readings.values()):

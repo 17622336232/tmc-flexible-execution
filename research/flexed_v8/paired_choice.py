@@ -130,6 +130,7 @@ class Window:
     motion: float
     sends: int
     pending: bool=False
+    repair_available: bool=True
 
 
 def certificate(plan,facts,delayed,frame,goals,options,*,advance=None):
@@ -156,8 +157,9 @@ def certificate(plan,facts,delayed,frame,goals,options,*,advance=None):
             moves+=legs[edge]
         # A single lost answer may involve four already captured sources.
         # Restore first, retain all those sources and reserve one retry.
-        sends=len(tour)+2
-        photos=len(future)+int(advance is not None)+2
+        reserve=1+int(frame.repair_available)
+        sends=len(tour)+reserve
+        photos=len(future)+int(advance is not None)+reserve
         motion=moves*m+h
         seconds=motion+sends*s+photos*p+(moves+2*sends+photos)*c
         loads.append(Load(seconds,motion,sends))
@@ -361,6 +363,12 @@ def first_batch(plan,frame,schema,costs,options,scope):
     answer["blocks"]=blocks
     if blocks<options["min_rows"] or not costs.shots:
         return finish("unmatched-widths")
+    if options.get("material_schedule"):
+        from .conditional_choice import width_risk
+        risk=width_risk(rows,frame,incumbent,options)
+        answer.update(service_risk=risk)
+        if risk["risk_delta"]>0:
+            return finish("increased-occupancy-or-failure-risk")
     if any(r["incomplete"] or not r["envelopes"] or not all(
             e["matching"] for e in r["envelopes"]) for r in rows):
         return finish("unresolved-series")
@@ -402,14 +410,18 @@ def first_batch(plan,frame,schema,costs,options,scope):
             # Population counts, never historical locations. Bound every
             # arrangement of the same count using the planned coordinates.
             gains=[]
-            for outcome in sorted(set(permutations(outcomes))):
+            # Transport time belongs to a specific observed answer. Never
+            # permute its release bit independently of that service clock.
+            bundles=tuple(zip(outcomes,e["single"]))
+            for permutation in sorted(set(permutations(bundles))):
+                outcome,aligned=zip(*permutation)
                 if outcome not in cache:
                     witness=dict(zip(plan.order,outcome))
                     cache[outcome]=(path(plan,witness),path(alt,witness))
                 cur,new=cache[outcome]
                 if cur[0]!=new[0]:
                     return finish("different-secondary-requests")
-                available=iter(service[incumbent])
+                available=iter(aligned if incumbent=="each" else service[incumbent])
                 overlap=sum(min(next(available),leg) if primary else leg
                             for primary,leg in cur[2]) if scope.parallel else 0.
                 gains.append(cur[1]+sum(service[incumbent])-overlap-new[1]-sum(service[other]))

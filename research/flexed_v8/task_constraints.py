@@ -186,3 +186,64 @@ def repair(robot,model,request,reply,invoke):
         return reply
     # Populate only from the verified receiver. Both raw replies are sealed.
     return {"records":[book.rows[q["view"]] for q in questions]}
+
+def material_prompt(schema):
+    """A prefix is an offer, not evidence of completion or a new user constraint."""
+    dual=getattr(schema,"pair_sources",False)
+    start=("首批可从 S 或 D 开始，首个 move 和首批视角一致。"
+           "若有明确的单项筛选条件，可选 keep_if 写布尔属性名称和值，只用于估时。"
+           if dual else "首批先查 S。detail_if 按本任务的复查条件写 "+schema.rule+"。")
+    return f"""正常决定 action。若能确认用户要求和证据范围，可以在首答同时给出 work 委托执行，不能确定时写 null，照常自主行动。
+{start} work 中 sweep 是同一视角的偏好顺序列表，首项和 move 一致。可以只给开头，未列出的其余待检点仍按公开范围处理。
+finish 写 H。可选 after_survey 列另一视角的偏好顺序。on_read 和 on_follow 分别是首批和后续的判读偏好，可选 each 逐处、together 拍齐判读，省略按逐处处理。
+工具只可调整时间和顺序。采集、发送、判读、返航和交付必须分别满足用户及相机条件。只看真实判读，实际证据齐全并回到 H 后才提交，未决时交回普通行动。
+如有额外的强制顺序、取消、矛盾或本范围不能表达的要求，不委托。可在普通决策中同时给 records 与下一动作，已核验齐全时可在回 H 的同时附 report 的 outcome 为 accepted、include_verified 为 true 授权到位交付。"""
+
+
+def partial_plan(robot,reply,task):
+    """Resolve a single public camera row from a prefix of the GPT proposal.
+
+    The signed scope defines every required object. The controller chooses
+    the leading action, side, order and conditions. Only omission of an
+    ordering preference is filled. No defaults for scope, a condition,
+    the first movement, a hard restriction, or the obligation to return.
+    """
+    from .mobile import distance
+    if not isinstance(reply,dict) or not isinstance(reply.get("work"),dict):
+        return None
+    work=dict(reply["work"])
+    first=work.get("sweep")
+    if not isinstance(first,list) or not first or type(first[0]) is not str:
+        return None
+    registry=set(robot.ledger.sites)
+    goals=robot.flight.goals
+    if first[0] not in registry:
+        if not getattr(robot.ledger.schema,"pair_sources",False):
+            return None
+        registry={opposite(k) for k in registry}
+    def order(prefix,allowed):
+        if (not isinstance(prefix,list) or not prefix or len(prefix)>len(allowed)
+                or any(type(k) is not str or k not in allowed for k in prefix)
+                or len(set(prefix))!=len(prefix)):
+            return None
+        out=list(prefix)
+        while len(out)<len(allowed):
+            at=goals[out[-1]]
+            out.append(min(allowed-set(out),key=lambda k:(distance(at,goals[k]),k)))
+        return out
+    a=order(first,registry)
+    if not a:
+        return None
+    back=[opposite(k) for k in a]
+    b=order(work.get("after_survey",back),set(back))
+    if not b:
+        return None
+    work.update(sweep=a,after_survey=b)
+    work.setdefault("on_read","each")
+    work.setdefault("on_follow","each")
+    plan=compile_plan(robot,dict(reply,work=work),task)
+    if plan:
+        robot.log("authorized-prefix",specified=len(first),roster=len(a),
+                  supplied_secondary=len(reply["work"].get("after_survey",[])),
+                  leading=first[0],aggregate=plan.collective,single=plan.named)
+    return plan

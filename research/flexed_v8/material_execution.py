@@ -1,0 +1,278 @@
+"""One ordinary GPT action loop with receipts, local exposures and delayed reads."""
+from concurrent.futures import ThreadPoolExecutor,wait
+from dataclasses import replace
+from time import monotonic,perf_counter
+
+from .attachments import shown_ids
+from .conditional_choice import Prefix,local_order,reserve,select
+from .conditional_material import Source
+from .departure import launch,Pending
+from .mobile_baselines import probe_questions,read_instruction
+from .native import Dispatch
+from .paired_execution import PairedWork
+
+
+class MaterialWork(PairedWork):
+    """The physical camera may advance independently of the semantic service.
+
+    A saved photo remains private until it is actually due. Its exposure
+    ID never changes. The current view at a different pose is *not* sent
+    with the remote request or misrepresented as the older observation.
+    """
+    def __init__(self,loop):
+        super().__init__(loop)
+        self.saved=None
+        self.historical=None
+        self.last_view=None
+        self.question_order=()
+
+    def discard(self,why):
+        if self.saved:
+            src,_=self.saved
+            self.robot.log("unused-material",step=self.loop.step,site=src.site,exposure=src.token,why=why)
+        self.saved=None
+
+    def stop(self,reason):
+        self.discard(reason)
+        self.historical=None
+        super().stop(reason)
+
+    def observed(self,item):
+        self.last_view=(self.robot.flight.motion,item)
+        return item
+
+    def current(self):
+        """On a remote turn no fresh current image is requested from the model."""
+        r,loop=self.robot,self.loop
+        if not loop.held and self.last_view:
+            motion,item=self.last_view
+            if (motion==r.flight.motion and item[0]["key"]==r.active() and item[0]["epoch"]==r.epoch
+                    and r.fresh() and r.may_capture(r.active())):
+                loop.held=item
+        if not loop.held:
+            loop.held=r.observe()
+        if loop.held[0]["key"]!=r.active() or not r.fresh():
+            raise RuntimeError("Current view no longer bound to the physical station")
+        return self.observed(loop.held)
+
+    def check(self,frame,step):
+        start=perf_counter()
+        limit=start+self.loop.options["compute_ms"]*.001
+        tours={self.plan.route(self.book.facts,w,self.delayed) for w in self.plan.active_bits(self.book.facts)}
+        source=self.historical or self.saved
+        available=(source[0].site,) if source and source[0].check(
+            self.robot,source[1],for_read=True) else ()
+        proof=reserve(tours,frame,self.robot.flight.goals,self.loop.options,
+                      stored=available,
+                      historical=bool(self.historical),until=limit)
+        duration=perf_counter()-start
+        if perf_counter()>=limit:
+            proof.update(ok=False,reason="calculation-limit")
+        self.robot.log("selection",step=step,stage="remaining",selected="continue" if proof["ok"] else "handback",
+                       why="remaining-resources",proof=proof,compute_s=duration)
+        return proof["ok"]
+
+    def release(self):
+        """Register a released historical image with the original evidence journal."""
+        self.historical=None
+        if not self.saved or not self.plan:
+            return super().release()
+        loop,r,b=self.loop,self.robot,self.book
+        src,item=self.saved
+        group=self.plan.next(b.facts,self.delayed)
+        if group!=(src.site,):
+            if not any((src.site,) in self.plan.route(b.facts,w,self.delayed)
+                       for w in self.plan.active_bits(b.facts)):
+                self.discard("unneeded")
+            return super().release()
+        if not self.valid() or not src.check(r,item,for_read=True) or loop.releases:
+            self.stop("unreleased-or-invalid-retained-material")
+            return []
+        self.group=group
+        self.historical=self.saved
+        if not self.check(self.frame(),loop.step+1):
+            self.stop("insufficient-remote-reserve")
+            return []
+        current=loop.held
+        loop.held=item
+        loop.archive()
+        loop.held=current
+        self.saved=None
+        views,loop.releases=loop.releases,[]
+        self.prior=(views[0]["image_id"],)
+        r.log("material-released",site=src.site,step=loop.step+1,exposure=src.token,
+              photo=self.prior[0],current=r.active(),captured=src.available)
+        return views
+
+    def question(self,data,images):
+        if not self.historical:
+            question=super().question(data,images)
+            if (not question or not self.question_order or len(self.group)<2
+                    or not set(self.group)<=set(self.question_order)):
+                return question
+            # Collect the adjacent optional image first, but keep the
+            # proposed question order and exact attached IDs. All are
+            # now historical observations; no false current label.
+            from experiments.task_attack.model import observation_attachment
+            prompt,payload,packets=question
+            by_site={q["view"]:(q,img) for q,img in zip(payload["question_photos"],packets)}
+            rows=[by_site[k] for k in self.question_order if k in by_site]
+            meta={v["image_id"]:v for v in data["view_history"]}
+            if len(rows)!=len(self.group) or not set(shown_ids(payload))<=set(meta):
+                return None
+            amended=dict(payload,question_photos=[q for q,_ in rows],
+                         recent_images=[meta[q["image_id"]] for q,_ in rows])
+            amended.pop("current_image_id",None)
+            packets=[observation_attachment(q["image_id"],img["data"],current=False) for q,img in rows]
+            return prompt,amended,packets
+        src,item=self.historical
+        r,b=self.robot,self.book
+        ids=shown_ids(data)
+        key=self.prior[0]
+        if (not self.valid() or not src.check(r,item,for_read=True)
+                or not r.timing_scope.applies(data.get("authorized_task"),r)
+                or len(images)!=len(ids) or ids.count(key)!=1 or key==data.get("current_image_id")
+                or self.plan.next(b.facts,self.delayed)!=self.group or self.group!=(src.site,)):
+            return None
+        selected=images[ids.index(key)]
+        meta=[v for v in data["recent_images"] if v["image_id"]==key]
+        if len(meta)!=1 or selected["data"]!=item[0]["data"]:
+            return None
+        q=getattr(b.schema,"questions",probe_questions)(self.group,self.prior)
+        payload=dict(data,recent_images=meta,question_photos=q,geometry=r.snapshot())
+        payload.pop("current_image_id",None)
+        return (read_instruction(b.schema)+" 本次仅判读所附的历史实拍照片，按图号和原拍摄工位填写。当前位置不表示拍摄地点。",
+                payload,[selected])
+
+    def quote(self,known,frame,signal,stored=()):
+        start=perf_counter()
+        now=monotonic()
+        r,loop=self.robot,self.loop
+        current=replace(self.frame(pending=True),sends=frame.sends)
+        # Do not probe maps or issue a body action on speculative sites.
+        allowed=tuple(k for k in r.flight.goals if k!="H" and r.may_capture(k))
+        limit=start+loop.options["compute_ms"]*.001
+        result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,loop.options,
+                      now-signal.sent_at,allowed,stored=stored,until=limit)
+        result.update(compute_s=perf_counter()-start,at=current.at,preserved=list(stored))
+        if perf_counter()>=limit:
+            result.update(selected="W",why="calculation-limit")
+        return result,now+max(0.,limit-start)
+
+    def during(self,ask,model,frame,known):
+        loop,r=self.loop,self.robot
+        if self.saved:
+            return ask(),None
+        step=loop.step
+        signal=Dispatch()
+        model.dispatch_signal=signal
+        target=None
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(ask)
+                while not future.done() and not signal.wait(.005):
+                    pass
+                task=Pending(loop,future)
+                pivoted=False
+                stored=()
+                while signal.is_set() and not task.done() and self.valid() and self.book.facts==known:
+                    choice,expires=self.quote(known,frame,signal,stored)
+                    site=choice.get("target")
+                    if choice["selected"]!="W":
+                        if (task.done() or not self.valid() or r.ledger.facts!=known or r.active()!=choice["at"]
+                                or not r.single_leg(site) or not r.may_capture(site)
+                                or frame.sends-1!=model.request_budget.limit-model.calls
+                                or choice["proof"]["sends"]>frame.sends or monotonic()>=expires):
+                            choice.update(selected="W",why="changed-or-unavailable")
+                    r.log("selection",step=step,stage="after-shutter" if stored else "pending",**choice)
+                    if choice["selected"]=="W":
+                        pivot=signal.sent_at+(choice.get("pivot") or 0.)
+                        if (not pivoted and choice["why"]=="preserve" and not task.done()
+                                and monotonic()<pivot<r.execution_deadline_monotonic):
+                            pivoted=True
+                            wait([future],timeout=max(0.,pivot-monotonic()))
+                            continue
+                        break
+                    proof=dict(choice["proof"],valid_until=expires)
+                    issued,_=launch(loop,task,lambda:r.move(site,single=True),proof=proof,event="advance",
+                                 step=step,site=site,origin=r.active(),selected=choice["selected"],sent=signal.sent_at)
+                    if not issued:
+                        break
+                    if stored:
+                        # Source was checked before leaving. It is still
+                        # private even if the answer arrived during movement.
+                        self.saved=source,loop.held
+                        loop.held=None
+                        r.log("retained-material",step=step,site=source.site,exposure=source.token,at=site)
+                    target=site
+                    self.delayed=choice["delayed"]
+                    if choice["selected"].startswith("P"):
+                        alt=local_order(self.plan,self.group,Prefix("P",(site,)),loop.options)
+                        if alt.follow!=self.plan.follow and alt.combine_follow:
+                            self.question_order=self.plan.follow
+                        self.plan=alt
+                    if task.done() or not self.valid() or not r.may_capture(site):
+                        break
+                    try:
+                        loop.held=r.observe()
+                    except RuntimeError:
+                        if task.done() and not r.may_capture(site):
+                            break
+                        raise
+                    r.log("advance-photo",step=step,site=site,exposure=loop.held[0]["exposure"],
+                          received=loop.held[0]["received"],selected=choice["selected"])
+                    if (stored or self.loop.options.get("disable_second_leg")
+                            or not choice["selected"].startswith("P") or task.done()
+                            or not self.valid() or not r.may_capture(site)):
+                        break
+                    try:
+                        source=Source.capture(r,loop.held)
+                    except ValueError:
+                        r.log("material-not-retained",site=site,step=step)
+                        break
+                    # A forecast of two steps never authorizes the second.
+                    # Reprice from the new pose and the already paid shutter.
+                    stored=(site,)
+                    pivoted=False
+                return future.result(),target
+        finally:
+            model.dispatch_signal=None
+
+    def settle(self,early,destination):
+        """The receiver has already applied the observation; update the plan."""
+        r,b=self.robot,self.book
+        if self.historical:
+            src,_=self.historical
+            r.log("consumed-material",step=self.loop.step,site=src.site,
+                  exposure=src.token,photo=b.rows[src.site]["evidence_image_id"],at=r.active())
+        if self.saved:
+            src,item=self.saved
+            if (destination==src.site and self.plan.next(b.facts,self.delayed)==(destination,)
+                    and src.check(r,item,for_read=True)):
+                return r.active()
+            self.discard("not-due-after-actual-return")
+        return early
+
+    def on_receipt(self,origin,early,destination):
+        r,b,loop=self.robot,self.book,self.loop
+        if self.saved and self.saved[0].site==destination:
+            return "release-stored"
+        if not self.valid() or not b.permits(destination):
+            return "restore"
+        if loop.held:
+            # A confirmed local check may interrupt an early visit to
+            # the next primary. Keep that primary only when it is actually
+            # the following question on every allowed continuation.
+            tours=[self.plan.route(b.facts,w,self.delayed) for w in self.plan.active_bits(b.facts)]
+            if all(len(t)>1 and t[1]==(early,) for t in tours) and r.may_capture(early):
+                try:
+                    src=Source.capture(r,loop.held)
+                    self.saved=src,loop.held
+                    r.log("retained-material",step=loop.step,site=early,exposure=src.token,at=early)
+                except ValueError:
+                    r.log("material-not-retained",site=early,step=loop.step)
+            if not self.saved:
+                r.log("unused-material",step=loop.step,site=early,exposure=loop.held[0]["exposure"],
+                      why="not-required-or-invalid")
+        r.log("actual-continuation",step=loop.step,at=early,next=destination,ordinary=origin)
+        return "direct"

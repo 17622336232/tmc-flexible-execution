@@ -86,10 +86,10 @@ def service_type(t,view):
     return t["first" if view=="S" else "second"]
 
 
-def services(*,paired=False):
+def services(*,paired=False,history=HISTORY,include_search=False):
     rows=[]
     sample=defaultdict(lambda:defaultdict(list))
-    for ix,n in enumerate(HISTORY):
+    for ix,n in enumerate(history):
         folder=BASE/("row-cross%02d"%n)
         cfg=read(folder/"registration.json")["config"]
         if (cfg["model"]!="gpt-6.1-terra" or cfg["study"]!="development"
@@ -100,11 +100,17 @@ def services(*,paired=False):
             f=folder/arm/"private/robot"
             calls=lines(f/"model_calls.jsonl")
             receipts={v["call"]:v for v in lines(f/"scheduler.jsonl") if v["event"]=="receipt"}
+            checked=set()
             for j,r in enumerate(calls,1):
+                previous=set(checked)
+                checked.update(k for k in receipts.get(j,{}).get("accepted",[]) if k.startswith("S"))
                 q=r["input"].get("question_photos",[])
                 if not q or len({v["view"][0] for v in q})>1:
                     continue
                 field=service_type(cfg["transfer"],q[0]["view"][0])
+                if (include_search and cfg["transfer"].get("scope")=="one"
+                        and q[0]["view"].startswith("S")):
+                    field="identity_match"
                 if not field:
                     continue
                 if (shown_ids(r["input"])!=[v["image_id"] for v in q]
@@ -128,6 +134,10 @@ def services(*,paired=False):
                     raw=item[0].get("facts") or {}
                     record=raw.get("reading",raw.get("fixture",raw))
                     value=record.get(field) if isinstance(record,dict) else None
+                    if field=="identity_match" and isinstance(record,dict):
+                        match=record.get("possible" if cfg["transfer"].get("mode")=="paired" else "selected")
+                        if type(match) is bool and isinstance(record.get("asset_id"),str):
+                            outcomes.append(match)
                     if (field=="asset_id" and type(value) is str and value.strip()):
                         outcomes.append(True)  # Has a reading. The ID itself is never exported.
                     if field=="box_count" and type(value) is int or (
@@ -136,6 +146,8 @@ def services(*,paired=False):
                 status=error or ("complete" if len(outcomes)==len(q) else "unresolved")
                 rows.append(dict(block="layout-%02d"%ix,field=field,n=len(q),duration=duration,
                                  outcome=outcomes if status=="complete" else [],status=status))
+                if include_search:
+                    rows[-1].update(rank=1+len(previous) if field=="identity_match" else 0)
                 if field in ("blocked","box_count") and q[0]["view"][0]=="S" and len(q) in (1,4):
                     sample[(field,ix)][arm].append((tuple(z["view"] for z in q),rows[-1]))
     if not paired:
@@ -167,6 +179,9 @@ def services(*,paired=False):
                     okay=all(reference[k]==r["outcome"][0] for k,r in series)
                 envelopes.append(dict(single=[r["duration"] for r in left],group=group["duration"],
                                       matching=okay,outcome=[r["outcome"][0] for r in left] if okay else []))
+                if include_search:
+                    envelopes[-1].update(single_status=[r["status"] for r in left],
+                                         group_status=[group["status"]])
         pairs.append(dict(field=field,block="layout-%02d"%ix,incomplete=incomplete,envelopes=envelopes))
     return pairs
 
