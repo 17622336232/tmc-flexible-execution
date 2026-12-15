@@ -17,10 +17,10 @@ from scripts.flexed_v8_diagnostics import write
 from research.flexed_v8.referee import read
 
 
-def decisions(n):
+def decisions(n,*,omit_motion=()):
     cfg=trial(n)
     try:
-        tape=Recording(n,"flexed",Measured(cfg))
+        tape=Recording(n,"flexed",Measured(cfg,omit_motion=omit_motion))
     except Unsupported as err:
         return dict(group=n,gap=str(err))
     h=dict(read(cfg["history"]),two_views=read(history_path(cfg)))
@@ -28,6 +28,7 @@ def decisions(n):
     def rerun(which=None):
         calls=[]
         tape.clock.missing=None
+        tape.clock.visits=[]
         actual=[]
         notes=[]
         def choose(plan,facts,later,frame,schema,costs,opt,age,allowed,**kw):
@@ -84,7 +85,10 @@ def decisions(n):
                     or issued[0]["selected"]!=key or issued[0]["step"]!=notes[k]["step"]
                     or issued[0]["site"]!=notes[k]["target"]))):
                 return dict(gap="no-matching-action")
-        return {k:v[k] for k in ("elapsed","P","G","calls","wait","travel","shots","expired")}
+        movements=["-".join((a,b)) for a,b in tape.clock.visits]
+        sources={"-".join(key):tape.clock.motion_sources[key] for key in tape.clock.visits}
+        return dict({k:v[k] for k in ("elapsed","P","G","calls","wait","travel","shots","expired")},
+                    movement=movements,contributors=sources)
     base=rerun()
     if base.get("gap"):
         return dict(group=n,**base)
@@ -97,6 +101,45 @@ def decisions(n):
         outcomes.append(dict(out,index=index+1,at=stamp[0],incumbent=stamp[-1],candidate=target,
                              prior_gain=price))
     return dict(group=n,reference=base,cases=outcomes)
+
+
+def by_source(n):
+    """Remove competing motion clocks in turn. Do not drop a service or
+    substitute another reading. Compare only if the reference launch
+    sequence and physical path are unchanged. Camera spans stay pooled.
+    """
+    exclusions=[("all",()),("no-original",("original",)),("no-typefly",("typefly",)),
+                ("no-srdrone",("srdrone",)),("flexed-only",("original","typefly","srdrone"))]
+    def lookup(v):
+        return {(r["index"],r["at"],r["incumbent"],r["candidate"]):r for r in v.get("cases",())}
+    baseline=decisions(n)
+    if "reference" not in baseline:
+        return dict(group=n,reason=baseline.get("gap","no-reference"),rows=[])
+    full=lookup(baseline)
+    rows=[]
+    for label,removed in exclusions:
+        variant=baseline if not removed else decisions(n,omit_motion=removed)
+        ref=variant.get("reference",{})
+        pairs=lookup(variant)
+        for k,old in full.items():
+            case=pairs.get(k,{})
+            gap=(variant.get("gap") or
+                 ("changed-reference" if ref.get("movement")!=baseline["reference"]["movement"] else None)
+                 or case.get("gap") or ("changed-prefix" if not case else None)
+                 or ("changed-alternative" if old.get("movement") and
+                     case.get("movement")!=old["movement"] else None))
+            row=dict(group=n,clocks=label,index=k[0],at=k[1],observed=k[2],alternative=k[3],
+                     status=gap or "conditional",difference_s=None if gap else case["difference"],
+                     other_only="",extra="",omitted="")
+            if not gap:
+                from collections import Counter
+                x,y=Counter(case["movement"]),Counter(ref["movement"])
+                row["extra"]=" ".join(sorted((x-y).elements()))
+                row["omitted"]=" ".join(sorted((y-x).elements()))
+                row["other_only"]=" ".join(edge+"="+"/".join(arms)
+                    for edge,arms in sorted(case["contributors"].items()) if "flexed" not in arms)
+            rows.append(row)
+    return dict(group=n,rows=rows)
 
 
 def export(path,observations):
@@ -122,7 +165,17 @@ if __name__=="__main__":
     ap.add_argument("file",type=Path)
     ap.add_argument("group",type=int,nargs="+")
     ap.add_argument("--table",type=Path)
+    ap.add_argument("--by-source",action="store_true")
     args=ap.parse_args()
+    if args.by_source:
+        from scripts.flexed_v8_cohort_report import save_table
+        observations=[by_source(n) for n in args.group]
+        write(args.file,observations)
+        if args.table:
+            save_table(args.table,[r for sample in observations for r in sample["rows"]])
+        for sample in observations:
+            print(sample["group"],len(sample["rows"]),sample.get("reason",""))
+        raise SystemExit(0)
     data=[decisions(n) for n in args.group]
     write(args.file,data)
     if args.table:

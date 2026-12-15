@@ -1,0 +1,8 @@
+group,step,from_site,towards,issued,prior_scope,motion_s,overlap_motion_s,photo,photo_minus_verdict_s,attachments,first_send_minus_verdict_s,adopted,strict,strict_use
+47,2,S1,D1,True,local-only,3.007745,3.007745,True,0.274962,1,0.281884,True,True,True
+47,4,S2,D2,True,local-only,3.006923,3.006923,True,-0.192046,1,0.005444,True,True,True
+47,7,S4,D4,True,local-only,3.006652,2.875195,False,,0,,False,True,False
+51,6,S4,D4,True,local-only,2.806387,2.806387,True,0.22903,0,,False,True,False
+62,5,S4,D4,True,local-only,3.006927,2.631968,True,0.516466,1,0.521216,True,True,True
+63,5,S4,D4,True,local-only,2.807035,2.807035,True,-0.310478,0,,False,True,False
+64,5,S4,D4,True,local-only,3.60938,3.230503,False,,0,,False,True,False

@@ -58,7 +58,17 @@ def limit_payload(robot,data,images,shown):
     """
     if not getattr(robot.inspection,"precollect",False):
         return data,images
-    if not robot.timing_scope.applies(data.get("authorized_task"),robot):
+    bound=data.get("authorized_task")
+    # The upstream behavior-tree critic and the repair stage use 'task'
+    # for the same user instruction. Neither is an observation request.
+    # Bind the existing field ONLY for these exact text-only shapes. Never
+    # substitute a missing task or confer an attachment or read permission.
+    if "authorized_task" not in data and not images and not shown:
+        core={"task","scene","plan_xml","evaluation"}
+        if set(data) in (core,core|{"analysis","constraints"}):
+            bound=data.get("task")
+    if (not robot.timing_scope or not robot.timing_scope.applies(bound,robot)
+            or data.get("task",bound)!=bound):
         raise ValueError("Changed user or camera authority")
     ids=shown_ids(data)
     if (len(images)!=len(ids) or len(set(ids))!=len(ids) or set(ids)!=set(shown)):

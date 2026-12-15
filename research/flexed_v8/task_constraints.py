@@ -136,11 +136,40 @@ def pending_images(book,questions):
 PENDING_LISTS=frozenset(("incomplete","missing","pending","unresolved","未完成"))
 
 
+def terminal_reminder(need,book,only,questions,shown):
+    """Recognize a *standalone* platform terminal operation in a status list.
+
+    No free-text extraction. A named return with optional heading restoration
+    is inert only when a private copy of the exact checked sensor rows would
+    leave NO observations outstanding. The real controller must still reach
+    the terminal pose, restore the heading and deliver the real evidence.
+    """
+    from copy import deepcopy
+    from math import isfinite
+    if len(need)!=1 or book.finish!="H":
+        return False
+    label="".join(need[0].split())
+    valid=(label=="H" or any(
+        label==verb+origin+"H"+heading
+        for verb in ("返回","回到") for origin in ("","原点","起点","出发点","原位")
+        for heading in ("","并恢复原朝向","并恢复原始朝向","并恢复起始朝向")))
+    if not valid:
+        return False
+    timestamps=[s.get("received") for s in shown.values()]
+    if not timestamps or not all(type(t) in (float,int) and isfinite(t) and t>=0 for t in timestamps):
+        return False
+    shadow=deepcopy(book)
+    accepted=shadow.accept(only,shown,max(timestamps))
+    return (len(accepted)==len(questions) and set(accepted)=={v["view"] for v in questions}
+            and not shadow.outstanding and not shadow.conflict and not shadow.violations
+            and shadow.permits(shadow.finish))
+
+
 def scoped_measurements(reply,questions,book,shown):
     """Separate a mission reminder from the actual attached read.
 
-    The sensor is never an authority on the remaining mission. The only
-    accepted list restates the *exact* other work in the existing ledger.
+    The sensor is never an authority on the remaining mission. Retain
+    exact other observations or a terminal reminder on a closed ledger.
     Its presence cannot release, erase or create a field, even if the
     observation now triggers a further obligation. All actual attachments
     still have to pass the receiver twice (here and on normal ingestion).
@@ -159,7 +188,7 @@ def scoped_measurements(reply,questions,book,shown):
         return reply
     asked={q["view"] for q in questions}
     before={k.name for k in book.outstanding}
-    if (not asked<=before or set(need)!=before-asked
+    if (not asked<=before
             or any(q["field"]!=book.schema.name(q["view"]) or not book.permits(q["view"])
                    for q in questions)):
         return reply
@@ -168,7 +197,8 @@ def scoped_measurements(reply,questions,book,shown):
                 or type(r.get("facts")) is not dict):
             return reply
     only={"records":reply["records"]}
-    if PairLedger.matches_question(book,only,questions,shown):
+    if (PairLedger.matches_question(book,only,questions,shown)
+            and (set(need)==before-asked or terminal_reminder(need,book,only,questions,shown))):
         return only
     return reply
 

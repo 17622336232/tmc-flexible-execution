@@ -18,7 +18,7 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_material_ablation import run
 from scripts.flexed_v8_material_control import MODES
 from scripts.flexed_v8_material_protocol import (CLOCK,WRITES,WRITE_HASH,RELATION_GROUPS,STRUCTURED_GROUPS,
-                                                EXECUTED_SHARED as SHARED_GROUPS,RECEIPT_GROUPS,history_path,controls,trial,files,ARM,BASE)
+                                                EXECUTED_SHARED as SHARED_GROUPS,RECEIPT_GROUPS,FORECAST_GROUPS,history_path,controls,trial,files,ARM,BASE)
 
 
 class Unsupported(Exception):
@@ -84,11 +84,15 @@ class Measured:
     Poses at different stations cannot be interchanged. The video-only
     pool can never answer a question or create a release.
     """
-    def __init__(self,cfg):
+    def __init__(self,cfg,*,omit_motion=()):
         from collections import defaultdict
         from statistics import median
         from scripts.flexed_v8_mobile_analysis import clock_data
+        if not set(omit_motion)<=set(ARM)-{"flexed"}:
+            raise ValueError("Exclude only other flight clocks")
         observed=defaultdict(list)
+        self.motion_sources=defaultdict(list)
+        self.visits=[]
         self.frames={}
         self.missing=None
         for arm in ARM:
@@ -104,7 +108,9 @@ class Measured:
                     duration+=b-a
                     if k.startswith(("via-","home-leg-")):
                         continue
-                    observed["move",prior,k].append(duration)
+                    if arm not in omit_motion:
+                        observed["move",prior,k].append(duration)
+                        self.motion_sources[prior,k].append(arm)
                     prior=k
                     duration=0.
                 elif prior==k and not duration:
@@ -130,6 +136,8 @@ class Measured:
         self.costs={k:median(v) for k,v in observed.items()}
 
     def __call__(self,kind,src,dst):
+        if kind=="move":
+            self.visits.append((src,dst))
         if (kind,src,dst) not in self.costs:
             self.missing="unobserved-leg"
             raise Unsupported(self.missing)
@@ -330,7 +338,7 @@ def join_receipts(n,donor):
     tape=combine_prefix(n,donor)
     clock,cfg=tape.clock,tape.cfg
     observations=[]
-    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS else WRITES
+    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS else WRITES
     history=dict(read(cfg["history"]),two_views=read(source))
     for kind,flags in (("without-list-scope",dict(separate_outstanding=False)),
                        ("scoped",dict(separate_outstanding=True))):
@@ -383,6 +391,8 @@ def paired_execution(n,history,tape,mode,*,examine=None):
             settings.update(reopen_local=False)
         elif mode=="no-on-arrival":
             settings.update(exchange_at_receipt=False)
+        elif mode=="unweighted":
+            settings.update(balance_layouts=False)
         elif mode=="no-remote":
             settings.update(schedule_historical=False)
         result=run(n,(),0.,mode if mode in MODES else "full",history,recording=replay,extras=settings,examine=examine)
@@ -394,12 +404,12 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
         raise ValueError("Choose a single intervention with measured clocks")
     cfg=trial(n)
     files(cfg)
-    if n in STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS and not measured:
+    if n in STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS and not measured:
         raise ValueError("Write-gated controller requires a written clock")
     clock=Measured(cfg) if measured else None
     if measured and digest(WRITES)!=WRITE_HASH:
         raise ValueError("Changed degree of support")
-    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS else WRITES if measured else CLOCK
+    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS else WRITES if measured else CLOCK
     history=dict(read(cfg["history"]),two_views=read(source))
     rows=[]
     for donor in ARM:
@@ -410,7 +420,9 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
             continue
         variants=((*MODES,"hold-P","hold-G","no-protection","local-rate") if measured else
                   (*MODES,"protected","local-rate"))
-        if n in RECEIPT_GROUPS:
+        if n in FORECAST_GROUPS:
+            variants+=("unweighted",)
+        if n in RECEIPT_GROUPS+FORECAST_GROUPS:
             variants+=("old-order","no-return-order","no-known","no-reopen","no-on-arrival","no-remote")
         if by_site:
             variants=("full",)+tuple("hold-"+leg+"@"+view+str(i)
@@ -440,9 +452,67 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
     return rows
 
 
+def controlled_table(indices):
+    """Evaluate only the deployed arm's own recorded offer and later photos.
+
+    A slot with a failed, missing, incompatible or unsafe observation is
+    reported as a gap. No different controller supplies a visual answer.
+    Unlike the online table, a smaller delta favors the ablated option.
+    """
+    for n in indices:
+        cfg=trial(n)
+        root=BASE/cfg["id"]/"flexed"
+        passed=read(root/"grade.json")["strict"]
+        modes=("full","hold-P","hold-G","no-P","no-G","no-delay","no-second","wait","fixed")
+        if n in FORECAST_GROUPS:
+            modes+=("unweighted",)
+        history=dict(read(cfg["history"]),two_views=read(history_path(cfg)))
+        failure=None
+        try:
+            tape=Recording(n,"flexed",Measured(cfg))
+        except Unsupported as exc:
+            failure=str(exc)
+        base=None
+        for mode in modes:
+            row=dict(group=n,mode=mode,online_pass=passed,status="",elapsed=None,
+                     delta=None,wait=None,travel=None,calls=None,local=None,forward=None,denied=None)
+            if failure:
+                row.update(status=failure)
+                yield row
+                continue
+            tape.clock.missing=None
+            try:
+                if not passed:
+                    raise Unsupported("no-strict-delivery")
+                if mode!="full" and base is None:
+                    raise Unsupported("no-reference")
+                result=paired_execution(n,history,tape,mode)
+                if tape.clock.missing or result["expired"]:
+                    raise Unsupported(tape.clock.missing or "timed-out-control")
+                if mode=="full":
+                    base=result
+                if result["calls"]!=base["calls"]:
+                    raise ValueError("Unmatched service count")
+                row.update(status="conditional",elapsed=result["elapsed"],
+                           delta=round(result["elapsed"]-base["elapsed"],6),wait=result["wait"],
+                           travel=result["travel"],calls=result["calls"],
+                           local=result["P"],forward=result["G"],denied=result["holds"])
+            except Unsupported as e:
+                row.update(status=tape.clock.missing or str(e))
+            yield row
+
+
+def evidence_table(path,data):
+    from csv import DictWriter
+    with path.open("x",newline="") as f:
+        w=DictWriter(f,fieldnames=list(data[0]),lineterminator="\n")
+        w.writeheader()
+        w.writerows(data)
+
+
 if __name__=="__main__":
     ap=ArgumentParser()
-    ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS)
+    ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS+FORECAST_GROUPS)
     ap.add_argument("--measured",action="store_true")
     ap.add_argument("--by-site",action="store_true")
     ap.add_argument("--by-step",action="store_true")

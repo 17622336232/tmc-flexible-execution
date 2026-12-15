@@ -1,0 +1,13 @@
+group,revision,family,reference,reference_ok,flexed_ok,paired,reference_restricted,flexed_restricted,restricted_delta,reference_attempts,flexed_attempts,call_count,per_call,overlap,flight,shutters,other,without_setup,equal_3_5,equal_6,equal_9
+row-cross62,forecast-01,shortage,original,True,True,True,92.605699,48.248096,44.357603,8,7,5.276957,20.442698,13.617582,4.511062,0.501285,0.008018,44.347875,20.972101,29.553294,32.963739
+row-cross62,forecast-01,shortage,srdrone,True,True,True,64.40278,48.248096,16.154684,4,7,-13.934209,8.036886,13.617582,9.022842,-0.588958,0.00054,16.163783,10.386161,8.967354,0.377799
+row-cross62,forecast-01,shortage,typefly,True,True,True,68.585039,48.248096,20.336943,7,7,0.0,4.148537,11.656377,4.513112,-0.008149,0.027066,20.335969,15.994386,21.368879,20.931285
+row-cross63,forecast-01,cracks,original,True,True,True,80.136502,52.772109,27.364393,7,6,5.709618,9.742122,11.696874,0.107605,0.116731,-0.008557,27.356244,13.618026,20.417481,23.417481
+row-cross63,forecast-01,cracks,srdrone,True,True,True,48.236883,52.772109,-4.535226,3,6,-15.659262,2.335768,11.696874,-2.60534,-0.2872,-0.016067,-4.525686,-3.50636,-6.706905,-15.706905
+row-cross63,forecast-01,cracks,typefly,False,True,False,720,52.772109,667.227891,8,6,,,,,,,,,,
+row-cross64,forecast-01,fire_and_access,original,False,True,False,720,44.563742,675.436258,1,5,,,,,,,,,,
+row-cross64,forecast-01,fire_and_access,srdrone,False,True,False,720,44.563742,675.436258,2,5,,,,,,,,,,
+row-cross64,forecast-01,fire_and_access,typefly,True,True,True,57.536769,44.563742,12.973027,5,5,0.0,5.533703,10.416617,-3.31143,0.317963,0.016175,12.972607,5.881059,10.990985,10.05649
+row-cross65,forecast-01,shortage,original,True,True,True,98.932052,79.370934,19.561118,9,8,5.822803,16.798987,14.750329,-13.13256,0.175861,-4.854302,24.406225,-1.859251,7.843761,11.361024
+row-cross65,forecast-01,shortage,srdrone,True,True,True,73.620555,79.370934,-5.750379,5,8,-14.041437,-2.003934,14.750329,0.198417,0.213875,-4.867629,-0.876526,-2.503587,-2.800575,-11.283312
+row-cross65,forecast-01,shortage,typefly,True,True,True,77.504478,79.370934,-1.866456,6,8,-9.529447,-0.97866,12.913699,0.09291,0.486154,-4.851111,3.001926,0.082507,1.501807,-4.921383

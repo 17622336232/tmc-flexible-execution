@@ -1,0 +1,17 @@
+group,version,passed,delegated,compact,supplied,surveys,no_change,economic_wait,three_comparable,P_available,P_generated,P_joint,P_priced,P_issued,P_strict_use,P_shutter_during_and_used,G_available,G_generated,G_joint,G_priced,G_issued,G_strict_use,G_shutter_during_and_used
+47,typed-01,True,True,True,0,4,0,0,3,4,4,4,4,3,2,1,3,3,3,3,1,1,0
+48,typed-01,True,True,True,0,1,0,0,1,1,1,1,1,0,0,0,1,1,1,1,1,0,0
+49,typed-01,False,False,False,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+50,typed-01,True,False,False,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+51,shared-01,True,True,True,0,4,0,0,3,4,4,4,4,1,0,0,3,3,3,3,3,2,0
+55,shared-01,True,True,True,0,4,0,0,3,4,3,3,3,0,0,0,4,4,4,4,4,4,0
+56,shared-01,True,True,True,0,4,1,0,0,0,0,0,0,0,0,0,3,3,3,3,3,3,0
+57,shared-01,True,True,True,0,4,1,1,3,4,4,4,4,0,0,0,3,3,3,3,3,3,0
+58,receipt-01,False,True,True,0,2,0,0,2,2,2,2,2,0,0,0,2,2,2,2,2,0,0
+59,receipt-01,True,True,True,0,1,0,0,1,1,1,1,1,0,0,0,1,1,1,1,1,0,0
+60,receipt-01,True,True,True,0,4,1,1,3,4,4,4,4,0,0,0,3,3,3,3,3,2,0
+61,receipt-01,True,True,True,0,1,1,1,1,1,1,1,1,0,0,0,1,1,1,1,0,0,0
+62,forecast-01,True,True,True,0,4,0,0,4,4,4,4,4,1,1,0,4,4,4,4,3,3,0
+63,forecast-01,True,True,True,0,4,0,0,4,4,4,4,4,1,0,0,4,4,4,4,3,3,1
+64,forecast-01,True,True,True,0,4,0,0,3,4,4,4,4,1,0,0,3,3,3,3,3,3,0
+65,forecast-01,True,True,True,0,4,1,0,0,0,0,0,0,0,0,0,3,3,3,3,3,3,0
