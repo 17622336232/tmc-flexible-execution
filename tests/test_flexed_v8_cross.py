@@ -100,6 +100,7 @@ class Synthetic(Replies):
         self.bits=bits
         self.done={}
         self.observed={}
+        self.separate_literals=False
         self.prompts=[]
     def request(self,prompt,data,images):
         self.calls+=1
@@ -119,6 +120,8 @@ class Synthetic(Replies):
                 if self.spec.collective:
                     code=("".join("v('%s');"%k for k in SITES)+"p('S1|S2|S3|S4');"+
                           "".join("?iv('%s')==True{i('D%s');}"%(k,k[1:]) for k in SITES)+"g('H');s();")
+                if self.separate_literals:
+                    code=code.replace("S1|S2|S3|S4","S1'|'S2'|'S3'|'S4")
                 self.preview_queue.put('{"program":"'+code+'"}')
                 sleep(.06)
                 return dict(program=code)
@@ -165,7 +168,7 @@ class Synthetic(Replies):
         return result
 
 
-def controller_trial(cfg,method,history,bits=(True,False,False,False)):
+def controller_trial(cfg,method,history,bits=(True,False,False,False),*,separate_literals=False):
     with TemporaryDirectory() as tmp:
         root=Path(tmp)
         opts=public_controls(cfg)
@@ -174,6 +177,7 @@ def controller_trial(cfg,method,history,bits=(True,False,False,False)):
         flight.visited={}
         robot=control.RowRobot(flight,dict(history,leg_span=opts["policy"]["leg_span"]),opts,root)
         actor=Synthetic(method,opts["inspection"],bits)
+        actor.separate_literals=separate_literals
         with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
             r,s=control.run(robot,cfg["instruction"],root,lambda *a,**k:None,cfg["deadline"],
                 model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=opts,started=monotonic())
@@ -223,7 +227,10 @@ class Matching(TestCase):
     def test_typefly(self):
         for cfg in CONFIGS:
             controller_trial(cfg,"typefly",HISTORY)
-        controller_trial(COHORT,"typefly",HISTORY,(2,3,2,3))
+        canonical=controller_trial(COHORT,"typefly",HISTORY,(2,3,2,3))
+        quoted=controller_trial(COHORT,"typefly",HISTORY,(2,3,2,3),separate_literals=True)
+        self.assertEqual(quoted,canonical)
+        self.assertEqual(quoted["calls"],4)
 
     @skipUnless((REFERENCE/"SRDrone").exists(),"Pinned SRDrone runtime absent")
     def test_srdrone(self):
@@ -348,10 +355,17 @@ class Collective(TestCase):
         self.assertEqual(select(replace(s,images=4),costs,self.opt)["selected"],"wait")
         self.assertEqual(select(s,costs,self.opt,"without-early")["selected"],"wait")
 
+    def test_no_fuzzy_identifiers(self):
+        from research.flexed_v8.mobile_baselines import requested_views
+        self.assertEqual(requested_views("S1'|'S4"),["S1","S4"])
+        self.assertEqual(requested_views("S1'|'D2"),["S1","D2"])
+        for malformed in ("S1'|'S7", "S1'|'S3'|'S1?","S1'|S2", "S1'|'H", "S1'||'S2"):
+            self.assertFalse(set(requested_views(malformed)) <= set(SITES))
+
     def test_public_contrast(self):
         from scripts.flexed_v8_cross import validate
         result=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        for key in ("row-cross01","row-cross02"):
+        for key in ("row-cross01","row-cross02","row-cross03"):
             self.assertEqual(set(result[key]),{"srdrone","typefly","original"})
 
     def test_historical_leg_never_releases_a_current_destination(self):
