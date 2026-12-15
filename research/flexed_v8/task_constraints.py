@@ -131,6 +131,11 @@ def pending_images(book,questions):
     return [q for q in questions if book.rows.get(q["view"],{}).get("evidence_image_id")!=q["image_id"]]
 
 
+# Names already admitted for structured, station-level pending lists.
+# Normalize the list scope once, never infer an omission from free text.
+PENDING_LISTS=frozenset(("incomplete","missing","pending","unresolved","未完成"))
+
+
 def scoped_measurements(reply,questions,book,shown):
     """Separate a mission reminder from the actual attached read.
 
@@ -141,12 +146,14 @@ def scoped_measurements(reply,questions,book,shown):
     still have to pass the receiver twice (here and on normal ingestion).
     """
     from .dual_sensor import PairLedger
-    if (type(reply) is not dict or "incomplete" not in reply
-            or set(reply)-{"records","incomplete"}
+    if type(reply) is not dict:
+        return reply
+    tags=set(reply)&PENDING_LISTS
+    if (len(tags)!=1 or set(reply)-{"records"}-tags
             or type(reply.get("records")) is not list or not questions
             or book.violations or book.conflict):
         return reply
-    need=reply["incomplete"]
+    need=reply[next(iter(tags))]
     if (type(need) is not list or not need or any(type(k) is not str for k in need)
             or len(need)!=len(set(need))):
         return reply
@@ -180,7 +187,7 @@ def safe_observations(reply,questions,book,shown):
     known={v.name for v in book.outstanding}|set(requested)
     unknown=[]
     uncertain=set()
-    lists=("incomplete","missing","pending","unresolved","未完成")
+    lists=PENDING_LISTS
     for key in lists:
         if key not in reply:
             continue

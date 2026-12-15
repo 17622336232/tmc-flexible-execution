@@ -95,9 +95,23 @@ class EvidenceScope(TestCase):
         self.assertTrue(r.ledger.permits("D2"))
 
     def test_disjoint_reminder_keeps_valid_readings_and_activated_jobs(self):
-        r,out=self.exercise(lambda raw:raw.update(incomplete=["S3","S4"]))
-        self.assertTrue(r.packet_ok[1])
-        self.assertEqual(set(out),{"records"})
-        self.assertEqual({q.name for q in r.ledger.outstanding},{"D1","D2","S3","S4"})
-        self.assertFalse(r.ledger.permits("H"))
-        self.assertTrue(r.ledger.permits("D2"))
+        for k in ("incomplete","missing","未完成","unresolved","pending"):
+            for n in (51,55,59):
+                with self.subTest(name=k,mission=n):
+                    r,out=self.exercise(lambda raw:raw.update({k:["S4","S3"]}),n)
+                    self.assertTrue(r.packet_ok[1])
+                    self.assertEqual(set(out),{"records"})
+                    self.assertEqual({q.name for q in r.ledger.outstanding},{"D1","D2","S3","S4"})
+                    self.assertFalse(r.ledger.permits("H"))
+                    self.assertTrue(r.ledger.permits("D2"))
+
+    def test_multiple_or_ambiguous_lists_are_not_projected(self):
+        for wrong in ({"未完成":["S3","S4"],"pending":["S3","S4"]},
+                      {"pending":["S3","S4"],"missing":["S1"]},
+                      {"未完成":["S3","S4"],"note":"S1 is uncertain"},
+                      {"pending":["S3","S4","S3"]}):
+            r,out=self.exercise(lambda raw:raw.update(wrong))
+            self.assertFalse(r.packet_ok[1])
+            self.assertFalse(r.ledger.permits("H"))
+            if "note" in wrong or "missing" in wrong:
+                self.assertFalse(r.ledger.permits("D1"))

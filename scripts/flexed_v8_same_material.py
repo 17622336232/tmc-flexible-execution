@@ -18,11 +18,24 @@ from scripts.flexed_v8_diagnostics import write
 from scripts.flexed_v8_material_ablation import run
 from scripts.flexed_v8_material_control import MODES
 from scripts.flexed_v8_material_protocol import (CLOCK,WRITES,WRITE_HASH,RELATION_GROUPS,STRUCTURED_GROUPS,
-                                                EXECUTED_SHARED as SHARED_GROUPS,history_path,controls,trial,files,ARM,BASE)
+                                                EXECUTED_SHARED as SHARED_GROUPS,RECEIPT_GROUPS,history_path,controls,trial,files,ARM,BASE)
 
 
 class Unsupported(Exception):
     """Unavailable material or incompatible request. Never synthesize a score."""
+
+
+def authorized_call(cfg,method,q):
+    if q["model"]!=cfg["model"] or q["reasoning_effort"]!=cfg["effort"]:
+        return False
+    data=q["input"]
+    if "authorized_task" in data:
+        return data["authorized_task"]==cfg["instruction"] and data.get("task",cfg["instruction"])==cfg["instruction"]
+    # SRDrone uses a text-only critique and experience pass. They can
+    # certify a flight's clock, never supply observations for another arm.
+    fields={"task","scene","plan_xml","evaluation"}
+    return (method=="srdrone" and not q["image_sha256"] and data.get("task")==cfg["instruction"]
+            and set(data) in (fields,fields|{"analysis","constraints"}))
 
 
 def verified_run(cfg,method):
@@ -40,8 +53,7 @@ def verified_run(cfg,method):
     p=ep/"private/robot"
     calls=lines(p/"model_calls.jsonl")
     for q in calls:
-        if (q["model"]!=cfg["model"] or q["reasoning_effort"]!=cfg["effort"]
-                or q["input"].get("authorized_task")!=cfg["instruction"]):
+        if not authorized_call(cfg,method,q):
             raise ValueError("Incompatible deployment")
     return p,calls
 
@@ -147,6 +159,7 @@ class Recording:
         self.sensors={}
         self.submit={}
         self.observed={}
+        self.question_context={}
         self.messages={}
         self.setup={}
         self.overhead=sum(self.start.get("preparation_seconds",{}).values())
@@ -172,6 +185,9 @@ class Recording:
             self.setup[key]=sum(job.get("preparation_seconds",{}).values())
             self.overhead+=self.setup[key]
             self.messages[key]=job["output"]
+            payload=job["input"]
+            self.question_context[key]=(job["instructions_sha256"],
+              payload.get("current_image_id")==q[0]["image_id"],payload.get("geometry",{}).get("station"))
             at=job.get("connection_phase_seconds",{}).get("submitted")
             if self.measured and (at is None or not 0<=at<=seconds(job)):
                 raise Unsupported("unobserved-write")
@@ -260,6 +276,10 @@ class Playback:
             known={v["object_id"]:v["facts"] for v in data.get("records",())}
             if known!=self._tape.observed[key]:
                 raise Unsupported("different-observed-fields")
+            actual=(sha256(prompt.encode()).hexdigest(),data.get("current_image_id")==pic,
+                    data.get("geometry",{}).get("station"))
+            if actual!=self._tape.question_context[key]:
+                raise Unsupported("different-camera-context")
         self.used.add(key)
         self.asked.append((key,pic))
         # Rename only the exposure handle of the virtual flight. Preserve
@@ -280,7 +300,7 @@ class Playback:
         return set(delivered)
 
 
-def join_receipts(n,donor):
+def combine_prefix(n,donor):
     """Try the exact prefix that handed back before a camera reminder.
 
     Continue with surveyed donor calls only if attachment, field, issued
@@ -293,19 +313,27 @@ def join_receipts(n,donor):
     tape=Recording(n,donor,clock)
     lead=list(own.sensors)
     if (not lead or lead!=list(tape.sensors)[:len(lead)] or
-            not any("incomplete" in v for v in own.messages.values())):
+            not any(set(v)&{"incomplete","pending","missing","unresolved","未完成"}
+                    for v in own.messages.values())):
         raise Unsupported("no-compatible-status-prefix")
     for key in lead:
         if (own.observed[key]!=tape.observed[key] or
                 own.sensors[key][1]["facts"]!=tape.sensors[key][1]["facts"]):
             raise Unsupported("different-observed-fields")
         tape.overhead+=own.setup[key]-tape.setup[key]
-        for name in ("material","sensors","submit","messages","setup"):
+        for name in ("material","sensors","submit","messages","setup","question_context"):
             getattr(tape,name)[key]=getattr(own,name)[key]
+    return tape
+
+
+def join_receipts(n,donor):
+    tape=combine_prefix(n,donor)
+    clock,cfg=tape.clock,tape.cfg
     observations=[]
-    source=history_path(cfg) if n in SHARED_GROUPS else WRITES
+    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS else WRITES
     history=dict(read(cfg["history"]),two_views=read(source))
-    for kind,flags in (("as-run",{}),("scoped",dict(separate_outstanding=True))):
+    for kind,flags in (("without-list-scope",dict(separate_outstanding=False)),
+                       ("scoped",dict(separate_outstanding=True))):
         clock.missing=None
         try:
             result=run(n,(),0.,"full",history,recording=tape,extras=flags)
@@ -315,7 +343,7 @@ def join_receipts(n,donor):
     return observations
 
 
-def paired_execution(n,history,tape,mode):
+def paired_execution(n,history,tape,mode,*,examine=None):
     """One-factor intervention at the time the live policy would depart.
 
     "hold-P" declines only actual P decisions. "no-P" removes P before
@@ -344,7 +372,20 @@ def paired_execution(n,history,tape,mode):
         return choice
     with patch.object(executor,"select",choose):
         settings={"protect_next_wait":mode!="no-protection","observed_rate":mode=="local-rate"}
-        result=run(n,(),0.,mode if mode in MODES else "full",history,recording=replay,extras=settings)
+        if mode=="old-order":
+            settings.update(return_sweep=False,serve_known=False,reopen_local=False,
+                            exchange_at_receipt=False,schedule_historical=False)
+        elif mode=="no-return-order":
+            settings.update(return_sweep=False,serve_known=False)
+        elif mode=="no-known":
+            settings.update(serve_known=False)
+        elif mode=="no-reopen":
+            settings.update(reopen_local=False)
+        elif mode=="no-on-arrival":
+            settings.update(exchange_at_receipt=False)
+        elif mode=="no-remote":
+            settings.update(schedule_historical=False)
+        result=run(n,(),0.,mode if mode in MODES else "full",history,recording=replay,extras=settings,examine=examine)
     return dict(result,holds=len(veto))
 
 
@@ -353,12 +394,12 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
         raise ValueError("Choose a single intervention with measured clocks")
     cfg=trial(n)
     files(cfg)
-    if n in STRUCTURED_GROUPS+SHARED_GROUPS and not measured:
+    if n in STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS and not measured:
         raise ValueError("Write-gated controller requires a written clock")
     clock=Measured(cfg) if measured else None
     if measured and digest(WRITES)!=WRITE_HASH:
         raise ValueError("Changed degree of support")
-    source=history_path(cfg) if n in SHARED_GROUPS else WRITES if measured else CLOCK
+    source=history_path(cfg) if n in SHARED_GROUPS+RECEIPT_GROUPS else WRITES if measured else CLOCK
     history=dict(read(cfg["history"]),two_views=read(source))
     rows=[]
     for donor in ARM:
@@ -369,6 +410,8 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
             continue
         variants=((*MODES,"hold-P","hold-G","no-protection","local-rate") if measured else
                   (*MODES,"protected","local-rate"))
+        if n in RECEIPT_GROUPS:
+            variants+=("old-order","no-return-order","no-known","no-reopen","no-on-arrival","no-remote")
         if by_site:
             variants=("full",)+tuple("hold-"+leg+"@"+view+str(i)
                          for leg in ("P","G") for view in ("S","D") for i in range(1,cfg["count"]+1))
@@ -399,7 +442,7 @@ def audit(n,*,measured=False,by_site=False,by_step=False):
 
 if __name__=="__main__":
     ap=ArgumentParser()
-    ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS)
+    ap.add_argument("group",type=int,choices=RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+RECEIPT_GROUPS)
     ap.add_argument("--measured",action="store_true")
     ap.add_argument("--by-site",action="store_true")
     ap.add_argument("--by-step",action="store_true")

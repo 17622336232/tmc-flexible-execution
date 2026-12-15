@@ -40,18 +40,31 @@ def overlap_interval(calendar,question,leg):
             s=post_write(r) if opt.get("require_write") else r["duration"]
             lower,upper=(0.,r["duration"]) if s is None else (s,s)
             values[key]=(min(leg,lower),min(leg,upper),0.)
-    partial=any(r["status"]=="complete" and post_write(r) is None for r in rows)
+    unlogged={str(i) for i,r in enumerate(rows) if opt.get("require_write")
+              and r["status"]=="complete" and r.get("write_s") is None}
+    logged=[r["write_s"] for r in rows if r["status"]=="complete" and post_write(r) is not None]
     upper=None
-    if partial and opt.get("transfer_setup"):
+    if unlogged and opt.get("transfer_setup"):
         upper=setup_ceiling(calendar.costs.prior.get("one_image_transport",()),opt["min_rows"])
+        if upper and logged and sum(logged)>len(logged)*upper["upper"]:
+            # This role itself contradicts the transfer. Keep exact windows
+            # and leave missing observations at their zero-credit endpoint.
+            upper=None
     bounds=[]
     for group in windows(samples,n=opt["resamples"],minimum=opt["min_rows"]).values():
         lo,hi,loss=(sum(values[s.key][i] for s in group)/len(group) for i in range(3))
-        completed=[s.duration for s in group if s.status=="complete"]
-        # Do not assign individual write times. A derived *mean* is
-        # credited only in the explicit cross-role sensitivity model.
-        lo=max(lo,mean_credit(completed,leg,upper)*(1.-loss))
-        bounds.append((lo,hi,loss))
+        # Preserve each measured window, also in pressure groups with
+        # no missing data or repeated blocks. Only the unlogged subset
+        # can receive credit from another skill. Keep failure mass at zero.
+        missing=[s.duration for s in group if s.key in unlogged]
+        measured=[rows[int(s.key)]["write_s"] for s in group if s.status=="complete"
+                  and post_write(rows[int(s.key)]) is not None]
+        if missing and upper and sum(measured)<=len(measured)*upper["upper"]:
+            credit=mean_credit(missing,leg,upper)*len(missing)/len(group)
+            lo+=credit
+        if not 0.<=lo<=hi+1e-10 or not isfinite(hi):
+            return None
+        bounds.append((min(lo,hi),hi,loss))
     if not bounds:
         return None
     return dict(low=min(v[0] for v in bounds),high=max(v[1] for v in bounds),

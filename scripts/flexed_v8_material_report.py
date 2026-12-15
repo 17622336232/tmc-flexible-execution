@@ -11,7 +11,7 @@ from scripts.flexed_v8_cohort_report import save_table
 from scripts.flexed_v8_execution_roles import measure,breakdown,COSTS
 from scripts.flexed_v8_generalization import code_id,config,ARM
 from scripts.flexed_v8_material_protocol import (GROUPS,RELATION_GROUPS,STRUCTURED_GROUPS,SHARED_GROUPS,
-                                                CONTINUATIONS,EXECUTED_SHARED,files)
+                                                CONTINUATIONS,EXECUTED_SHARED,RECEIPT_GROUPS,files)
 from scripts.flexed_v8_mobile_analysis import BASE,clock_data,check_csv
 from scripts.flexed_v8_paired_report import literal_plan
 
@@ -24,6 +24,10 @@ TYPED_PUBLIC=Path("docs/FLEXED_V8_TYPED_METRICS.csv")
 SHARED_PROTOCOL="a3057b2fbbcef8c5d9441e24ebb819af639a7b18e398e23e7289bf28832580ed"
 SHARED_PUBLIC=Path("docs/FLEXED_V8_SHARED_METRICS.csv")
 GUARDED_PROTOCOL="18260f021dc6fbe4f9c1ae827c6afba47a679d3e547b8aab9538fe1f5b8a0b0f"
+
+
+RECEIPT_PROTOCOL="50aa9e05118fda59f9bad8f0c577c61c58a8dd493f3ed30b4c07c86059321ac9"
+RECEIPT_PUBLIC=Path("docs/FLEXED_V8_RECEIPT_METRICS.csv")
 
 
 def verify_protocol(groups,protocol):
@@ -337,6 +341,64 @@ def transport(n,method):
                 blocked_until_text_s=round(first,6))
 
 
+def receipt_account(events,calls,quotes,work,options):
+    """Separate unsolicited defaults, certified switches and concrete movements."""
+    from research.flexed_v8.dual_sensor import opposite
+    uses=[r for r in events if r["event"]=="advance"]
+    changes=[r for r in events if r["event"]=="return-sweep"]
+    for row in changes:
+        matches=[e for e in uses if e["step"]==row["step"] and e["t"]<=row["t"]
+                 and e["selected"].endswith(("-known","-return"))]
+        if len(matches)!=1 or "after_survey" in work:
+            raise ValueError("Unauthenticated follow-up order")
+        m=matches[0]
+        q=next(e for e in reversed(quotes) if e["step"]==m["step"] and e["t"]<=m["t"])
+        state=q["incumbent"]
+        target=m["site"]
+        if not q["delayed"] or q["return_order"]!=row["order"] or sorted(row["order"])!=sorted(state["follow"]):
+            raise ValueError("Incomplete conditional suffix")
+        if m["selected"].endswith("-known"):
+            if (state["visible"].get(opposite(target)) is not True or row["order"][0]!=target
+                    or target in state["visible"]):
+                raise ValueError("A claimed released task had no preceding receipt")
+        elif row["order"]!=[opposite(k) for k in reversed(state["order"])]:
+            raise ValueError("Undocumented return policy")
+    if len(changes)!=sum(e["selected"].endswith(("-known","-return")) for e in uses):
+        raise ValueError("Missing order transition")
+    stored={q["step"] for q in quotes if q.get("remote_origin")}
+    for q in quotes:
+        if not q.get("remote_origin"):
+            continue
+        packet=calls[q["step"]-1]["input"]
+        if ("current_image_id" in packet or packet["geometry"]["station"]!=q["remote_origin"]
+                or len(packet["question_photos"])!=1 or q["remote_origin"] not in q["incumbent"]["visible"]):
+            raise ValueError("A current pose was presented as historical")
+    checks=[e for e in events if e.get("stage")=="receipt-exchange"]
+    swaps=[e for e in checks if e["selected"]=="here-first"]
+    for q in swaps:
+        step=q["step"]
+        if (not all(q[k]["ok"] for k in ("proof","reference","forward"))
+                or q["risk_delta"]>0 or q["gain_s"]<=options["margin"]
+                or q["compute_s"]>options["compute_ms"]*.001
+                or not any(v["event"]=="postponed" and v["step"]==step and v["site"]==q["due"]
+                           and v.get("current")==q["at"] for v in events)):
+            raise ValueError("Invalid local exchange")
+    def pref(key):
+        if not work:
+            return ""
+        value=work.get(key,"omitted")
+        if value not in ("omitted","each","together"):
+            raise ValueError("Unrecognized grouping preference")
+        return value
+    return dict(controller_width=pref("on_read"),controller_follow=pref("on_follow"),
+                supplied_order=len(work.get("after_survey",[])),return_swaps=len(changes),
+                known_priority=sum(e["selected"].endswith("-known") for e in uses),
+                paid_rechecks=len(checks),here_first=len(swaps),
+                stored_jobs=len(stored),stored_commits=sum(e["step"] in stored for e in uses),
+                voluntary_holds=sum(q["selected"]=="W" and q["why"]=="preserve" and
+                                    any("gain_s" in v for v in q["scores"].values()) for q in quotes))
+
+
 def record(n,method,version="material-01"):
     cfg=config(n)
     folder=BASE/cfg["id"]/method
@@ -410,6 +472,8 @@ def record(n,method,version="material-01"):
         phase=submission_gate(n,method)
         if phase["post_write"]!=len(item["commitments"].split()) or phase["pre_write"] or phase["no_write"]:
             raise ValueError("Unverified timing of committed actions")
+    if cfg.get("receipt_exchange"):
+        relations.update(receipt_account(events,calls,quotes,work,cfg["policy"]))
     return dict(base,**first,**item,**relations,delegated=bool(grant.get("accepted")),
                 complete_except_transport=bool(completed),timeout_count=sum(
                     (c.get("error") or {}).get("code")=="timeout" for c in calls),
@@ -503,6 +567,7 @@ def main():
     family.add_argument("--relations",action="store_true")
     family.add_argument("--typed",action="store_true")
     family.add_argument("--shared",action="store_true")
+    family.add_argument("--receipt",action="store_true")
     parser.add_argument("--choices",type=Path,help="Compare decisions, actual launches and exact capture / read clocks")
     parser.add_argument("--clocks",type=Path,help="Audit local writes. Default covers the first two cohorts together")
     args=parser.parse_args()
@@ -512,10 +577,12 @@ def main():
         groups,signature,version,default=STRUCTURED_GROUPS,TYPED_PROTOCOL,"typed-01",TYPED_PUBLIC
     if args.shared:
         groups,signature,version,default=EXECUTED_SHARED,GUARDED_PROTOCOL,"shared-01",SHARED_PUBLIC
+    if args.receipt:
+        groups,signature,version,default=RECEIPT_GROUPS,RECEIPT_PROTOCOL,"receipt-01",RECEIPT_PUBLIC
     if args.choices:
         from csv import DictReader
-        if (not args.typed and not args.shared) or args.clocks or args.table:
-            parser.error("Use --choices combined with --typed or --shared only")
+        if (not args.typed and not args.shared and not args.receipt) or args.clocks or args.table:
+            parser.error("Select a write-clock cohort for --choices")
         build(groups,signature,version)
         entries=[event for n in groups for event in choices(n)]
         if args.write:
@@ -529,7 +596,7 @@ def main():
         if args.relations or args.table:
             parser.error("Use --clocks FILE for historical clocks, with --typed for the write-gated version")
         verify_protocol(groups,signature)
-        if not args.typed and not args.shared:
+        if not args.typed and not args.shared and not args.receipt:
             verify_protocol(RELATION_GROUPS,RELATION_PROTOCOL)
             groups+=RELATION_GROUPS
         phases=[dict(transport(n,m),**submission_gate(n,m)) for n in groups for m in config(n)["order"]]

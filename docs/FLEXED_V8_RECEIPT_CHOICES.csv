@@ -1,0 +1,11 @@
+group,step,when,age_origin,lag_s,from_site,legal_instrument,joint_feasible,priced,history_layouts,decision,cause,cost_ms,dispatched,task_pass,prior_defer,applied_defer,expected_gain_s,risk_delta,movement_after_write_s,lead_at_departure_s,destination,class_at_issue,used,strict_use,shutter_before_reply,capture_lead_s,reading_lag_s
+row-cross58,2,pending,reservation,1.063984,S1,P P+G G G-defer G-defer-return,P P+G G G-defer G-defer-return,P G G-defer G-defer-return,22,G-defer-return,paired-bound,20.290839,True,False,False,True,2.548875,0.0,0.022884,3.264899,S2,reordered,False,False,,,
+row-cross58,3,pending,reservation,1.093531,S2,P-defer P+G-defer G-defer,P-defer P+G-defer G-defer,P-defer G-defer,22,G-defer,paired-bound,8.066859,True,False,True,True,2.415916,0.0,0.012859,2.924497,S3,known,False,False,,,
+row-cross59,2,pending,local-write,0.00405,S1,P P+G G G-defer G-defer-return,P P+G G G-defer G-defer-return,P G G-defer G-defer-return,6,G-defer-return,paired-bound,12.84625,True,True,False,True,2.489883,0.0,0.019142,3.202477,S2,reordered,False,False,,,
+row-cross60,2,pending,local-write,0.005091,S1,P P+G G G-defer G-defer-return,P P+G G G-defer G-defer-return,P G G-defer G-defer-return,8,G-defer-return,paired-bound,5.256669,True,True,False,True,2.978668,0.0,0.012021,2.910699,S2,reordered,True,True,False,-1.551221,1.554964
+row-cross60,3,pending,local-write,0.000411,S2,P-defer P+G-defer G-defer,P-defer P+G-defer G-defer,P-defer G-defer,8,G-defer,paired-bound,4.468252,True,True,True,True,2.706737,0.0,0.005774,3.394843,S3,known,True,True,False,-1.148782,1.153231
+row-cross60,4,pending,local-write,0.001697,S3,P-defer P+G-defer G-defer,P-defer P+G-defer G-defer,P-defer G-defer,8,G-defer,paired-bound,2.964276,True,True,True,True,2.968989,0.0,0.005472,3.626882,S4,known,False,False,,,
+row-cross60,5,pending,local-write,0.004686,S4,P-defer,P-defer,P-defer,8,W,preserve,1.94068,False,True,True,True,,,,,,,False,False,,,
+row-cross60,6,pending,,0.003588,D4,,,,0,W,no-authorized-change,0.157984,False,True,True,True,,,,,,,False,False,,,
+row-cross61,2,pending,local-write,0.00126,S1,P P+G G,P P+G G,P G,8,W,preserve,3.325326,False,True,False,False,,,,,,,False,False,,,
+row-cross61,3,pending,,0.000405,D1,,,,0,W,no-authorized-change,0.21156,False,True,False,False,,,,,,,False,False,,,
