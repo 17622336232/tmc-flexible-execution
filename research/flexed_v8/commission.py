@@ -177,7 +177,7 @@ def follow(robot,plan,response):
     row=book.rows.get(k)
     valid=(robot.fresh() and robot.epoch==plan["epoch"] and isinstance(records,list)
            and len(records)==1 and isinstance(records[0],dict) and row is not None
-           and row["evidence_image_id"]==plan["image"] and set(response)=={"records"}
+           and row["evidence_image_id"]==plan["image"] and reader_shape(response,plan["image"])
            and not book.conflict and not book.violations and robot.intent.on_finish
            and robot.camera_order==robot.intent.order==book.offer==plan["order"]
            and len({v["asset_id"] for v in book.measurements.values()})==len(book.rows))
@@ -195,12 +195,31 @@ def follow(robot,plan,response):
     if not goal or not book.permits(goal):
         clear(robot,"missing-continuation")
         return dict(action={"type":"record"},records=records)
-    robot.log("commissioned-action",via="explicit-first-reply",site=k,image=plan["image"],goal=goal)
+    robot.log("commissioned-action",via="explicit-first-reply",site=k,image=plan["image"],goal=goal,
+              ignored_proposal=bool(set(response)-{"records"}))
     return dict(records=records,action=dict(type="move",goal=goal))
 
 def reader_shape(response,image):
-    if not isinstance(response,dict) or set(response)!={"records"}:
+    """A camera response can supply evidence only, never a movement.
+
+    Some real Probe replies include an unsolicited action proposal. It is
+    not a source of authority. Do not drop an independently bound record
+    solely for such a proposal. A change to work, termination, ambiguity,
+    explicit interruption or a second directive still cancels delegation.
+    """
+    if not isinstance(response,dict) or "records" not in response:
         return False
+    extra=set(response)-{"records"}
+    if extra:
+        if extra not in ({"action"},{"next_action"}):
+            return False
+        action=response[next(iter(extra))]
+        if (not isinstance(action,dict) or not action or action.get("immediate",False) is not False
+                or set(action)&{"stop","report","work","cancel","abort","submit"}
+                or action.get("type",action.get("op","move")) not in ("move","v","g","record")
+                or not set(action)<={"type","op","args","goal","move","move_to","immediate"}
+                or len(set(action)&{"op","type"})>1):
+            return False
     rows=response["records"]
     return (isinstance(rows,list) and len(rows)==1 and isinstance(rows[0],dict)
             and rows[0].get("evidence_image_id")==image)

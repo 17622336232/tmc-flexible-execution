@@ -163,15 +163,19 @@ class RowRobot:
             clock=getattr(model,"last_experiment_clock",None)
             finished=(clock[2] if clock and clock[0]==model.calls and t<=clock[1]<clock[2]<=now else now)
             self.return_boundary=(model.calls,finished)
-            a=(result.get("action") or {}) if isinstance(result,dict) else {}
+            # A dedicated read cannot command the controller. Retain its raw
+            # receipt and let only the earlier explicit grant supply an action.
+            reader=self.read_access and bool(data.get("question_photos"))
+            a={} if reader else ((result.get("action") or {}) if isinstance(result,dict) else {})
             self.last_return=dict(step=model.calls,at=data.get("geometry",{}).get("station"),
                 id=data.get("current_image_id"),type=a.get("type"),to=self.resolve(a.get("goal")),
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             accept=now<self._end and self.fresh()
-            if self.read_access and data.get("question_photos"):
+            if reader:
                 from .commission import reader_shape
                 accept=accept and reader_shape(result,data["current_image_id"])
-            added=self.ledger.accept(result,shown,now) if accept else []
+            observation=dict(records=result["records"]) if reader and accept else result
+            added=self.ledger.accept(observation,shown,now) if accept else []
             if self.update_work and now<self._end and self.fresh():
                 if self.read_access:
                     from .commission import update

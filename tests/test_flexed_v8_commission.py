@@ -106,6 +106,10 @@ class CameraActor(Search):
             if self.damage==at:
                 v=rows[0]["facts"]["reading"]
                 v["selected"]=not v["selected"]
+            if self.damage=="proposal":
+                return dict(records=rows,next_action=dict(move_to="S4" if at=="S1" else "H"))
+            if self.damage=="interrupt" and self.calls==2:
+                return dict(records=rows,action=dict(type="move",goal="H",immediate=True))
             return dict(records=rows)
         hit=self.schema.single_target and any(r["facts"]["reading"]["selected"] for r in rows)
         goal="H" if hit or at=="S4" else SITES[int(at[1:])]
@@ -181,6 +185,49 @@ class Commission(TestCase):
         self.assertFalse(robot.camera_order or robot.intent.order)
         self.assertFalse(reader_shape(dict(records=[dict(evidence_image_id="old")]),"now"))
         self.assertFalse(reader_shape(dict(records=[dict(evidence_image_id="now")],work=work),"now"))
+
+    def test_camera_proposal_cannot_override_the_grant(self):
+        for cfg in CASES:
+            roles,route,log=exercise(cfg,"flexed",damage="proposal")
+            moves=[e for e in log if e["event"]=="commissioned-action"]
+            self.assertEqual([e["goal"] for e in moves],
+                ["S2","S3","S4","H"] if cfg is CASES[0] else ["S2","H"])
+            self.assertTrue(all(e["ignored_proposal"] for e in moves))
+            self.assertEqual(roles,["read"]*len(moves))
+            roles,route,log=exercise(cfg,"flexed",damage="interrupt")
+            self.assertEqual(roles[0],"read")
+            self.assertTrue(roles[1:] and set(roles[1:])=={"ordinary"})
+            self.assertFalse(any(e["event"]=="commissioned-action" for e in log))
+        p=dict(records=[dict(evidence_image_id="photo")])
+        for v in (dict(type="submit"),dict(type="abort"),dict(immediate=True),
+                  dict(type="move",work=None),dict(type="move",report={}),"H",None,{}):
+            self.assertFalse(reader_shape(dict(p,next_action=v),"photo"))
+        self.assertFalse(reader_shape(dict(p,next_action={"move":"S3"},work=None),"photo"))
+        self.assertFalse(reader_shape(dict(p,work=None),"photo"))
+        self.assertFalse(reader_shape(dict(p,report={}),"photo"))
+
+    def test_observation_and_duration_are_revealed_after_the_move_choice(self):
+        from scripts.flexed_v8_cross import controlled_clocks
+        for cfg in CASES:
+            poses=dict(stations(cfg["transfer"]["scene"],4),H=MAP["H"])
+            legs=[(k,4.,.3) for k in SITES]
+            def simulate(move,durations,actual=legs):
+                return controlled_clocks(cfg,poses,SITES,measured(),7.,actual,12.,durations,move=move,reader=True)
+            a=simulate(True,[4.]*4)
+            b=simulate(True,[4.,4.,4.,20.])
+            self.assertEqual(a["events"],b["events"])
+            if cfg is CASES[1]:
+                first=simulate(True,[12.]*4,legs[:1])
+                self.assertEqual(a["events"][:1],first["events"])
+                self.assertTrue(first["supported"])
+                self.assertFalse(first["events"][0]["move"])
+            else:
+                self.assertTrue(any(v["move"] for v in a["events"]))
+                self.assertLess(a["seconds"],simulate(False,[4.]*4)["seconds"])
+                with self.assertRaises(ValueError):
+                    simulate(True,[5.]*4,legs[:3])
+            with self.assertRaises(ValueError):
+                simulate(True,[4.,4.,4.,45.])
 
     def test_alternative_clock_only_after_explicit_permission(self):
         for cfg in CASES:

@@ -13,7 +13,8 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross05":"校园禁停位","row-cross06":"按颜色找货",
         "row-cross07":"全仓盘点","row-cross08":"校园找车","row-cross09":"核对订单",
         "row-cross10":"指定通道","row-cross11":"指定货位",
-        "row-cross12":"指定货位","row-cross13":"指定通道复核"}
+        "row-cross12":"指定货位","row-cross13":"指定通道复核",
+        "row-cross14":"全排通道查堵","row-cross15":"指定货位查单"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -54,7 +55,7 @@ small{display:block}
 .times{width:100%;background:#eff3f4;height:23px;position:relative;margin:2px 0}
 .times span{position:absolute;height:100%;overflow:hidden;color:white;font-size:12px;text-align:center}
 .badge{padding:4px 9px;border-radius:20px;background:#e4efee;font-size:12px;float:right;color:#255c57}
-.matrix td:nth-child(2){width:auto}.matrix td:nth-child(3){font-weight:400}
+.means td:nth-child(2),.matrix td:nth-child(2){width:auto}.matrix td:nth-child(3){font-weight:400}
 .matrix td:nth-child(5),.matrix th:nth-child(5){font-weight:700;background:#eef8f5;color:#034f49}
 .matrix tr:last-child td{font-weight:650;border:0}.matrix td:last-child,.matrix th:last-child{text-align:left;padding-left:22px}
 .matrix a,.up{color:#255471;text-decoration:underline;text-underline-offset:3px}
@@ -101,6 +102,12 @@ def evidence(folder,meta,cap):
         if not isinstance(row,dict):
             continue
         site=row.get("object_id")
+        if site not in g["evidence"]:
+            # A delivered physical ID has the same proof as a station-based
+            # record only when the grader linked this very attachment.
+            linked=[k for k,v in g["evidence"].items() if v["source"]==row.get("evidence_image_id")]
+            if len(linked)==1 and site==(row.get("facts",{}).get("reading") or {}).get("asset_id"):
+                site=linked[0]
         proof=g["evidence"].get(site)
         if not proof or proof["source"]!=row["evidence_image_id"]:
             continue
@@ -131,7 +138,11 @@ def evidence(folder,meta,cap):
     reason={"failed-request":"模型请求曾失败。即使后来补齐结果，仍按原规则记为未通过。"}
     detail=" · ".join(escape(reason.get(v,v)) for v in g["failures"])
     t=NAMES[meta["method"]]
-    extra=("" if t!="FlexED" else f'。调度器提前取得并采用 {meta["photographed_while_waiting"]} 张，主动推迟 {g["postponements"]} 次')
+    extra=("" if t!="FlexED" else f'。提前拍下并交付 {meta["photographed_while_waiting"]} 张，主动推迟复核 {g["postponements"]} 次')
+    calls=lines(folder/"private/robot/model_calls.jsonl")
+    widths=[len(c["input"]["question_photos"]) for c in calls if c["input"].get("question_photos")]
+    if widths:
+        extra+="。独立判图 %d 次，依次看了 %s 张图"%(len(widths),"、".join(map(str,widths)))
     return f"""<details{' open' if t=='FlexED' else ''}><summary>{t}　{passed} · {g["delivered"]}/{g["required"]} 项 · 查看时间线和照片</summary>
 {status}<p>{detail}</p><small>模型请求　数字代表第几问，包含与行动重叠的时间</small>{track(jobs,1)}
 <small>移动和拍摄　S 为常规点，D 为近拍点，H 为起点，棕色短线表示拍摄</small>{track(moves,0)}
@@ -149,6 +160,9 @@ def behavior(row,folder):
         return "未通过"
     events=lines(folder/"private/robot/scheduler.jsonl")
     actions=[]
+    n=sum(e["event"]=="commissioned-read" for e in events)
+    if n:
+        actions.append("按首答委托单独判图 %d 次"%n)
     if any(e["event"]=="search-overrun" for e in events):
         actions.append("已拍到目标，等待时多走一处")
     if row["adopted"]:
@@ -169,6 +183,28 @@ def behavior(row,folder):
     if not any(e["event"]=="work-update" and e.get("scope") for e in events):
         return "无明确委托，按原动作"
     return "未观察到上述改序"
+
+
+def overview(groups):
+    """One denominator for all attempts and another for shared completions."""
+    rows=[]
+    for key in groups:
+        data={m:read(BASE/key/m/"grade.json") for m in NAMES}
+        rows.append(data)
+    shared=[r for r in rows if all(x["strict"] for x in r.values())]
+    values=[]
+    for m,t in NAMES.items():
+        success=sum(r[m]["strict"] for r in rows)
+        restricted=sum(r[m]["restricted_s"] for r in rows)/len(rows)
+        parts=[(f'{sum(r[m][key] for r in shared)/len(shared):.2f}' if shared else "—")
+               for key in ("elapsed_s","wait_s","sends")]
+        values.append(f'<tr class="{"focus" if m=="flexed" else ""}"><td>{t}</td><td>{success}/{len(rows)}</td>'
+                      f'<td>{restricted:.2f}</td><td>{parts[0]}</td><td>{parts[1]}</td><td>{parts[2]}</td></tr>')
+    return f"""<section><h2>同一批任务，四种方法</h2>
+<p>前两项统计全部 {len(rows)} 组，失败按 720 秒计。后三项只统计四方都通过的 {len(shared)} 组。</p>
+<div class="scroll"><table class="means"><tr><th>方法</th><th>通过</th><th>含失败均时（秒）</th>
+<th>完成（秒）</th><th>净等待（秒）</th><th>请求（次）</th></tr>{''.join(values)}</table></div>
+<small>开发期间有版本变化。使用相同的基础模型和每组相同的任务条件。耗时已含实际计算和错误处理。</small></section>"""
 
 
 def matrix(groups):
@@ -257,7 +293,7 @@ def render(groups,out):
 <h1>等待判断时，机器人做了哪些有用的事？</h1>
 <p>同一任务四种做法，从接令计时到返航交付。展开各方法，核对实际采用的照片和它对应的那一次判断。</p>
 <small>GPT-6.1 Terra medium　·　CPU 仿真飞行　·　SRDrone 与 TypeFly 为平台适配　·　仅本地查看</small>
-<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
+{overview(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
 </main></body></html>"""
     out.parent.mkdir(exist_ok=True,parents=True)
     with out.open("x") as f:

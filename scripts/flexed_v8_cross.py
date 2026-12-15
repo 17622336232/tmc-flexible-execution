@@ -68,12 +68,16 @@ def summary(table):
     cohorts={"development":list(groups)}
     for key,cfg in specs.items():
         transfer=cfg["transfer"]
+        stage="camera_offer" if "read_clock_sha256" in cfg else "before_camera_offer"
+        cohorts.setdefault(stage,[]).append(key)
         name=("single_target" if transfer.get("scope")=="one" else
               "one_pass" if transfer.get("mode")=="survey" else
               "compare_all" if transfer["condition"]["op"] in ("all_min","all_max") else "local")
         if transfer.get("scope")=="one":
             version="physical_id" if transfer.get("reference")=="from_photo" else "station_id"
             cohorts.setdefault(version,[]).append(key)
+            if stage=="before_camera_offer" and version=="physical_id":
+                cohorts.setdefault("physical_id_before_offer",[]).append(key)
         for tag in (name,transfer["scene"]):
             cohorts.setdefault(tag,[]).append(key)
     def cohort(keys):
@@ -386,16 +390,236 @@ def replay(groups,out):
     return observations
 
 
+def commissioned_prefix(group):
+    """Replicate only the prefix up to the first changed delegated action.
+
+    Nothing after a changed observation is an executable alternative trajectory.
+    The simulated ledger is private to this replay. No new dispatch or flight.
+    """
+    from types import SimpleNamespace
+    from research.flexed_v8.commission import update,reader_shape,follow
+    from research.flexed_v8.intent import Intention
+    from research.flexed_v8.mobile import resolve_station
+    from scripts.flexed_v8_row import public_controls
+    if not group.startswith("row-cross") or len(group)!=11 or not group[-2:].isdigit():
+        raise ValueError("Unknown group")
+    ep=BASE/group/"flexed"
+    cfg=read(ep.parent/"registration.json")["config"]
+    if cfg["id"]!=group or "read_clock_sha256" not in cfg:
+        raise ValueError("No registered delegation protocol")
+    folder=ep/"private/robot"
+    calls=lines(folder/"model_calls.jsonl")
+    events=lines(folder/"scheduler.jsonl")
+    grants=[e for e in events if e["event"]=="commissioned-read"]
+    def prefix(policy):
+        if not grants:
+            return []
+        start=calls[0]
+        first=start["output"]
+        conditions=start["input"]["scene_conditions"]
+        poses=conditions["service_poses"]
+        sites=tuple(k for k in poses if k.startswith("S"))
+        book=Ledger(sites,conditions["state_version"],schema=public_controls(cfg)["inspection"])
+        robot=SimpleNamespace(epoch=book.epoch,intent=Intention(),ledger=book,scene={"catalog":{"scene_conditions":conditions}},
+                              log=lambda *a,**kw:None,fresh=lambda:True)
+        goal=resolve_station(first["action"]["goal"],poses)
+        robot.intent=update(robot,first,goal,first=True)
+        book.offer=robot.intent.order
+        if not robot.camera_order:
+            raise ValueError("No authority in actual first decision")
+        result=[]
+        for i,e in enumerate(grants,2):
+            if e["step"]!=i or goal!=e["at"]:
+                # A normal intervention changes the history. Do not bridge it.
+                break
+            call=calls[i-1]
+            answer=call.get("output")
+            if not answer or call.get("error"):
+                break
+            data=call["input"]
+            pic=e["image"]
+            meta=read(folder/(pic+".json"))
+            if (pic!=data["current_image_id"] or meta["epoch"]!=robot.epoch
+                    or data["scene_conditions"]!=conditions or meta["key"]!=goal
+                    or data["geometry"]["station"]!=goal or shown_ids(data)!=[pic]
+                    or call["image_sha256"]!=[meta["sha256"]]
+                    or digest(folder/(pic+".jpg"))!=meta["sha256"]
+                    or meta["received"]>call["dispatched_monotonic_seconds"]):
+                raise ValueError("Missing or changed camera input")
+            if policy=="registered":
+                eligible=set(answer)=={"records"}
+            else:
+                eligible=reader_shape(answer,pic)
+            added=book.accept(answer,{pic:meta},call["return_monotonic_seconds"]) if eligible else []
+            plan=dict(at=goal,order=robot.intent.order,image=pic,epoch=robot.epoch)
+            reply=follow(robot,plan,answer if eligible else {})
+            action=reply["action"]
+            result.append(dict(step=i,at=goal,source=pic,accepted=added,terminal=book.permits("H"),
+                               next=action.get("goal"),fields=sorted(answer)))
+            goal=action.get("goal")
+            if not goal or goal=="H":
+                break
+        return result
+    original=prefix("registered")
+    isolated=prefix("isolate")
+    # The postflight evaluator and the delivered facts can only be read after
+    # both prefix decisions have finished.
+    actual=audit(ep,cfg)
+    delivered=read(ep/"grade.json")["evidence"]
+    for r in original:
+        a=[v for v in events if v["event"]=="receipt" and v["call"]==r["step"]]
+        if len(a)!=1 or a[0]["accepted"]!=r["accepted"]:
+            raise ValueError("Could not recover actual prefix")
+        actions=[v["goal"] for v in events if v["event"]=="commissioned-action" and v["image"]==r["source"]]
+        if actions!=([r["next"]] if r["next"] else []):
+            raise ValueError("Registered continuation mismatch")
+    for r in isolated:
+        support=delivered.get(r["at"])
+        r["same_delivered_source"]=bool(support and support["source"]==r["source"])
+        r["same_delivered_fact"]=False
+        if r["same_delivered_source"] and r["accepted"]:
+            def evidence(i):
+                out=calls[i-1].get("output") or {}
+                return [v["facts"] for v in (out.get("records") or [])
+                        if v.get("evidence_image_id")==r["source"]]
+            now,then=evidence(support["call"]),evidence(r["step"])
+            r["same_delivered_fact"]=len(now)==1 and now==then
+    return dict(group=group,mission_passed=actual["passed"],digest=digest(ep/"digests.json"),
+                actual_reads=len(grants),registered=original,isolated=isolated,
+                sends=0,estimated_task_time=None)
+
+
+def controlled_clocks(cfg,goals,order,history,first,legs,home,services,*,move,reader):
+    """Conditional on correct readings. Never give a future price to select().
+
+    The evaluator streams actual travel and exposure costs in visit order.
+    It signals termination only after a decision. A new unsupported leg
+    invalidates the scenario instead of extrapolating a trip or a grade.
+    """
+    from research.flexed_v8.mobile import State,Costs,select
+    policy=cfg["policy"]
+    named=cfg["transfer"]["scope"]=="one"
+    opt=dict(policy,single_target=named,single_pass_camera=True,unknown_position=True,commissioned=reader)
+    prices=Costs(goals,dict(history,leg_span=policy["leg_span"]))
+    if (len(order)!=4 or len(set(order))!=4 or not 0<len(legs)<=len(order)
+            or len(services)!=4 or any(not 0<v<cfg["per_request"] for v in services)
+            or (not named and len(legs)!=len(order)) or not first>0 or home<=0):
+        raise ValueError("Missing shared exposure, service or commitment")
+    now=first
+    flown=0.
+    events=[]
+    carry=0.
+    for i,site in enumerate(order):
+        previous=order[i-1] if i else "H"
+        station,travel,shot=legs[i]
+        if station!=site or not travel>0 or not shot>0:
+            raise ValueError("Unsupported measured route")
+        flown+=travel
+        prices.update(previous,site,travel)
+        prices.update(site,site,0.,photo=shot)
+        now+=travel+shot-min(carry,travel+shot)
+        next_leg=False
+        delay=0.
+        if move and i+1<len(order):
+            state=State(order,dict.fromkeys(order[:i],False),site,0.,cfg["deadline"]-now,
+                cfg["per_arm"]-i-2,1 if reader else min(3,i+2),cfg["motion_budget"]-flown,
+                verified_finish=True,collective_tails=((),))
+            result=select(state,prices,opt,can_defer=False)
+            if result["why"]=="calculation-limit":
+                raise ValueError("CPU contention during replay")
+            next_leg=result["selected"]=="advance-survey"
+            if next_leg and (not result["proof"]["ok"] or result["target"]!=order[i+1]):
+                raise ValueError("Invalid authorization or plan")
+            # Charge the entire scheduler allowance before the movement.
+            delay=opt["compute_ms"]/1000.
+        t=services[i]
+        events.append(dict(site=site,move=next_leg))
+        now+=max(t,delay)
+        prices.feedback.append((site,t))
+        carry=max(0.,t-delay) if next_leg else 0.
+        if i+1==len(legs):
+            if next_leg:
+                return dict(supported=False,events=events,reason="no observed overrun return")
+            break
+    if now+home>cfg["deadline"] or flown+home>cfg["motion_budget"]:
+        raise ValueError("No comparable completion")
+    return dict(supported=True,seconds=now+home,events=events)
+
+
+def same_route_controls(group):
+    """Factor camera cost and overlap with the same fixed response pairs."""
+    from itertools import permutations
+    from statistics import mean
+    from scripts.flexed_v8_commission_history import checked,ROOT
+    from scripts.flexed_v8_mobile_analysis import clock_data
+    prefix=commissioned_prefix(group)
+    if not prefix["actual_reads"]:
+        return dict(group=group,supported=False,reason="no original authority")
+    ep=BASE/group/"flexed"
+    reg=read(ep.parent/"registration.json")
+    cfg=reg["config"]
+    jobs,body,open_action=clock_data(ep)
+    if not prefix["mission_passed"] or open_action:
+        return dict(group=group,supported=False,reason="no observed complete route")
+    prior=read(cfg["history"])
+    if digest(Path(cfg["history"]))!=reg["files"][cfg["history"]]:
+        raise ValueError("Changed motion support")
+    history=dict(prior,commissioned=checked())
+    samples={r["slot"]:r["seconds"] for r in read(ROOT/"summary.json")}
+    f=ep/"private/robot"
+    calls=lines(f/"model_calls.jsonl")
+    order=tuple(calls[0]["output"]["work"]["sweep"])
+    goals=lines(ep/"private/flight/flight.jsonl")[0]["goals"]
+    sequence=[(k,b-a) for a,b,role,k in body if role=="move" and k.startswith("S")]
+    # Only reconstruct the simple prefix with one outward visit per position.
+    # Use the last observed exposure there, never invent a reading on unused RGB.
+    if not sequence or tuple(k for k,_ in sequence)!=order[:len(sequence)]:
+        raise ValueError("Unsupported route with detours")
+    legs=[]
+    for k,seconds in sequence:
+        frames=[b-a for a,b,role,key in body if role=="photo" and key==k]
+        legs.append((k,seconds,frames[-1]))
+    home=sum(b-a for a,b,role,k in body if role=="move" and (k=="H" or k.startswith("home-leg-")))
+    start=read(ep/"result.json")["started"]
+    first=jobs[0][1]-start
+    samples_out=[]
+    for perm in permutations("1234"):
+        grid={}
+        for role in ("control","read"):
+            t=tuple(samples[i+"-"+role] for i in perm)
+            for move in (False,True):
+                key=role+("_early" if move else "_serial")
+                grid[key]=controlled_clocks(cfg,goals,order,history,first,legs,home,t,
+                           move=move,reader=role=="read")
+        samples_out.append(dict(assignment="".join(perm),grid=grid))
+    valid=[r["grid"] for r in samples_out if all(v["supported"] for v in r["grid"].values())]
+    means={k:mean(g[k]["seconds"] for g in valid) for k in valid[0]} if valid else {}
+    return dict(group=group,all_assignments=len(samples_out),supported=len(valid),means=means,
+                sensitivity=samples_out,measured_positions=len(sequence),observed_return_s=home,
+                first_to_plan_s=first,legs=legs,
+                scope="Conditional costs with perfect readings and granted final return. Not live flight time. "
+                      "Uses historical role pairs, not observations from the hypothetical alternative.")
+
+
 if __name__=="__main__":
     ap=ArgumentParser()
     ap.add_argument("--public-check",type=Path)
     ap.add_argument("--prefix-out",type=Path)
     ap.add_argument("--survey-out",type=Path)
+    ap.add_argument("--commission-out",type=Path)
+    ap.add_argument("--fixed-route",action="store_true")
     ap.add_argument("--named-prefix-out",type=Path)
     ap.add_argument("--summary",action="store_true",help="Also reconcile all-attempt and common-success cohorts")
     ap.add_argument("groups",nargs="*")
     args=ap.parse_args()
-    if args.named_prefix_out:
+    if args.fixed_route and not args.commission_out:
+        ap.error("Fixed routes require a sealed role audit")
+    if args.commission_out:
+        if not args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,args.public_check)):
+            ap.error("Provide only the named groups and the commission replay path")
+        data=[(same_route_controls(k) if args.fixed_route else commissioned_prefix(k)) for k in args.groups]
+        write(args.commission_out,data)
+    elif args.named_prefix_out:
         if args.groups or args.summary or args.survey_out or args.prefix_out or args.public_check:
             ap.error("Choose only the named replay")
         data=[target_prefix("row-cross10",m) for m in ("original","flexed")]
