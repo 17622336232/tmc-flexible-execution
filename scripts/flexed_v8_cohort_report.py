@@ -14,11 +14,13 @@ from statistics import mean
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_cross import validate_rows,first_filter_checks
 from scripts.flexed_v8_diagnostics import write
-from scripts.flexed_v8_generalization import ARM,GROUPS,config,code_id
+from scripts.flexed_v8_generalization import ARM,GROUPS,FOLLOW_UP,config,code_id
 from scripts.flexed_v8_mobile_analysis import BASE,audit,safe_table,check_csv,clock_data,overlap_at
 from scripts.flexed_v8_plan_origin import inspect,PAPERS
 
 PUBLIC=Path("docs/FLEXED_V8_TRANSFER_METRICS.csv")
+FOLLOW_TABLE=Path("docs/FLEXED_V8_FOLLOWUP_METRICS.csv")
+FOLLOW_DIGEST="256a50adffc69227511d16ddd317310bdd9946eeec1a49a12c4bab760932836b"
 SNAPSHOT="b7796dd1f448447c68b53a1d7ef64b5eccb2dd3b06ae8b5305895bfc0e89faeb"
 ROLES=("whole_read","whole_control","no_whole","no_request")
 PARTS=("entry_wait_s","later_wait_s","flight_s","shutter_s","other_s")
@@ -308,7 +310,9 @@ def details(n,method,arm):
         p=arm["authored"]
         announced="whole" if p["whole"] else "stop" if p["found"] else "other" if p["program"] else "absent"
     elif method=="flexed":
-        announced=arm.get("basis") or "unspecified"
+        announced=(arm.get("reader") if n in FOLLOW_UP else arm.get("basis")) or "unspecified"
+        if n in FOLLOW_UP and announced=="cancel":
+            announced="unspecified"
         if announced not in ("each","together","unspecified"):
             announced="invalid"
     d=arm.get("decision",{})
@@ -316,7 +320,7 @@ def details(n,method,arm):
     comparison=bool(cmp.get("supported"))
     chosen=d.get("selected","") if comparison else ""
     if comparison and (announced!=cmp["basis"] or not d.get("proof",{}).get("ok")
-            or not arm["group_permitted"] or not arm["verified"] or arm.get("reader")!="probe"):
+            or not arm["group_permitted"] or not arm["verified"] or arm.get("reader")!=(announced if n in FOLLOW_UP else "probe")):
         raise ValueError("Choice without a valid plan")
     reached=bool(comparison and ((chosen=="combine" and share=="whole_read") or
                   (chosen=="single" and len(calls)>1 and len(calls[1]["input"].get("question_photos",[]))==1)))
@@ -330,7 +334,7 @@ def details(n,method,arm):
     session_ready=sum(a["credentials"] for a in preparation)
     adoption=material_credit(folder,cfg)
     extra=request_work(folder)
-    return dict(next(safe_table([raw])),task_scope=stage(cfg),entry_wait_s=round(t0,6),later_wait_s=round(t1,6),
+    result=dict(next(safe_table([raw])),task_scope=stage(cfg),entry_wait_s=round(t0,6),later_wait_s=round(t1,6),
         adopted_overlap_s=round(sum(t["covered_s"] for t in adoption),6),
         adopted_detail=sum(t["site"].startswith("D") for t in adoption),
         read_again_for_adoption=sum(t["accepted_on"]!=t["used_on"] for t in adoption),
@@ -347,12 +351,51 @@ def details(n,method,arm):
         unused_spare_count=sum(e["event"]=="sweep-spare" and e.get("exposure") not in {
             v["exposure"] for v in read(folder/"grade.json")["evidence"].values()} for e in events),
         requests_failed=sum(err.values()),timeouts=err["timeout"])
+    if n in FOLLOW_UP:
+        result.update(delegation(events,calls,arm,method,announced,stage(cfg)))
+    return result
+
+
+def delegation(events,calls,arm,method,announced,scope):
+    """Separate declared plans, actual evidence-only calls and fallback."""
+    def records(label):
+        return [v for v in events if v["event"]==label]
+    programmed=records("stage-plan")
+    commissioned=[v for v in records("read-control-offer") if v["granted"]]
+    if len(programmed)+len(commissioned)>1:
+        raise ValueError("Unexpected repeated commissioning")
+    if programmed and (scope not in ("global","local") or programmed[0]["incumbent"]!=announced):
+        raise ValueError("Changed staged plan")
+    offers=programmed+commissioned
+    if offers and (method!="flexed" or not arm["verified"] or announced not in ("each","together")
+                  or announced=="together" and not arm["group_permitted"]):
+        raise ValueError("Missing first plan")
+    first=next((r for r in arm["issued"] if r["role"]=="read"),{})
+    width=first.get("photos",0)
+    kind="none" if not offers else ("conditional" if programmed else "independent")
+    for item in records("stage-request"):
+        actual=calls[item["step"]-1]["input"]["question_photos"]
+        if [r["view"] for r in actual]!=item["sites"] or [r["image_id"] for r in actual]!=item["ids"]:
+            raise ValueError("Mismatched commissioned question")
+    if programmed and width and width!=(4 if announced=="together" else 1):
+        raise ValueError("Unexplained staged change")
+    moves=[r for r in records("selection") if r.get("target") and r.get("matched_stage")]
+    return dict(delegation=kind,first_read_width=width,
+                stage_reads=len(records("stage-request")),stage_followed=len(records("stage-follow")),
+                stage_returned=len(records("stage-control-returned")),
+                direct_leg_evaluations=len(moves),
+                direct_leg_changes=sum(r["selected"]!="wait" for r in moves),
+                ignored_suggestions=len(records("sensor-advice-ignored")),
+                camera_returned=len(records("read-control-returned")))
 
 
 def cohort(ids):
+    if not ids or len(set(ids))!=len(ids):
+        raise ValueError("Missing or repeated group")
+    expected=FOLLOW_DIGEST if set(ids)<=set(FOLLOW_UP) else SNAPSHOT if set(ids)<=set(GROUPS) else None
     configs=[config(n) for n in ids]
     regs=[read(BASE/c["id"]/"registration.json") for c in configs]
-    if (any(r["config"]!=c for r,c in zip(regs,configs)) or code_id(regs)!=SNAPSHOT
+    if (any(r["config"]!=c for r,c in zip(regs,configs)) or code_id(regs)!=expected
             or len({r["world"] for r in regs})!=len(regs)):
         raise ValueError("Different source, configuration or duplicate world")
     rows=[]
@@ -362,14 +405,31 @@ def cohort(ids):
     return rows
 
 
-def check_public(path,*,complete=True):
+def check_public(path,*,complete=True,follow_up=False):
     rows=check_csv(path)
     by=validate_rows(rows)
-    scope={config(n)["id"]:stage(config(n)) for n in GROUPS}
+    ids=FOLLOW_UP if follow_up else GROUPS
+    scope={config(n)["id"]:stage(config(n)) for n in ids}
     if (complete and set(scope)!=set(by)) or not set(by)<=set(scope):
         raise ValueError("Missing or unexpected registration")
     for r in rows:
         q=r["selection"]
+        if follow_up:
+            if (r["delegation"] not in ("none","independent","conditional")
+                or not 0<=int(r["first_read_width"])<=4
+                or not 0<=int(r["stage_followed"])<=int(r["stage_reads"])<=int(r["later_read_only"])
+                or not 0<=int(r["direct_leg_changes"])<=int(r["direct_leg_evaluations"])<=int(r["stage_reads"])
+                or any(not 0<=int(r[k])<=int(r["dispatched"]) for k in
+                       ("stage_returned","ignored_suggestions","camera_returned"))
+                or bool(int(r["first_read_width"]))!=bool(int(r["later_read_only"]))
+                or r["delegation"]!="none" and (r["method"]!="flexed" or r["first_finish_grant"]!="True"
+                    or r["first_plan"] not in ("each","together")
+                    or r["first_plan"]=="together" and r["first_group_grant"]!="True")
+                or r["delegation"]=="conditional" and (r["task_scope"] not in ("local","global")
+                     or int(r["first_read_width"]) not in (0,4 if r["first_plan"]=="together" else 1))
+                or r["delegation"]!="conditional" and int(r["stage_reads"])
+                or q!="not_compared" and r["delegation"]!="independent"):
+                raise ValueError("Inconsistent camera continuation")
         plans=("whole","stop","other","absent") if r["method"] in PAPERS else (
             ("each","together","unspecified","invalid") if r["method"]=="flexed" else ("unspecified",))
         if (r["first_plan"] not in plans or r["boundary_check"] not in ("","True","False")
@@ -467,7 +527,8 @@ def save_table(destination,rows):
 
 if __name__=="__main__":
     parser=ArgumentParser()
-    parser.add_argument("--table",type=Path,default=PUBLIC)
+    parser.add_argument("--table",type=Path)
+    parser.add_argument("--follow-up",action="store_true")
     parser.add_argument("--build",action="store_true")
     parser.add_argument("--audit",action="store_true")
     parser.add_argument("--out",type=Path)
@@ -478,10 +539,12 @@ if __name__=="__main__":
             parser.error("Use a fresh analysis file for historical phases")
         write(opt.out,historical_phases())
         raise SystemExit(0)
+    ids=FOLLOW_UP if opt.follow_up else GROUPS
+    opt.table=opt.table or (FOLLOW_TABLE if opt.follow_up else PUBLIC)
     if opt.build:
-        save_table(opt.table,cohort(GROUPS))
-    rows=check_public(opt.table)
-    if opt.audit and rows!=[{k:str(v) for k,v in entry.items()} for entry in cohort(GROUPS)]:
+        save_table(opt.table,cohort(ids))
+    rows=check_public(opt.table,follow_up=opt.follow_up)
+    if opt.audit and rows!=[{k:str(v) for k,v in entry.items()} for entry in cohort(ids)]:
         raise ValueError("Different private and published observations")
     summary=report(rows)
     if opt.out:

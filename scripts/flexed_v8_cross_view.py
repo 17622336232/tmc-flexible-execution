@@ -20,7 +20,9 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross20":"校园禁停与车色","row-cross21":"查指定货位订单",
         "row-cross22":"畅通后查挂架","row-cross23":"货位数量门槛",
         "row-cross24":"查指定通道","row-cross25":"最多并列再查号",
-        "row-cross26":"整排查堵","row-cross27":"订单不符核查"}
+        "row-cross26":"整排查堵","row-cross27":"订单不符核查",
+        "row-cross28":"整排查畅通","row-cross29":"最少并列复核",
+        "row-cross30":"通行后查灭火器","row-cross31":"只报缺货"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -499,9 +501,13 @@ def continuation(groups):
         plan={"together":"整排合问","each":"逐处问","invalid":"格式未识别",
               "unspecified":"未提供" if a["task_scope"]=="all" else "不适用"}[a["first_plan"]]
         q={"changed":"改了顺序","kept":"保持首选","not_compared":"未作双向比价"}[a["selection"]]
+        if a.get("delegation")=="conditional":
+            q="遵循首选" if a["stage_reads"] else "未走到判读"
         if a["selection"]!="not_compared" and not a["choice_reached"]:
             q+=" · 未走到判读"
-        delivery="四图采用" if a["whole_adopted"] else "其余执行"
+        delivery="四图采用" if a["whole_adopted"] else ("逐处判读" if a.get("first_read_width")==1 else "其余执行")
+        if a.get("stage_returned") or a.get("camera_returned"):
+            delivery+=" · 交回 GPT"
         if not a["passed"]:
             delivery="未通过"
         body.append(f'<tr><td><a href="#{key}">{escape(TITLES[key])}</a></td>'
@@ -511,7 +517,7 @@ def continuation(groups):
 <p>前两列核对原始程序与报告。后三列分开看 FlexED 收到的首选、调度器的决定和实际交付。</p>
 <div class="scroll"><table class="means"><tr><th>任务</th><th>SRDrone</th><th>TypeFly</th>
 <th>GPT 给出的首选</th><th>FlexED 比价</th><th>实际结果</th></tr>{''.join(body)}</table></div>
-<small>只有在同一次独立巡查可以交齐、获得完整授权的情况下才比较逐问与四图判读。查找与条件复核另看各自的行动记录。</small></section>"""
+<small>只有独立巡查可一次交齐并取得完整授权才识别为双向比价。条件复核中的委托可按原计划执行，提前移动另看实际轨迹与材料。读图之后的核验和交付也计时。</small></section>"""
 
 
 def render(groups,out):
@@ -520,7 +526,8 @@ def render(groups,out):
         raise ValueError("Keep original photos in the private results area")
     nav="".join(f'<a href="#{k}">{v}</a>' for k,v in TITLES.items() if k in groups)
     parts="".join(section(k) for k in groups)
-    matched=all(read(BASE/k/"registration.json")["config"].get("cohort")=="role-and-continuation-01" for k in groups)
+    revisions={read(BASE/k/"registration.json")["config"].get("cohort") for k in groups}
+    matched=len(revisions)==1 and revisions<={"role-and-continuation-01","separate-authority-01"}
     attribution=continuation(groups) if matched else ""
     page=f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

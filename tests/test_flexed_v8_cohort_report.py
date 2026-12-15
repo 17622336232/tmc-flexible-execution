@@ -47,3 +47,24 @@ class ContinuationAccounting(TestCase):
         for r in eligible:
             self.reject([dict(v,whole_request="no_whole",whole_adopted="True")
                          if v is r else v for v in self.rows])
+
+class FollowUpAccounting(TestCase):
+    def test_typed_reading_and_action_are_different_outcomes(self):
+        from scripts.flexed_v8_cohort_report import FOLLOW_TABLE
+        with redirect_stdout(StringIO()):
+            rows=check_public(FOLLOW_TABLE,follow_up=True)
+        self.assertEqual(len(rows),16)
+        status=report(rows)
+        self.assertEqual(status["all_tasks"]["arms"]["typefly"]["timeouts"],2)
+        self.assertEqual(status["all_tasks"]["arms"]["flexed"]["pass_count"],4)
+        primary=[v for v in rows if v["method"]=="flexed"]
+        self.assertEqual(sum(int(v["stage_reads"]) for v in primary),1)
+        self.assertEqual(sum(int(v["stage_followed"]) for v in primary),0)
+        for key,value in [("stage_followed","5"),("direct_leg_evaluations","99"),("delegation","bad")]:
+            old=primary[0]
+            bad=[dict(v,**{key:value}) if v is old else v for v in rows]
+            with TemporaryDirectory() as d:
+                path=Path(d)/"check.csv"
+                save_table(path,bad)
+                with redirect_stdout(StringIO()),self.assertRaises(ValueError):
+                    check_public(path,follow_up=True)
