@@ -331,6 +331,43 @@ class MaterialWork(PairedWork):
             self.discard("not-due-after-actual-return")
         return early
 
+    def reprice_released(self,early,task):
+        """The verified answer, not an estimated last sign, unlocks this gate."""
+        loop,b,r=self.loop,self.book,self.robot
+        opt=loop.options
+        if (not opt.get("schedule_released") or loop.method!="flexed" or early or self.saved
+                or self.historical or loop.held or self.question_order or not self.valid()
+                or not self.plan.follow_implicit or not r.timing_scope or not r.timing_scope.defer
+                or not r.timing_scope.parallel or not r.timing_scope.applies(task,r)
+                or not set(self.plan.order)<=set(b.facts) or len(b.outstanding)<2):
+            return
+        from .receipt_swap import order_released
+        start=perf_counter()
+        limit=start+opt["compute_ms"]*.001
+        known=dict(b.facts)
+        frame=self.frame()
+        ready=tuple(v.name for v in b.outstanding)
+        def admitted():
+            return all(b.permits(k) and r.may_capture(k) for k in ready)
+        if not admitted():
+            return
+        quote=order_released(self.plan,known,self.delayed,frame,b.schema,r.costs,opt,
+                             ready=ready,until=limit)
+        if quote["selected"]=="reorder":
+            order=quote["order"]
+            live=self.frame()
+            if (not self.valid() or b.facts!=known or tuple(v.name for v in b.outstanding)!=ready
+                    or not admitted() or self.saved or self.historical or loop.held
+                    or live.at!=frame.at or live.motion!=frame.motion or live.sends!=frame.sends
+                    or live.repair_available!=frame.repair_available or not r.single_leg(order[0])
+                    or not r.timing_scope.applies(task,r) or perf_counter()>=limit):
+                quote.update(selected="hold-order",why="changed-or-expired",order=quote["before"])
+            else:
+                rest=tuple(k for k in self.plan.follow if k not in ready)
+                self.plan=replace(self.plan,follow=order+rest)
+        r.log("selection",step=loop.step,stage="released-order",ready=ready,
+              compute_s=perf_counter()-start,**quote)
+
     def reprice_at_stop(self,early,destination):
         """Try a local exchange after the ledger and actual pose are current."""
         loop,b,r=self.loop,self.book,self.robot

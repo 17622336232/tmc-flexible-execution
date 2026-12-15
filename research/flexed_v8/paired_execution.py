@@ -315,6 +315,8 @@ class PairedWork:
                    note="Resume normal control. Only valid observations retained.",
                    missing=[item.name for item in b.outstanding])
         records=[b.rows[k] for k in self.group]
+        if hasattr(self,"reprice_released"):
+            self.reprice_released(early,data.get("authorized_task"))
         nxt=self.plan.next(b.facts,self.delayed)
         dest=nxt[0] if nxt else "H"
         if hasattr(self,"settle"):

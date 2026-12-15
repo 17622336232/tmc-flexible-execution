@@ -1,6 +1,7 @@
-"""Reprice one adjacent pair at a *real* receipt from the reached stop.
+"""Reprice actual outstanding work at a *real* receipt from the reached stop.
 
-Only the first two independent questions can exchange places. The original
+Exchange one adjacent pair while a condition is unresolved. After release
+compare all permitted permutations of independent on-site questions. The original
 continuation is still available. A quote is neither a permission nor an
 instruction to send an image. The next service must clear its own gates.
 """
@@ -222,3 +223,105 @@ def exchange(plan,facts,frame,schema,costs,opt,*,held,until):
         result.update(selected="here-first")
         return finish("same-work-paired-cost")
     return finish("preserve")
+
+def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
+    """Choose the next stop only after a measured release, without any live job.
+
+    A bit here is an acceptance in the evidence ledger, never a guessed
+    branch. Include the incumbent's future wait overlap, but credit the new
+    order with no future concurrent work. Each future departure still needs
+    an independent live permission and resource check.
+    """
+    from itertools import permutations
+    from .dual_sensor import opposite
+    result=dict(selected="hold-order",at=frame.at,candidates=0,feasible=0)
+    def finish(reason):
+        result["why"]=reason
+        if perf_counter()>=until:
+            result.update(selected="hold-order",why="calculation-limit")
+        if result["selected"]=="hold-order" and "before" in result:
+            result["order"]=result["before"]
+        return result
+    if (not opt.get("schedule_released") or not plan.follow_implicit or not plan.advance
+            or not plan.finish or not plan.delay or plan.named or plan.combine_follow
+            or frame.pending or opt.get("disable_defer") or opt.get("disable_experience")
+            or opt.get("disable_forward") or not costs.shots or frame.at not in facts
+            or frame.at not in costs.goals or "H" not in costs.goals
+            or len(plan.order)!=len(set(plan.order)) or len(plan.follow)!=len(set(plan.follow))
+            or set(plan.order)!={opposite(k) for k in plan.follow}
+            or any(type(facts.get(k)) is not bool for k in plan.order)
+            or plan.priority and plan.priority not in facts
+            or plan.immediate_follow and plan.immediate_follow not in facts):
+        return finish("scope")
+    due=tuple(k for k in plan.follow if facts[opposite(k)] is True and k not in facts)
+    result.update(before=due,order=due)
+    if (not 2<=len(due)<=4 or len(ready)!=len(due) or set(ready)!=set(due)
+            or not set(due)<=set(costs.goals)
+            or len({role(plan,schema,(k,)) for k in due})!=1):
+        return finish("different-remaining-requirements")
+    # An independent ledger and the actual conditional continuation must
+    # agree. A multi-image question would have a different service risk.
+    expected=tuple((k,) for k in due)
+    worlds=list(plan.active_bits(facts))
+    if not worlds or any(plan.route(facts,w,later)!=expected for w in worlds):
+        return finish("not-independent")
+    slack=opt["compute_ms"]*.001
+    entry=replace(frame,seconds=frame.seconds-slack)
+    bounds={}
+    def check(route):
+        return reserve({route},entry,costs.goals,opt,approach_first=True,legs=bounds,until=until)
+    base=check(expected)
+    result.update(reference=base)
+    if not base["ok"]:
+        return finish("reference-reserve")
+    cal=Calendar(plan,schema,frame,costs,opt,0.)
+    nominal=cal.tail(frame.at,frozenset(),expected)
+    if cal.extrapolated or not isfinite(nominal) or nominal>=entry.seconds:
+        return finish("unpriced-or-clipped")
+    # A full service overlap ceiling is debited for each inter-question
+    # leg of the unchanged order. The final trip home requires a receipt.
+    intervals=[]
+    for a,b in zip(due,due[1:]):
+        if perf_counter()>=until:
+            return finish("calculation-limit")
+        clock=overlap_interval(cal,(a,),cal.move(a,b)+cal.shot)
+        if not clock:
+            return finish("missing-history")
+        intervals.append(clock)
+    debit=sum(x["high"] for x in intervals)
+    loss=min(1.,len(due)*max(x["loss"] for x in intervals))
+    result.update(original_s=nominal,debited_s=debit,loss=loss,risk_delta=0.,
+                  risk_basis="same-field-width-and-on-site-questions",
+                  blocks=min(x["blocks"] for x in intervals),margin=opt["margin"])
+    untouched=tuple(k for k in plan.follow if k not in due)
+    best=None
+    for order in permutations(due):
+        if perf_counter()>=until:
+            return finish("calculation-limit")
+        if order==due:
+            continue
+        result["candidates"]+=1
+        alt=replace(plan,follow=order+untouched)
+        route=tuple((k,) for k in order)
+        if any(alt.route(facts,w,later)!=route for w in worlds):
+            continue
+        proof=check(route)
+        if not proof["ok"]:
+            continue
+        result["feasible"]+=1
+        price=cal.tail(frame.at,frozenset(),route)
+        if cal.extrapolated or not isfinite(price) or price>=entry.seconds:
+            continue
+        # Same multiset of on-site roles. Stress all of their historical
+        # failure mass together. A shared failure earns no positive gain.
+        delta=nominal-price-debit
+        gain=min(delta,(1.-loss)*delta)-slack
+        if best is None or gain>best["gain_s"]:
+            best=dict(proposed=order,gain_s=gain,alternative_s=price,proof=proof)
+    if not best:
+        return finish("no-legal-alternative")
+    result.update(best)
+    if best["gain_s"]<=opt["margin"]:
+        return finish("preserve")
+    result.update(selected="reorder",order=best["proposed"])
+    return finish("same-released-work")

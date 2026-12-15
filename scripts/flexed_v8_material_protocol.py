@@ -25,7 +25,9 @@ RECEIPT_GROUPS=(58,59,60,61)
 RECEIPT_SOURCES=(51,47,57,50)
 FORECAST_GROUPS=(62,63,64,65)
 FORECAST_SOURCES=(59,58,55,56)
-ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS+FORECAST_GROUPS
+RELEASE_GROUPS=(66,67,68,69)
+RELEASE_SOURCES=(64,65,62,63)
+ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 WRITES=CLOCK.parent/"local_writes.json"
@@ -174,6 +176,13 @@ ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有�
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
+    if n in RELEASE_GROUPS:
+        i=RELEASE_GROUPS.index(n)
+        source=trial(RELEASE_SOURCES[i])
+        return dict(source,id="row-cross%02d"%n,seed=610840+n,
+                    cohort="resolved-order-01",schedule_released=True,
+                    order=[ARM[j] for j in ORDERS[(i+2)%len(ORDERS)]],
+                    purpose="Prospective independent layouts after actual release and shared review fixes. One launch per arm.")
     if n in FORECAST_GROUPS:
         i=FORECAST_GROUPS.index(n)
         source=trial(FORECAST_SOURCES[i])
@@ -275,6 +284,8 @@ def controls(cfg):
                               match_batch_writes=True,return_sweep=True,reopen_local=True,serve_known=True)
     if cfg.get("forecast_sha256")==FORECAST_HASH:
         ctrl["policy"].update(balance_layouts=True,match_follow_writes=True)
+    if cfg.get("schedule_released") is True:
+        ctrl["policy"].update(schedule_released=True)
     return ctrl
 
 
@@ -339,6 +350,9 @@ def files(cfg,reg=None):
             raise ValueError("Unmatched development time series")
         batch=FORECAST_GROUPS
         extra.extend([FORECAST,Path("scripts/flexed_v8_history_refresh.py"),*[path(n) for n in FORECAST_SOURCES]])
+    if cfg.get("schedule_released") is True:
+        batch=RELEASE_GROUPS
+        extra.extend(path(n) for n in RELEASE_SOURCES)
     if "amends" in cfg:
         for replacement,(old,seal) in CONTINUATIONS.items():
             home=BASE/trial(old)["id"]
