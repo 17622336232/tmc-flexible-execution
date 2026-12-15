@@ -391,13 +391,20 @@ class Collective(TestCase):
     def test_public_contrast(self):
         from scripts.flexed_v8_cross import validate
         result=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in range(1,5)})
+        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in range(1,7)})
         for key in result:
             self.assertEqual(set(result[key]),{"srdrone","typefly","original"})
         self.assertFalse(result["row-cross04"]["srdrone"]["both"])
         self.assertIsNone(result["row-cross04"]["original"]["saved_fraction"])
         self.assertFalse(result["row-cross03"]["typefly"]["both"])
         self.assertAlmostEqual(result["row-cross04"]["typefly"]["saved_fraction"],.2151,places=4)
+        from scripts.flexed_v8_cross import summary
+        data=summary(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
+        self.assertEqual(data["development"]["dispatches"],141)
+        self.assertEqual(data["one_pass"]["dispatches"],30)
+        self.assertEqual(data["one_pass"]["flexed_on_success"]["adopted"],0)
+        self.assertEqual(len(data["development"]["all_four"]["all_succeeded"]["groups"]),3)
+        self.assertIsNone(result["row-cross06"]["original"]["saved_fraction"])
 
     def test_historical_leg_never_releases_a_current_destination(self):
         from dataclasses import replace

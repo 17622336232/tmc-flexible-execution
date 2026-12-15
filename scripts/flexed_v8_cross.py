@@ -21,7 +21,10 @@ from scripts.flexed_v8_mobile_analysis import BASE,audit,check_csv
 
 def validate(table):
     """Validate complete paired groups without needing the private sensor files."""
-    rows=check_csv(table)
+    return validate_rows(check_csv(table))
+
+
+def validate_rows(rows):
     groups={}
     for r in rows:
         key=r["group"]
@@ -53,6 +56,104 @@ def validate(table):
                 saved_fraction=1-float(x["elapsed_s"])/float(baseline["elapsed_s"]) if both else None,
                 decomposition=savings if both else None)
     return out
+
+
+def summary(table):
+    """Separate changing protocols, scene mix, and both forms of matched timing."""
+    from scripts.flexed_v8_mobile_analysis import paired_history,common_cohort
+    rows=check_csv(table)
+    groups=validate_rows(rows)
+    specs={k:read("config/flexed_v8_cross_"+k[-2:]+".json") for k in groups}
+    cohorts={"development":list(groups)}
+    for key,cfg in specs.items():
+        transfer=cfg["transfer"]
+        name=("one_pass" if transfer.get("mode")=="survey" else
+              "compare_all" if transfer["condition"]["op"] in ("all_min","all_max") else "local")
+        for tag in (name,transfer["scene"]):
+            cohorts.setdefault(tag,[]).append(key)
+    def cohort(keys):
+        part=[r for r in rows if r["group"] in keys]
+        sizes={k:specs[k]["count"] for k in keys}
+        matched=paired_history(part,sizes)
+        shared=common_cohort(part,sizes)
+        own=[r for r in part if r["method"]=="flexed" and r["passed"]=="True"]
+        def total(field):
+            return sum(float(r[field]) for r in own)
+        observed={k:total(k) for k in ("adopted","photographed_while_waiting","deferred","decision_ms",
+                                      "elapsed_s","overlap_s","serial_same_trace_s")}
+        if abs(observed["elapsed_s"]+observed["overlap_s"]-observed["serial_same_trace_s"])>.0001:
+            raise ValueError("Overlap not reconciled")
+        return dict(all_four=shared,matched=matched,flexed_on_success=observed,
+                    dispatches=sum(int(r["dispatched"]) for r in part))
+    return {name:cohort(keys) for name,keys in cohorts.items()}
+
+
+def sequential_budget(row,jobs,body):
+    """Optimistic sensitivity of an unchanged, strictly sequential survey.
+
+    Only price seams from each measured first read to its next independent
+    site. Return is downstream of the last judgment. Do not count it as
+    overlap or treat the actual final submission as optional. A separate
+    diagnostic reports its full measured service and photo cost.
+    """
+    if (not row["passed"] or row["dispatched"]!=6 or row["early"] or row["deferred"]
+            or row["overlap_s"] or len(jobs)!=6 or any(a>=b for a,b,_,_ in body+jobs)
+            or any(v[1]>w[0] for seq in (jobs,body) for v,w in zip(seq,seq[1:]))):
+        return None
+    sites=["S%d"%i for i in range(1,5)]
+    if ([k for a,b,role,k in body if role=="photo"]!=["H",*sites,"H"]
+            or [v["accepted"] for v in row["jobs"][1:5]]!=[[k] for k in sites]
+            or row["jobs"][-1]["role"]!="submit"):
+        return None
+    credit=[]
+    for j in (1,2,3):
+        begin,end=jobs[j][1],jobs[j+1][0]
+        move=[(b-a,role,k) for a,b,role,k in body if begin<=a<b<=end]
+        if [(role,k) for length,role,k in move]!=[("move",sites[j]),("photo",sites[j])]:
+            return None
+        credit.append(min(jobs[j][1]-jobs[j][0],sum(d for d,_,_ in move)))
+    if (body[-1][2:]!=("photo","H") or not jobs[-2][1]<=body[-1][0]<body[-1][1]<=jobs[-1][0]
+            or not any(k=="H" and role=="move" and a>=jobs[-2][1] for a,b,role,k in body)):
+        return None
+    cost=row["elapsed_s"]
+    tail=jobs[-1][1]-jobs[-1][0]+body[-1][1]-body[-1][0]
+    return dict(measured_s=cost,overlap_ceiling_s=sum(credit),minimum_same_reads_s=cost-sum(credit),
+                terminal_photo_and_service_s=tail,ideal_if_terminal_delegated_s=cost-sum(credit)-tail,
+                scope="Conditional clock sensitivity only, no inferred consent, score or real alternative.")
+
+
+def single_pass_audit(groups,out):
+    """Read-only causal diagnostics, including a missing grant or failure."""
+    from scripts.flexed_v8_mobile_analysis import clock_data
+    result=[]
+    for group in groups:
+        if not group.startswith("row-cross") or len(group)!=11 or not group[-2:].isdigit():
+            raise ValueError("Invalid group")
+        root=BASE/group
+        cfg=read(root/"registration.json")["config"]
+        if cfg["id"]!=group or cfg["transfer"].get("mode")!="survey":
+            raise ValueError("Requires a single-pass design")
+        for name in cfg["order"]:
+            f=root/name
+            row=audit(f,cfg)
+            jobs,body,_=clock_data(f)
+            decisions=lines(f/"private/robot/scheduler.jsonl")
+            grades=read(f/"grade.json")
+            uses={}
+            for site,evidence in grades["evidence"].items():
+                uses.setdefault(evidence["call"],[]).append(site)
+            offers=[r for r in decisions if r["event"]=="work-update" and r["scope"]]
+            grants=[r for r in offers if r.get("on_survey") and r.get("finish")]
+            prices=[r.get("decision",r) for r in decisions if r["event"] in ("whole-declined","survey-choice")]
+            result.append(dict(group=group,method=name,digest=digest(f/"digests.json"),strict=row["passed"],
+                sources=[sorted(v) for _,v in sorted(uses.items())],complete_offer=bool(offers),
+                group_finish_grant=bool(grants),terminal_selection=[
+                    {k:v.get(k) for k in ("selected","why","gain_s","latest_profitable_group_s")}
+                    for v in prices if "gain_s" in v],
+                selected_moves=[v["selected"] for v in row["choices"]],
+                timing=sequential_budget(row,jobs,body)))
+    write(out,dict(model_sends=0,rows=result))
+    return result
 
 
 def decide(folder,cfg):
@@ -166,11 +267,15 @@ if __name__=="__main__":
     ap=ArgumentParser()
     ap.add_argument("--public-check",type=Path)
     ap.add_argument("--prefix-out",type=Path)
+    ap.add_argument("--survey-out",type=Path)
+    ap.add_argument("--summary",action="store_true",help="Also reconcile all-attempt and common-success cohorts")
     ap.add_argument("groups",nargs="*")
     args=ap.parse_args()
-    if args.public_check and not args.prefix_out and not args.groups:
-        data=validate(args.public_check)
-    elif args.prefix_out and args.groups and not args.public_check:
+    if args.survey_out and not args.prefix_out and not args.public_check and args.groups and not args.summary:
+        data=single_pass_audit(args.groups,args.survey_out)
+    elif args.public_check and not args.prefix_out and not args.groups and not args.survey_out:
+        data=summary(args.public_check) if args.summary else validate(args.public_check)
+    elif args.prefix_out and args.groups and not args.public_check and not args.summary and not args.survey_out:
         data=replay(args.groups,args.prefix_out)
     else:
         ap.error("Choose public metrics or sealed prefix audit")
