@@ -189,9 +189,12 @@ class MobileSkills(Skills):
         keys=requested_views(arg)
         data,images=self.payload(keys)
         answer=self.request(READ_ROW,data,images)
+        if getattr(self.robot,"timing_scope",None):
+            from .task_constraints import repair
+            answer=repair(self.robot,self.model,(data,images),answer,self.request)
         self.accept(answer,data)
         self.reads.append((arg,sorted(self.records)))
-        if getattr(self.contract.schema,"pair_sources",False) and self.robot.packet_ok!=(self.model.calls,True):
+        if getattr(self.robot,"dual_reader",False) and self.robot.packet_ok!=(self.model.calls,True):
             raise SkillError("Some observations unresolved. Prior valid records have been retained.")
         if (getattr(self.contract.schema,"single_target",False)
                 and not getattr(self.contract.schema,"pair_sources",False)):

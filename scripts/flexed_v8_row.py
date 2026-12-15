@@ -292,6 +292,9 @@ def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
+        if "execution_scope" in cfg:
+            from scripts.flexed_v8_timing_protocol import controls
+            return controls(cfg)
         if cfg["transfer"].get("mode")=="paired":
             from research.flexed_v8.dual_sensor import TwoViews
             return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
@@ -356,6 +359,9 @@ def registration(path,cfg):
         if digest(PRIOR)!=cfg["probe_clock_sha256"]:
             raise ValueError("Changed earlier evidence-only role history")
         package.extend(shared())
+        if "execution_scope" in cfg:
+            from scripts.flexed_v8_timing_protocol import frozen
+            package.extend(frozen(cfg))
         if "pair_clock_sha256" in cfg:
             from scripts.flexed_v8_generalization import PAIRED,path as case_path
             from scripts.flexed_v8_pair_history import SOURCE as pair_source
@@ -440,6 +446,10 @@ def controller_run(folder,reg,method):
         if digest(PRIOR)!=cfg["probe_clock_sha256"] or digest(PRIOR)!=reg["files"][str(PRIOR)]:
             raise ValueError("Changed matched service source")
         history=dict(history,probe_blocks=read(PRIOR))
+    if "execution_scope" in cfg:
+        from scripts.flexed_v8_timing_protocol import SOURCE as same_view,SERIES,frozen
+        frozen(cfg,reg)
+        history=dict(history,two_views=read(same_view),series=read(SERIES))
     if "pair_clock_sha256" in cfg:
         from scripts.flexed_v8_pair_history import SOURCE as pair_source
         if digest(pair_source)!=cfg["pair_clock_sha256"] or digest(pair_source)!=reg["files"][str(pair_source)]:

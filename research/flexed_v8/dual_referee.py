@@ -42,7 +42,11 @@ def reference(cfg,devices,report):
         raise ValueError("Unregistered observation space")
     instruction,spec,_=make_task(family,[dict(identity=n,temperature=0) for n in names],
                                   Random(920000+int(cfg["id"][-2:])))
-    if (instruction.partition(" 报告中以 object_id")[0]!=cfg["instruction"]
+    suffix=""
+    if "execution_scope" in cfg:
+        # Evidence format is explicit and identical in each user's request.
+        suffix=" 每条证据请用拍照工位名（如 S1、D1）作 object_id，按相机说明记录该项事实和照片号。实际物品编号属于照片读数。"
+    if (instruction.partition(" 报告中以 object_id")[0]+suffix!=cfg["instruction"]
             or spec["required"]!=t["properties"] or bool(spec.get("target"))!=(t["scope"]=="one")):
         raise ValueError("Changed predicate or demand")
     target=spec.get("target")

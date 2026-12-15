@@ -26,6 +26,8 @@ class Plan:
     named: bool
     filters: tuple
     epoch: str
+    collective: bool=False
+    gated: bool=False
 
     def next(self,facts,delayed=False):
         """Choose only from the declared order given the *visible* prefix."""
@@ -36,7 +38,7 @@ class Plan:
         pending=[k for k in self.order if k not in facts]
         due=[k for k in self.follow if k not in facts and facts.get(opposite(k)) is True]
         if pending:
-            if due and not delayed:
+            if due and not delayed and not self.collective:
                 return tuple(due[:1])
             return tuple(pending if self.batch else pending[:1])
         return tuple(due if self.combine_follow else due[:1])
@@ -49,6 +51,13 @@ class Plan:
             hit=next((k for k in fronts if facts.get(k) is True),None)
             for match in ([hit] if hit else [k for k in fronts if k not in facts]+[None]):
                 yield {k:(k==match if k.startswith("S") else True) for k in self.order+self.follow}
+            return
+        if self.collective and not set(self.order)<=set(facts):
+            # Every nonempty subset including ties can require a visit.
+            # Earlier "not released yet" values carry no negative evidence.
+            for bits in product((True,False),repeat=len(self.order)):
+                if any(bits):
+                    yield dict(zip(self.order,bits))
             return
         absent=[k for k in self.order if k not in facts]
         for bits in product((True,False),repeat=len(absent)):
@@ -66,6 +75,8 @@ class Plan:
                 raise ValueError("Repeated material")
             batches.append(group)
             seen.update({k:values.get(k,True) for k in group})
+            if self.collective and set(self.order)<=set(seen):
+                seen.update({k:values[k] for k in self.order})
         raise ValueError("Continuation does not terminate")
 
 
@@ -185,7 +196,9 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
         return result
     if not group or not plan.advance or not frame.pending or group[-1]!=frame.at:
         return done("no-pending-grant")
-    if group[0].startswith("D"):
+    if plan.gated:
+        field=schema.name(group[0])
+    elif group[0].startswith("D"):
         field="extinguisher_present"
     elif "blocked" in schema.properties and not plan.named:
         field="blocked"
@@ -214,12 +227,14 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
     # read width. No extrapolation between unlike model services.
     can_delay=(not delayed and plan.delay and not plan.named and not plan.batch
                and not plan.combine_follow and group[0] in plan.order)
-    for later in ((delayed,True) if can_delay else (delayed,)):
+    for later in ((delayed,True) if can_delay and not plan.collective else (delayed,)):
         scenario=[future(bits,later) for bits in worlds]
         if any(a[1]!=b[1] for a,b in zip(incumbent,scenario)):
             continue
         proposals=sorted({next_[0] for next_,_,_ in scenario if next_})
         for site in proposals:
+            if plan.gated and site in plan.follow and facts.get(opposite(site)) is not True:
+                continue  # no pending observation can authorize its own approach
             key=("delay:" if later and not delayed else "move:")+site
             witness=certificate(plan,facts,later,frame,costs.goals,options,advance=site)
             if witness["ok"]:
@@ -244,7 +259,10 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
             return Price(anchor+uncovered+back,anchor+uncovered+back)
         gains=[]
         for ix,bits in enumerate(worlds):
-            if hint is not None and field in schema.properties and group[0] in plan.order and not plan.named:
+            if plan.gated and not plan.collective and group[0] in plan.order:
+                if tuple(bits[k] for k in group)!=tuple(schema.matches(v) for v in sample.outcome):
+                    continue
+            if hint is not None and field in getattr(schema,"properties",()) and group[0] in plan.order and not plan.named:
                 if tuple(bits[k] for k in group)!=tuple(v is hint for v in sample.outcome):
                     continue
             next_,_,cost=plans[mode][ix]
@@ -259,3 +277,97 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
         target,later,proof=alternatives[vote["selected"]]
         result.update(target=target,delayed=later,proof=proof,selected=vote["selected"])
     return done(vote["why"])
+
+def first_batch(plan,frame,schema,costs,options,scope):
+    """One proposed reading schedule versus the other feasible reading order.
+
+    Match requests within a historical layout. Give the incumbent its best
+    possible leg overlap, price the alternative without overlap, and retain
+    the incumbent on an ambiguous answer, changed follow-up job or short
+    support. No request is issued in this comparison.
+    """
+    from dataclasses import replace
+    from itertools import permutations
+    start=perf_counter()
+    incumbent="together" if plan.batch else "each"
+    other="each" if plan.batch else "together"
+    answer=dict(selected=incumbent,preferred=incumbent,changed=False)
+    def finish(why):
+        answer.update(why=why,compute_s=perf_counter()-start)
+        if answer["compute_s"]>options["compute_ms"]/1000.:
+            answer.update(why="calculation-limit",selected=incumbent,changed=False)
+        return answer
+    if (not scope.combine or plan.named or not plan.order[0].startswith("S")
+            or not plan.delay and not plan.collective):
+        return finish("unchanged-primary-order")
+    field=schema.first if plan.gated else "blocked"
+    if not plan.gated and field not in schema.properties:
+        return finish("no-matching-field")
+    rows=[r for r in costs.prior.get("series",()) if r["field"]==field]
+    blocks=len({r["block"] for r in rows})
+    answer["blocks"]=blocks
+    if blocks<options["min_rows"] or not costs.shots:
+        return finish("unmatched-widths")
+    if any(r["incomplete"] or not r["envelopes"] or not all(
+            e["matching"] for e in r["envelopes"]) for r in rows):
+        return finish("unresolved-series")
+    if not plan.gated and field not in dict(plan.filters):
+        return finish("no-release-estimate")
+    alt=replace(plan,batch=not plan.batch)
+    proof=certificate(alt,{},False,frame,costs.goals,options)
+    answer.update(proof=proof)
+    if not proof["ok"]:
+        return finish("joint-limit")
+    shot=median(costs.shots)
+    def path(schedule,witness):
+        route=schedule.route({},witness,False)
+        tail=tuple(sorted(g for g in route if g[0] in schedule.follow))
+        here=frame.at
+        body=0.
+        potential=[]
+        for i,group in enumerate(route):
+            for position in group:
+                body+=costs.travel(here,position)+shot
+                here=position
+            if i+1<len(route):
+                advance=costs.travel(here,route[i+1][0])+shot
+                potential.append((group[0] in schedule.order,advance))
+        return tail,body+costs.travel(here,"H"),potential
+    samples=[]
+    cache={}
+    for row in rows:
+        for j,e in enumerate(row["envelopes"]):
+            service={"each":list(e["single"]),"together":[e["group"]]}
+            if (any(not 0<t<=options["service_bound"] for prices in service.values() for t in prices)
+                    or len(e["single"])!=len(plan.order) or len(e["outcome"])!=len(plan.order)):
+                return finish("clock-range")
+            if plan.gated:
+                marks=schema.released(plan.order,dict(zip(plan.order,e["outcome"])))
+                outcomes=tuple(k in marks for k in plan.order)
+            else:
+                outcomes=tuple(v is dict(plan.filters)[field] for v in e["outcome"])
+            # Population counts, never historical locations. Bound every
+            # arrangement of the same count using the planned coordinates.
+            gains=[]
+            for outcome in sorted(set(permutations(outcomes))):
+                if outcome not in cache:
+                    witness=dict(zip(plan.order,outcome))
+                    cache[outcome]=(path(plan,witness),path(alt,witness))
+                cur,new=cache[outcome]
+                if cur[0]!=new[0]:
+                    return finish("different-secondary-requests")
+                available=iter(service[incumbent])
+                overlap=sum(min(next(available),leg) if primary else leg
+                            for primary,leg in cur[2]) if scope.parallel else 0.
+                gains.append(cur[1]+sum(service[incumbent])-overlap-new[1]-sum(service[other]))
+            samples.append(Sample("%s-%d"%(row["block"],j),row["block"],max(e["group"],sum(e["single"])),
+                                  (min(gains),),weight=1./len(row["envelopes"])))
+    groups=windows(samples,n=options["resamples"],minimum=options["min_rows"])
+    def price(mode,sample):
+        gain=sample.outcome[0]
+        val=abs(gain)-(gain if mode==other else 0.)
+        return Price(val,val)
+    vote=choose(incumbent,[other],groups,price,margin=options["margin"],
+                overhead=options["compute_ms"]/1000.)
+    answer.update(selected=vote["selected"],changed=vote["selected"]!=incumbent,scores=vote["scores"])
+    return finish(vote["why"])

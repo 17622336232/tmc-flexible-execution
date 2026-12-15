@@ -46,7 +46,11 @@ class RowRobot:
         self.stage_plan=None
         self.separate_grants=False
         self.probe_basis=None
-        self.dual_reader=getattr(self.inspection,"pair_sources",False)
+        self.timing_scope=settings.get("timing_scope")
+        if self.timing_scope:
+            self.repair_bound=settings["policy"]["service_bound"]
+            self.used_clarification=False
+        self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
         self.packet_ok=None
         book=Ledger
         if getattr(self.inspection,"pair_sources",False):
@@ -56,7 +60,7 @@ class RowRobot:
         self.return_boundary=self.last_return=None
         self.presented=set()
         self.intent=Intention()
-        self.update_work=settings['policy'].get('reconcile_updates',False) and book is Ledger
+        self.update_work=settings['policy'].get('reconcile_updates',False) and not self.dual_reader
         self.many_order=bool(settings["policy"].get("many_order") and settings["policy"].get("released_order"))
         self.dispatch_clock=settings['policy'].get('dispatch_clock',False)
         self.costs=Costs(flight.goals,history)
@@ -66,6 +70,8 @@ class RowRobot:
         if self.inspection:
             card=self.scene["catalog"]["scene_conditions"]
             card["capability"]=self.inspection.card()
+            if self.timing_scope:
+                card["capability"]+=self.timing_scope.capability()
             if getattr(self.inspection,"survey_only",False):
                 card["service_poses"]={k:v for k,v in flight.goals.items() if k=="H" or k in self.ledger.sites}
         self._end=flight.until
@@ -194,7 +200,8 @@ class RowRobot:
             accept=now<self._end and self.fresh()
             group=reader and len(data["question_photos"])>1
             if dual:
-                self.packet_ok=(model.calls,accept and self.ledger.matches_question(result,data["question_photos"],shown))
+                from .dual_sensor import PairLedger
+                self.packet_ok=(model.calls,accept and PairLedger.matches_question(self.ledger,result,data["question_photos"],shown))
             elif stage:
                 from .continuation import checked,stop
                 accept=accept and checked(self,result,data,shown)
@@ -390,7 +397,10 @@ class Loop:
             self.system=base_system+"\n"+schema.offer()
             self.pair_prompt=self.system+"\n"+schema.query()
         self.linked=None
-        if getattr(schema,"pair_sources",False):
+        if getattr(robot,"timing_scope",None):
+            from .task_constraints import plan_prompt
+            self.system=base_system+"\n"+plan_prompt(schema)
+        if getattr(schema,"pair_sources",False) or getattr(robot,"timing_scope",None):
             from .paired_execution import PairedWork
             self.linked=PairedWork(self)
 

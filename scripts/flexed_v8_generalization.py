@@ -66,6 +66,9 @@ def paired(n):
 
 
 def config(n):
+    if 35<=n<=38:
+        from scripts.flexed_v8_timing_protocol import trial
+        return trial(n)
     if n in PAIRED:
         return paired(n)
     if n not in GROUPS+FOLLOW_UP:
@@ -154,8 +157,12 @@ if __name__=="__main__":
     selection=parser.add_mutually_exclusive_group()
     selection.add_argument("--follow-up",action="store_true")
     selection.add_argument("--paired",action="store_true")
+    selection.add_argument("--timing",action="store_true")
     opt=parser.parse_args()
     selected=PAIRED if opt.paired else (FOLLOW_UP if opt.follow_up else GROUPS)
+    if opt.timing:
+        from scripts.flexed_v8_timing_protocol import PROSPECTIVE
+        selected=PROSPECTIVE
     if opt.mode=="registered":
         print(check(selected))
     else:

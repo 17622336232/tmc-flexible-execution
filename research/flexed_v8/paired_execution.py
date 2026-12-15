@@ -4,7 +4,7 @@ Only an ordinary controller can issue the initial work. A dedicated camera
 request has no action authority. Every next step is computed from accepted
 rows, and abandoning the delegation restores normal GPT turns.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor,wait
 from time import monotonic,perf_counter
 
 from .attachments import shown_ids
@@ -23,6 +23,7 @@ class PairedWork:
         self.group=()
         self.prior=()
         self.delayed=False
+        self.priced=False
 
     def stop(self,reason):
         self.robot.log("pair-handback",step=self.loop.step,reason=reason)
@@ -60,6 +61,15 @@ class PairedWork:
         if not self.valid():
             self.stop("expired-or-conflicting")
             return []
+        if (r.timing_scope and not self.priced and not self.book.facts and r.active()==self.plan.order[0]
+                and loop.method=="flexed"):
+            from dataclasses import replace
+            from .paired_choice import first_batch
+            self.priced=True
+            quote=first_batch(self.plan,self.frame(),self.book.schema,r.costs,loop.options,r.timing_scope)
+            r.log("selection",step=loop.step+1,stage="grouping",**quote)
+            if quote.get("changed"):
+                self.plan=replace(self.plan,batch=quote["selected"]=="together")
         group=self.plan.next(self.book.facts,self.delayed)
         if (not group or r.active()!=group[0] or not self.check(self.frame(),loop.step+1)
                 or not all(self.book.permits(k) for k in group)):
@@ -90,7 +100,11 @@ class PairedWork:
         meta={r["image_id"]:r for r in data["recent_images"]}
         selected=[images[ids.index(k)] for k in wanted]
         schema=self.book.schema
-        q=schema.questions(self.group,wanted)
+        if getattr(schema,"pair_sources",False):
+            q=schema.questions(self.group,wanted)
+        else:
+            from .mobile_baselines import probe_questions
+            q=probe_questions(self.group,wanted)
         payload=dict(data,recent_images=[meta[k] for k in self.prior],question_photos=q)
         if shown_ids(payload)!=list(wanted):
             return None
@@ -102,7 +116,11 @@ class PairedWork:
             reply=model.request(loop.system,data,images)
         if loop.step==1:
             t=perf_counter()
-            self.plan=authorize(r,reply)
+            if r.timing_scope:
+                from .task_constraints import compile_plan
+                self.plan=compile_plan(r,reply,data.get("authorized_task"))
+            else:
+                self.plan=authorize(r,reply)
             r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
                   order=self.plan.order if self.plan else (),follow=self.plan.follow if self.plan else (),
                   batch=self.plan.batch if self.plan else None)
@@ -129,6 +147,39 @@ class PairedWork:
         r.log("standing-finish",step=self.loop.step,count=len(rows))
         return dict(decision,action={"type":"submit"},report=dict(outcome="accepted",records=rows)),None
 
+    def price_pending(self,frame,known,future,task,signal):
+        """At most one new quote when the median matching historical
+        completion passes without a response. Both quotes share 40 ms.
+        No extra dispatch, polling, or forecast of the actual return.
+        """
+        from dataclasses import replace
+        from statistics import median
+        loop,r=self.loop,self.robot
+        total=0.
+        for count in range(2):
+            t=monotonic()
+            quote=decide(self.plan,known,self.delayed,
+                         replace(frame,seconds=min(frame.seconds,r.execution_deadline_monotonic-t)),
+                         self.book.schema,r.costs,loop.options,t-signal.sent_at)
+            total+=quote["compute_s"]
+            budget=loop.options["compute_ms"]/1000.
+            if total>=budget:
+                quote.update(selected="wait",why="calculation-limit")
+            if (not r.timing_scope or count or quote["selected"]!="wait" or quote["why"]!="preserve"
+                    or task.done()):
+                return quote,t+budget-(total-quote["compute_s"])
+            ages=[v["duration"] for v in r.costs.prior.get("two_views",[]) if
+                  v["field"]==quote["field"] and v["n"]==len(self.group)]
+            if not ages:
+                return quote,t+budget
+            pivot=signal.sent_at+median(ages)
+            if pivot<=monotonic() or pivot>=r.execution_deadline_monotonic:
+                return quote,t+budget
+            r.log("selection",step=loop.step,recheck_at=pivot,**quote)
+            wait([future],timeout=max(0.,pivot-monotonic()))
+            if task.done() or not self.valid() or r.ledger.facts!=known:
+                return None,t
+
     def during(self,ask,model,frame,known):
         r,loop=self.robot,self.loop
         step=loop.step
@@ -144,16 +195,17 @@ class PairedWork:
                 def pending():
                     return not task.done()
                 if signal.is_set() and pending():
-                    choice=decide(self.plan,known,self.delayed,frame,self.book.schema,r.costs,
-                                  loop.options,monotonic()-signal.sent_at)
+                    choice,expires=self.price_pending(frame,known,future,task,signal)
+                    if choice is None:
+                        return future.result(),None
                     candidate=choice.get("target")
                     if choice["selected"]!="wait":
                         if not pending() or not r.single_leg(candidate) or not self.valid() or self.book.facts!=known:
                             choice.update(selected="wait",why="changed-or-unavailable")
                     r.log("selection",step=step,**choice)
                     if (choice["selected"]!="wait" and choice["proof"]["ok"]
-                            and monotonic()-signal.sent_at<=loop.options["compute_ms"]/1000. and pending()):
-                        proof=dict(choice["proof"],valid_until=signal.sent_at+loop.options["compute_ms"]/1000.)
+                            and monotonic()<expires and pending()):
+                        proof=dict(choice["proof"],valid_until=expires)
                         if (frame.sends-1==model.request_budget.limit-model.calls
                                 and proof["sends"]<=frame.sends and r.ledger.facts==known):
                             issued,_=launch(loop,task,lambda:r.move(candidate,single=True),
@@ -181,6 +233,10 @@ class PairedWork:
         loop,r,b=self.loop,self.robot,self.book
         if not self.group:
             return self.ordinary(model,data,images,execute,trace)
+        # A metered clarification may have consumed a separate service slot.
+        # All subsequent dispatch guards use the actual call number.
+        if r.timing_scope:
+            loop.step=model.calls+1
         question=self.question(data,images)
         frame=self.frame(pending=True)
         if not question or not self.check(frame,loop.step):
@@ -194,6 +250,12 @@ class PairedWork:
             answer,early=self.during(ask,model,frame,known)
         else:
             answer,early=ask(),None
+        if r.timing_scope and self.valid():
+            from .task_constraints import repair
+            def clarify(prompt,subset,pictures):
+                with trace.measure("model_request",model.calls+1,image_id=subset["current_image_id"]):
+                    return model.request(prompt,subset,pictures)
+            answer=repair(r,model,question[1:],answer,clarify)
         receipt={q["view"]:q["image_id"] for q in question[1]["question_photos"]}
         if (not self.valid() or r.packet_ok!=(model.calls,True)
                 or not isinstance(answer,dict) or set(answer)!={"records"}
