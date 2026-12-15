@@ -201,13 +201,15 @@ def fixture(cfg):
     if "transfer" in cfg or re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]):
         from research.flexed_v8.inspection import Inspection
         t=cfg["transfer"]
-        if "read_clock_sha256" in cfg or cfg["id"] in ("row-cross14","row-cross15","row-cross16","row-cross17"):
+        if "read_clock_sha256" in cfg or cfg["id"] in ("row-cross14","row-cross15","row-cross16","row-cross17","row-cross18","row-cross19"):
             from scripts.flexed_v8_commission_history import EXPORT
             profile={"row-cross14":("campus","blocked_exit","CP-","all",("blocked",),()),
                      "row-cross15":("warehouse","locate_order","BAY-","one",("box_count","order_count"),(1,4,2,3)),
                      "row-cross16":("warehouse","large_inventory","BAY-","all",("box_count",),()),
-                     "row-cross17":("campus","clear_exit","CP-","all",("blocked",),())}
-            first=cfg["id"] in ("row-cross16","row-cross17")
+                     "row-cross17":("campus","clear_exit","CP-","all",("blocked",),()),
+                     "row-cross18":("warehouse","shortage","BAY-","all",("box_count","order_count"),(2,4,1,3)),
+                     "row-cross19":("warehouse","overstock","BAY-","all",("box_count","order_count"),(4,3,2,1))}
+            first=cfg["id"] in ("row-cross16","row-cross17","row-cross18","row-cross19")
             field="first_turn_filter" if first else ("provided_counts" if t.get("scope")=="one" else "report_if_true")
             scene,family,prefix,scope,fields,counts=profile[cfg["id"]]
             sensor=public_controls(cfg)["inspection"]

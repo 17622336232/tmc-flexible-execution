@@ -173,6 +173,29 @@ class ReviewedNetwork(unittest.TestCase):
         self.assertFalse(valid(dict(last,return_monotonic_seconds=4)))
 
 
+    def test_only_503_after_complete_replies_and_precise_clock(self):
+        from scripts.flexed_v8_mobile_resume import terminal_unavailable,terminal_disconnect
+        ok=dict(output={"records":[]},dispatched_monotonic_seconds=1.,return_monotonic_seconds=5.,
+                effective_timeout_seconds=45)
+        err=dict(type="TransportError",code="http_error",status=503)
+        last=dict(error=err,dispatched_monotonic_seconds=6.,return_monotonic_seconds=11.,effective_timeout_seconds=45)
+        result=dict(error=dict(err,trace=[["service",5]]))
+        self.assertTrue(terminal_unavailable(result,[ok,last],2,45))
+        self.assertFalse(terminal_disconnect(result,[ok,last],2,45))
+        for rows in ([last],[last,last],[ok,last,ok],[ok,dict(last,output={})],
+                     [ok,dict(last,return_monotonic_seconds=60.)],
+                     [ok,dict(last,dispatched_monotonic_seconds=4.)],
+                     [ok,dict(last,effective_timeout_seconds=float("nan"))]):
+            self.assertFalse(terminal_unavailable(result,rows,len(rows),45))
+        self.assertFalse(terminal_unavailable(result,[ok,last],3,45))
+        self.assertFalse(terminal_unavailable(dict(result,external="insufficient_quota"),[ok,last],2,45))
+        for other in [dict(err,status=s) for s in (None,401,403,429,500,502,504)]+[
+                dict(err,code="authentication_error"),dict(err,code="subscription_sharing_usage_limit_exceeded")]:
+            self.assertFalse(terminal_unavailable(dict(error=other),[ok,last],2,45))
+            self.assertFalse(terminal_unavailable(result,[ok,dict(last,error=other)],2,45))
+            self.assertFalse(terminal_unavailable(dict(error=other),[ok,dict(last,error=other)],2,45))
+
+
 class LocalAttemptLimit(unittest.TestCase):
     def test_limit_is_per_controller_and_never_a_transport_error(self):
         from scripts.flexed_v8_mobile_resume import local_limit

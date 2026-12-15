@@ -68,15 +68,18 @@ def summary(table):
     cohorts={"development":list(groups)}
     for key,cfg in specs.items():
         transfer=cfg["transfer"]
-        stage=("first_filter" if transfer.get("first_turn_filter") else
+        stage=("order_filter" if transfer.get("first_turn_filter") and "order_count" in transfer["properties"] else
+               "first_filter" if transfer.get("first_turn_filter") else
                "camera_offer" if "read_clock_sha256" in cfg else "before_camera_offer")
         cohorts.setdefault(stage,[]).append(key)
-        if stage!="first_filter":
+        if stage!="order_filter":
+            cohorts.setdefault("before_order_filter",[]).append(key)
+        if not transfer.get("first_turn_filter"):
             cohorts.setdefault("before_first_filter",[]).append(key)
         name=("single_target" if transfer.get("scope")=="one" else
               "one_pass" if transfer.get("mode")=="survey" else
               "compare_all" if transfer["condition"]["op"] in ("all_min","all_max") else "local")
-        if name=="one_pass" and stage!="first_filter":
+        if name=="one_pass" and not transfer.get("first_turn_filter"):
             cohorts.setdefault("one_pass_before_filter",[]).append(key)
         if transfer.get("scope")=="one":
             version="physical_id" if transfer.get("reference")=="from_photo" else "station_id"
@@ -127,6 +130,109 @@ def summary(table):
                     same_missions=shared_clocks,same_mission_means=fixed,
                     dispatches=sum(int(r["dispatched"]) for r in part))
     return {name:cohort(keys) for name,keys in cohorts.items()}
+
+
+def two_lane_floor(jobs,body,needs,release):
+    """Earliest end retaining service order, physical order and named edges.
+
+    Indexing is zero-based. needs[j] names physical actions needed by job j.
+    release[b] names replies required to start physical action b. Omit all
+    other constraints, planning cost and idle gaps. This is a lower bound
+    for this fixed trace only. It is not a proposed or legal policy.
+    """
+    from math import isfinite
+    if (not jobs or not body or len(needs)!=len(jobs) or len(release)!=len(body)
+            or any(type(t) not in (int,float) or not isfinite(t) or t<=0 for t in (*jobs,*body))):
+        raise ValueError("Invalid duration or unknown requirement")
+    times=[jobs,body]
+    edges=[needs,release]
+    done={}
+    def finish(lane,i):
+        key=(lane,i)
+        if type(i) is not int or not 0<=i<len(times[lane]):
+            raise ValueError("Unknown dependency")
+        if key in done:
+            if done[key] is None:
+                raise ValueError("Cyclic observation or release")
+            return done[key]
+        done[key]=None
+        prior=finish(lane,i-1) if i else 0.
+        earliest=max([prior]+[finish(1-lane,j) for j in edges[lane][i]])
+        done[key]=earliest+times[lane][i]
+        return done[key]
+    return max(finish(lane,len(v)-1) for lane,v in enumerate(times))
+
+
+def fixed_work_limit(folder,cfg):
+    """Hold photos, jobs, order within each resource and all durations fixed."""
+    from scripts.flexed_v8_mobile_analysis import clock_data
+    row=audit(folder,cfg)
+    if row["method"]!="flexed" or cfg["transfer"].get("mode")!="survey":
+        raise ValueError("Bound covers the ordinary FlexED surveys only")
+    if not row["passed"]:
+        return dict(group=cfg["id"],passed=False,lower_s=None)
+    jobs,body,opened=clock_data(folder)
+    if (opened or len(jobs)!=row["dispatched"] or any(b>c for seq in (jobs,body)
+            for (_,b,_,_),(c,_,_,_) in zip(seq,seq[1:]))):
+        raise ValueError("Need two measured serial resources")
+    p=folder/"private/robot"
+    calls=lines(p/"model_calls.jsonl")
+    needs=[]
+    for i,call in enumerate(calls):
+        images=shown_ids(call["input"])
+        if len(images)!=len(call["image_sha256"]):
+            raise ValueError("Incomplete request")
+        bound=[]
+        for pic,h in zip(images,call["image_sha256"]):
+            v=read(p/(pic+".json"))
+            if v["image_id"]!=pic or v["sha256"]!=h or digest(p/(pic+".jpg"))!=h:
+                raise ValueError("Inconsistent attachment")
+            index,=[j for j,(a,b,kind,k) in enumerate(body)
+                    if kind=="photo" and k==v["key"] and a<=v["received"]<=b<=jobs[i][0]]
+            bound.append(index)
+        needs.append(bound)
+    # No speculation before the first reply. Home is downstream of the
+    # earliest receipt for every required station. Retain even unused shots.
+    first=next(i for i,z in enumerate(body) if z[2]=="move")
+    home=next(i for i,z in enumerate(body) if z[2]=="move" and (z[3]=="H" or z[3].startswith("home-leg-")))
+    release=[[] for _ in body]
+    release[first]=[0]
+    coverage=read(folder/"grade.json")["evidence"]
+    release[home]=[next(j for j,v in enumerate(row["jobs"]) if k in v["accepted"]) for k in coverage]
+    if (first>=home or len(coverage)!=row["required"]
+            or any(jobs[i][1]>body[j][0] for j,req in enumerate(release) for i in req)):
+        raise ValueError("Unsupported completion barrier")
+    service=[b-a for a,b,_,_ in jobs]
+    motion=[b-a for a,b,_,_ in body]
+    low=two_lane_floor(service,motion,needs,release)
+    elapsed=row["elapsed_s"]
+    if not max(sum(service),sum(motion))<=low+1e-6 or low>elapsed+1e-6:
+        raise ValueError("Time bound does not reconcile")
+    return dict(group=cfg["id"],passed=True,elapsed_s=elapsed,lower_s=low,
+                room_s=elapsed-low,optimistic_fraction=1.-low/elapsed,
+                service=service,physical=motion,attachments=needs,required_answers=release)
+
+
+def timing_limits(groups):
+    """Score real baselines on the same successful layouts, including all failures separately."""
+    entries=[]
+    for key in groups:
+        if key not in {"row-cross%02d"%i for i in range(1,100)}:
+            raise ValueError("Non-study directory")
+        folder=BASE/key
+        cfg=read(folder/"registration.json")["config"]
+        if cfg["transfer"].get("mode")!="survey" or cfg["id"]!=key:
+            raise ValueError("Different task structure")
+        x=fixed_work_limit(folder/"flexed",cfg)
+        for m in ("srdrone","typefly","original"):
+            r=audit(folder/m,cfg)
+            x[m]=r["elapsed_s"] if r["passed"] else None
+        x["all_ok"]=x["passed"] and all(x[m] is not None for m in ("srdrone","typefly","original"))
+        entries.append(x)
+    if not entries or len(set(groups))!=len(entries):
+        raise ValueError("Expected unique survey groups")
+    return dict(sends=0,entries=entries,scope="Optimistic fixed-work lower bound only. "
+                "No timing estimate for changed queries, answer errors, failures or route changes.")
 
 
 def sequential_budget(row,jobs,body):
@@ -210,7 +316,8 @@ def first_price(key):
     from research.flexed_v8.survey_completion import whole
     from research.flexed_v8.decision_clocks import adjust
     from scripts.flexed_v8_row import public_controls
-    if key not in ("row-cross14","row-cross15","row-cross16","row-cross17"):
+    revised=key in ("row-cross18","row-cross19")
+    if not revised and key not in ("row-cross14","row-cross15","row-cross16","row-cross17"):
         raise ValueError("Unregistered decision")
     folder=BASE/key/"flexed"
     reg=read(folder.parent/"registration.json")
@@ -277,17 +384,19 @@ def first_price(key):
                                  "ordinary_single_s","measured_upper_s","gain_s","latest_profitable_group_s",
                                  "camera_history") if k in x}
     before,after=price(False),price(True)
+    registered=after if revised else before
     actual=next(r.get("decision",r) for r in lines(folder/"private/robot/scheduler.jsonl")
                 if r["event"] in ("whole-declined","survey-choice"))
     for field in ("why","selected","gain_s","motion_and_spares_s","measured_upper_s","latest_profitable_group_s"):
-        if (field in actual)!=(field in before):
+        if (field in actual)!=(field in registered):
             raise ValueError("Missing historical price")
-        if field in actual and actual[field]!=before[field] and not (
-                type(actual[field]) is float and abs(actual[field]-before[field])<.0001):
+        if field in actual and actual[field]!=registered[field] and not (
+                type(actual[field]) is float and abs(actual[field]-registered[field])<.0001):
             raise ValueError("First price changed at "+field)
     audit(folder,cfg)
     return dict(group=key,read=bool(robot.camera_order),combine=grant.on_survey,
-                proof_ok=base["proof"]["ok"],registered=before,matched=after)
+                proof_ok=base["proof"]["ok"],registered=registered,matched=after,
+                **({"unmatched":before} if revised else {}))
 
 
 def duration_transfer():
@@ -447,9 +556,24 @@ def first_filter_checks(folder,cfg):
         goal=sensor.bind_tests(answer)
     except (TypeError,ValueError):
         return dict(result,boundary_ok=False)
+    text,_,spec=example(cfg["transfer"]["family"],0)
+    if sensor.orders:
+        if text.partition("订单：")[0]!=cfg["instruction"].partition("订单：")[0]:
+            raise ValueError("Different comparison direction")
+        for name,q in sensor.orders:
+            for v in range(6):
+                expected=_selected(dict(box_count=v,order_count=q),name,spec)
+                def check(bit,**values):
+                    value=dict(asset_id=name,selected=bit,**values)
+                    claim=dict(object_id=name,evidence_image_id="example",facts=dict(reading=value))
+                    return agrees(goal,dict(records=[claim]),"example")
+                good=check(expected,box_count=v,order_count=q) and not check(not expected,box_count=v,order_count=q)
+                bad=any(check(b,order_count=q) or check(b,box_count=v) or check(b,box_count=v,order_count=q+1)
+                        for b in (False,True))
+                result["checks"].append(dict(name=name,quantity=q,value=v,expected=expected,passed=good and not bad))
+        return dict(result,boundary_ok=all(e["passed"] for e in result["checks"]))
     field,=sensor.properties
     name=sensor.registry[0]
-    text,_,spec=example(cfg["transfer"]["family"],0)
     if text!=cfg["instruction"]:
         raise ValueError("Different instruction")
     for v in ([0,1,2,3,4,5] if field=="box_count" else [False,True]):
@@ -691,7 +815,7 @@ def commissioned_prefix(group):
     The simulated ledger is private to this replay. No new dispatch or flight.
     """
     from types import SimpleNamespace
-    from research.flexed_v8.commission import update,reader_shape,follow,FilterSurvey,agrees
+    from research.flexed_v8.commission import update,reader_shape,follow,FilterSurvey,agrees,evidence_reply
     from research.flexed_v8.intent import Intention
     from research.flexed_v8.mobile import resolve_station
     from scripts.flexed_v8_row import public_controls
@@ -741,6 +865,9 @@ def commissioned_prefix(group):
                     or meta["received"]>call["dispatched_monotonic_seconds"]):
                 raise ValueError("Missing or changed camera input")
             filtered=isinstance(book.schema,FilterSurvey)
+            original_fields=sorted(answer)
+            if (policy=="isolate" or any(v["event"]=="reader-echo" and v["call"]==i for v in events)):
+                answer=evidence_reply(robot,answer,goal)
             if policy=="registered" and not filtered:
                 eligible=set(answer)=={"records"}
             else:
@@ -752,9 +879,9 @@ def commissioned_prefix(group):
             reply=follow(robot,plan,answer if eligible else {})
             action=reply["action"]
             result.append(dict(step=i,at=goal,source=pic,accepted=added,terminal=book.permits("H"),
-                               next=action.get("goal"),fields=sorted(answer)))
+                               next=action.get("goal"),fields=original_fields))
             goal=action.get("goal")
-            if not goal or goal=="H":
+            if not goal or goal=="H" or (policy=="isolate" and original_fields!=sorted(answer)):
                 break
         return result
     original=prefix("registered")
@@ -914,13 +1041,148 @@ def accepted_rows(book,answer,shown,received,receipt):
     return [book.rows[k] for k in dict.fromkeys(entered) if k not in book.conflict]
 
 
+def first_readings(f,m,prior,registry,field):
+    """Return one actual accepted, source-linked measurement per observed site."""
+    from scripts.flexed_v8_row import public_controls
+    from research.flexed_v8.requirements import valid
+    loc=f/m
+    p=loc/"private/robot"
+    out={}
+    receipts={q["call"]:q["accepted"] for q in lines(p/"scheduler.jsonl") if q["event"]=="receipt"}
+    schema=public_controls(prior)["inspection"]
+    if not getattr(schema,"survey_only",False):
+        # Separate attribute and ID exposures are outside this projection.
+        return {}
+    epoch=lines(loc/"private/flight/flight.jsonl")[0]["epoch"]
+    book=Ledger(tuple("S%d"%(j+1) for j in range(prior["count"])),epoch,schema=schema)
+    for j,job in enumerate(lines(p/"model_calls.jsonl"),1):
+        if not receipts.get(j):
+            continue
+        shown=shown_ids(job["input"])
+        if len(shown)!=len(job["image_sha256"]) or len(set(shown))!=len(shown):
+            raise ValueError("Unverifiable accepted observation")
+        links={pic:read(p/(pic+".json")) for pic in shown}
+        records=accepted_rows(book,job["output"],links,job["return_monotonic_seconds"],receipts[j])
+        for r in records:
+            v=r["facts"].get("reading",{})
+            name=v.get("asset_id")
+            pic=r.get("evidence_image_id")
+            if name not in registry or not valid(field,v.get(field)) or pic not in shown:
+                continue
+            link=read(p/(pic+".json"))
+            key=link["key"]
+            if key not in receipts.get(j,[]) or key in out or not key.startswith("S"):
+                continue
+            h=job["image_sha256"][shown.index(pic)]
+            if (h!=digest(p/(pic+".jpg")) or h!=link["sha256"]
+                    or link["received"]>job["dispatched_monotonic_seconds"]):
+                raise ValueError("Missing image or receipt")
+            out[key]=dict(name=name,pic=pic,measurement=v[field],fingerprint=h,call=j)
+    audit(loc,prior)
+    return out
+
+
+def order_trial(sensor,tests,observations):
+    """Check a fixed set of source-linked rows. Never fill a missing observation."""
+    from research.flexed_v8.commission import agrees
+    goal=sensor.bind_tests(tests)
+    roster=sensor.registry
+    names=[r["name"] for r in observations]
+    if (len(names)!=len(set(names)) or not set(names)<=set(roster)
+            or len({r["pic"] for r in observations})!=len(names)):
+        raise ValueError("Not a set of independent single-site records")
+    admitted=[(v["name"],"box_count",v["measurement"],v["pic"]) for v in observations]
+    result=goal.progress(roster,admitted,closed=set(names)==set(roster))
+    for i,(name,_,n,pic) in enumerate(admitted):
+        # The earlier selection and order answers are deliberately unavailable.
+        def accepts(bit,qty):
+            val=dict(asset_id=name,box_count=n,order_count=qty,selected=bit)
+            r=dict(object_id=name,evidence_image_id=pic,facts=dict(reading=val))
+            return agrees(goal,dict(records=[r]),pic)
+        expected=name in result.selected
+        q=dict(sensor.orders)[name]
+        if (not accepts(expected,q) or accepts(not expected,q)
+                or any(accepts(bit,q+1) for bit in (True,False))):
+            raise ValueError("Local and whole-order checks disagree")
+        if goal.progress(roster,admitted[:i]+admitted[i+1:],closed=True).settled:
+            raise ValueError("Removing a photo did not block settlement")
+    return result
+
+
+def order_transfer():
+    """Project archived GPT operators only. No order/selection or price is transferred."""
+    from itertools import permutations
+    from random import Random
+    from scripts import flexed_v8_language as corpus
+    from experiments.task_attack.tasks import make_task
+    from research.flexed_v8.commission import FilterSurvey,user_counts
+    if corpus.assess(read(corpus.ROOT/"registration.json"))!=read(corpus.ROOT/"summary.json"):
+        raise ValueError("Changed language source")
+    families=("order_check","shortage","overstock")
+    rules={}
+    for slot,by in corpus.groups().items():
+        v=lines(corpus.ROOT/slot/"model_calls.jsonl")[0]
+        for task,job in zip(v["input"]["tasks"],v["output"]["jobs"]):
+            if job["key"]!=task["key"]:
+                raise ValueError("Unmatched language source")
+            f=by[job["key"]]
+            if f not in families:
+                continue
+            if (job["target"] or job["rank"] or sorted(job["fields"])!=["box_count","order_count"]
+                    or task["instruction"]!=corpus.example(f,0)[0] or f in rules):
+                raise ValueError("Different task text, scope or quantities")
+            rules[f]=dict(slot=slot,key=job["key"],tests=job["tests"])
+    folder=BASE/"row-cross09"
+    cfg=read(folder/"registration.json")["config"]
+    cap=dict(read("config/flexed_v8_cross_16.json")["transfer"],properties=["box_count","order_count"])
+    names=cap["public_names"]
+    real=user_counts(cfg["instruction"],names)
+    sources={m:first_readings(folder,m,cfg,names,"box_count") for m in cfg["order"]}
+    entries=[]
+    for values in permutations(real[k] for k in names):
+        table=dict(zip(names,values))
+        devices=[dict(identity=k,temperature=0,order_count=n) for k,n in table.items()]
+        for family in families:
+            instruction=make_task(family,devices,Random(610845))[0].split(" 报告中以 object_id")[0]
+            if family=="order_check" and real==table and instruction!=cfg["instruction"]:
+                raise ValueError("Order source changed")
+            sensor=FilterSurvey.from_task(cap,instruction)
+            for method,rows in sources.items():
+                ordered=[rows[k] for k in sorted(rows)]
+                result=order_trial(sensor,rules[family]["tests"],ordered)
+                entries.append(dict(method=method,family=family,order=table,actual_table=table==real,
+                                    settled=result.settled,selected=list(result.selected)))
+    # Only now compute independent answers and a wrong-key counterexample.
+    from experiments.task_attack.evaluate import _selected
+    references={f:corpus.example(f,0)[2] for f in families}
+    for entry in entries:
+        rows=sources[entry["method"]]
+        def expected(use_position):
+            out=[]
+            for station,v in rows.items():
+                name=v["name"]
+                key=names[int(station[1:])-1] if use_position else name
+                data=dict(box_count=v["measurement"],order_count=entry["order"][key])
+                if _selected(data,name,references[entry["family"]]):
+                    out.append(name)
+            return sorted(out)
+        entry["reference"]=expected(False)
+        entry["wrong_key"]=expected(True)
+    return dict(sends=0,group=folder.name,orders=len({tuple(e["order"].values()) for e in entries}),
+                rules=rules,sources=sources,entries=entries,
+                unsettled=sum(not e["settled"] for e in entries),
+                disagreement=sum(e["settled"] and e["selected"]!=e["reference"] for e in entries),
+                wrong_key_disagreement=sum(e["wrong_key"]!=e["reference"] for e in entries),
+                scope="One archived layout. Recombined readings and simulated reference changes only. "
+                      "No new camera measurement, online decision, complete mission or speed claim.")
+
+
 def field_transfer():
     """Project new filters on earlier real fields without borrowing any selection."""
     from collections import Counter
     from scripts import flexed_v8_language as corpus
     from scripts.flexed_v8_row import public_controls
     from research.flexed_v8.commission import agrees
-    from research.flexed_v8.requirements import valid
     if corpus.assess(read(corpus.ROOT/"registration.json"))!=read(corpus.ROOT/"summary.json"):
         raise ValueError("Changed language source")
     old=[BASE/("row-cross%02d"%i) for i in (*range(1,11),12,13,14,15)]
@@ -961,47 +1223,13 @@ def field_transfer():
             if prior["transfer"]["scene"]!=cfg["transfer"]["scene"]:
                 continue
             for m in prior["order"]:
-                loc=f/m
-                p=loc/"private/robot"
-                observed=set()
-                receipts={q["call"]:q["accepted"] for q in lines(p/"scheduler.jsonl") if q["event"]=="receipt"}
-                schema=public_controls(prior)["inspection"]
-                if not getattr(schema,"survey_only",False):
-                    # Separate attribute and ID exposures are outside this projection.
-                    continue
-                epoch=lines(loc/"private/flight/flight.jsonl")[0]["epoch"]
-                book=Ledger(tuple("S%d"%(j+1) for j in range(prior["count"])),epoch,schema=schema)
-                for j,job in enumerate(lines(p/"model_calls.jsonl"),1):
-                    if not receipts.get(j):
-                        continue
-                    shown=shown_ids(job["input"])
-                    if len(shown)!=len(job["image_sha256"]) or len(set(shown))!=len(shown):
-                        raise ValueError("Unverifiable accepted observation")
-                    links={pic:read(p/(pic+".json")) for pic in shown}
-                    records=accepted_rows(book,job["output"],links,job["return_monotonic_seconds"],receipts[j])
-                    for r in records:
-                        v=r["facts"].get("reading",{})
-                        name=v.get("asset_id")
-                        pic=r.get("evidence_image_id")
-                        if name not in sensor.registry or not valid(field,v.get(field)) or pic not in shown:
-                            continue
-                        link=read(p/(pic+".json"))
-                        key=link["key"]
-                        if key not in receipts.get(j,[]) or key in observed or not key.startswith("S"):
-                            continue
-                        h=job["image_sha256"][shown.index(pic)]
-                        if (h!=digest(p/(pic+".jpg")) or h!=link["sha256"]
-                                or link["received"]>job["dispatched_monotonic_seconds"]):
-                            raise ValueError("Missing image or receipt")
-                        # Only one local property is reused, no old 'selected'
-                        # value, route, hidden predicate or mission score.
-                        val=project(name,pic,v[field])
-                        observed.add(key)
-                        accepted.append(dict(group=f.name,method=m,station=key,field_value=v[field],fingerprint=h,
-                                             selected=val,call=j))
+                observed=first_readings(f,m,prior,sensor.registry,field)
+                for key,v in observed.items():
+                    val=project(v["name"],v["pic"],v["measurement"])
+                    accepted.append(dict(group=f.name,method=m,station=key,field_value=v["measurement"],
+                                         fingerprint=v["fingerprint"],selected=val,call=v["call"]))
                 if len(observed)==cfg["count"]:
                     all_sites.append((f.name,m))
-                audit(loc,prior)
         # Independent selection AFTER all projections. This checks agreement
         # on the model's earlier values, not the truth of a new observation.
         from experiments.task_attack.evaluate import _selected
@@ -1024,6 +1252,8 @@ if __name__=="__main__":
     ap.add_argument("--commission-out",type=Path)
     ap.add_argument("--fixed-route",action="store_true")
     ap.add_argument("--field-transfer",type=Path)
+    ap.add_argument("--order-transfer",type=Path)
+    ap.add_argument("--timing-limits",type=Path)
     ap.add_argument("--reprice",type=Path)
     ap.add_argument("--named-prefix-out",type=Path)
     ap.add_argument("--summary",action="store_true",help="Also reconcile all-attempt and common-success cohorts")
@@ -1031,12 +1261,27 @@ if __name__=="__main__":
     args=ap.parse_args()
     if args.fixed_route and not args.commission_out:
         ap.error("Fixed routes require a sealed role audit")
-    if args.reprice:
-        if args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,
-                              args.public_check,args.commission_out,args.fixed_route,args.field_transfer)):
-            ap.error("Choose the four first decisions in isolation")
-        data=dict(first=[first_price("row-cross%d"%i) for i in (14,15,16,17)],
-                  services=duration_transfer())
+    if args.timing_limits:
+        if not args.groups or any(v for k,v in vars(args).items() if k not in ("timing_limits","groups")):
+            ap.error("Provide only the survey groups and fixed-work timing output")
+        data=timing_limits(args.groups)
+        write(args.timing_limits,data)
+    elif args.order_transfer:
+        if any(v for k,v in vars(args).items() if k!="order_transfer"):
+            ap.error("Choose only the order transfer")
+        data=order_transfer()
+        write(args.order_transfer,data)
+    elif args.reprice:
+        if any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,
+                args.public_check,args.commission_out,args.fixed_route,args.field_transfer)):
+            ap.error("Choose the first decisions in isolation")
+        if args.groups:
+            if args.groups!=["row-cross18","row-cross19"]:
+                ap.error("Supply the complete paired order check")
+            data=dict(first=[first_price(k) for k in args.groups],sends=0)
+        else:
+            data=dict(first=[first_price("row-cross%d"%i) for i in (14,15,16,17)],
+                      services=duration_transfer())
         write(args.reprice,data)
     elif args.field_transfer:
         if args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,

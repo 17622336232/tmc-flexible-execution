@@ -388,10 +388,23 @@ class Collective(TestCase):
         for malformed in ("S1'|'S7", "S1'|'S3'|'S1?","S1'|S2", "S1'|'H", "S1'||'S2"):
             self.assertFalse(set(requested_views(malformed)) <= set(SITES))
 
+    def test_fixed_work_bound_preserves_both_lanes_and_rejects_cycles(self):
+        from scripts.flexed_v8_cross import two_lane_floor
+        # Pickup, next pickup and return. Single server, one physical lane.
+        deps=[[0],[1]]
+        release=[[],[],[0,1]]
+        self.assertEqual(two_lane_floor([6,4],[1,3,2],deps,release),13)
+        self.assertEqual(two_lane_floor([2,4],[1,3,2],deps,release),10)
+        self.assertEqual(two_lane_floor([6,4],[1,3,2],deps,[[],[0],[1]]),16)
+        for jobs,needs in (([0,4],deps),([6,4],[[0],[2]]),([6,4],[[0],[-1]]),
+                           ([6,4],[[0],[3]]),([6,float("inf")],deps)):
+            with self.assertRaises(ValueError):
+                two_lane_floor(jobs,[1,3,2],needs,release)
+
     def test_public_contrast(self):
         from scripts.flexed_v8_cross import validate
         result=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in (*range(1,11),12,13,14,15,16,17)})
+        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in (*range(1,11),*range(12,20))})
         for key in result:
             self.assertEqual(set(result[key]),{"srdrone","typefly","original"})
         self.assertFalse(result["row-cross04"]["srdrone"]["both"])
@@ -399,7 +412,30 @@ class Collective(TestCase):
         self.assertFalse(result["row-cross03"]["typefly"]["both"])
         self.assertAlmostEqual(result["row-cross04"]["typefly"]["saved_fraction"],.2151,places=4)
         from scripts.flexed_v8_cross import summary
-        data=summary(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
+        table=Path("docs/FLEXED_V8_CROSS_METRICS.csv")
+        current=summary(table)
+        self.assertEqual(current["development"]["dispatches"],312)
+        self.assertEqual(current["development"]["distinct_instructions"],17)
+        self.assertEqual(current["development"]["flexed_on_success"]["adopted"],23)
+        self.assertEqual(current["task_generator"]["distinct_families"],13)
+        self.assertEqual(current["task_generator"]["dispatches"],201)
+        self.assertEqual(current["task_generator"]["flexed_on_success"]["adopted"],6)
+        self.assertEqual(current["order_filter"]["same_missions"],[])
+        self.assertEqual(current["order_filter"]["dispatches"],26)
+        self.assertEqual(current["order_filter"]["flexed_on_success"]["adopted"],3)
+        self.assertFalse(result["row-cross18"]["original"]["both"])
+        self.assertTrue(result["row-cross18"]["srdrone"]["both"])
+        self.assertFalse(result["row-cross19"]["typefly"]["both"])
+        for m,wins,common in (("original",13,10),("srdrone",17,14),("typefly",16,13),("flexed",14,10)):
+            for tag,n in (("development",wins),("task_generator",common)):
+                self.assertEqual(current[tag]["all_four"]["all_attempts"]["methods"][m]["complete"],n)
+        # Retain all previous numerical checks against the unchanged first 16 groups.
+        with TemporaryDirectory() as tmp:
+            prefix=Path(tmp)/"metrics.csv"
+            prefix.write_text("".join(v for v in table.read_text().splitlines(True)
+                                      if not v.startswith(("row-cross18,","row-cross19,"))))
+            data=summary(prefix)
+        self.assertEqual(current["before_order_filter"],data["development"])
         self.assertEqual(data["before_camera_offer"]["dispatches"],225)
         self.assertEqual(data["before_first_filter"]["dispatches"],259)
         self.assertEqual(data["development"]["dispatches"],286)

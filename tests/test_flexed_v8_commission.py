@@ -25,6 +25,7 @@ from test_flexed_v8_target import Search,clocks,setup
 
 CASES=[read("config/flexed_v8_cross_%d.json"%i) for i in (14,15)]
 FILTERS=[read("config/flexed_v8_cross_%d.json"%i) for i in (16,17)]
+ORDERS=[read("config/flexed_v8_cross_%d.json"%i) for i in (18,19)]
 
 
 def measured():
@@ -46,6 +47,7 @@ class CameraActor(Search):
         super().__init__(method,cfg,devices,False,True)
         self.mode=mode
         self.damage=damage
+        self.short=cfg["transfer"]["family"]=="shortage"
         self.roles=[]
 
     def request(self,prompt,data,images):
@@ -58,7 +60,8 @@ class CameraActor(Search):
                     assert "tests" in prompt
                     if self.damage!="missing-tests":
                         result["work"]["tests"]=[["blocked","=",False] if "blocked" in self.schema.properties
-                                                  else ["box_count",">",2]]
+                                                  else ["box_count","<" if self.short else ">","order_count"]
+                                                  if self.schema.orders else ["box_count",">",2]]
                 return result
             assert "on_read" not in prompt
             if self.schema.single_target or self.method=="original":
@@ -109,6 +112,10 @@ class CameraActor(Search):
             elif isinstance(self.schema,FilterSurvey):
                 if "blocked" in self.schema.properties:
                     v=dict(asset_id=name,selected=not d["blocked"],blocked=d["blocked"])
+                elif self.schema.orders:
+                    number=dict(self.schema.orders)[name]
+                    n=d["box_count"]
+                    v=dict(asset_id=name,box_count=n,order_count=number,selected=n<number if self.short else n>number)
                 else:
                     v=dict(asset_id=name,selected=d["box_count"]>2,box_count=d["box_count"])
             else:
@@ -118,6 +125,11 @@ class CameraActor(Search):
             if self.damage==at:
                 v=rows[0]["facts"]["reading"]
                 v["selected"]=not v["selected"]
+            if isinstance(self.damage,tuple) and self.damage[0]=="echo":
+                pending=list(SITES[SITES.index(at)+1:])
+                if self.damage[1]=="reverse":
+                    pending.reverse()
+                return dict(records=rows,pending=pending)
             if self.damage=="proposal":
                 return dict(records=rows,next_action=dict(move_to="S4" if at=="S1" else "H"))
             if self.damage=="interrupt" and self.calls==2:
@@ -344,7 +356,7 @@ class Commission(TestCase):
                 self.assertEqual(route[-1],"H")
 
     def test_live_filter_is_only_an_extra_guard(self):
-        for cfg in FILTERS:
+        for cfg in FILTERS+ORDERS:
             self.assertIsNone(fixture(cfg))
             sensor=public_controls(cfg)["inspection"]
             self.assertIsNone(sensor.report_if_true)
@@ -361,6 +373,99 @@ class Commission(TestCase):
             self.assertEqual(roles[0],"read")
             self.assertTrue(set(roles[1:])=={"ordinary"})
             self.assertTrue(any(e["event"]=="read-control-returned" for e in log))
+
+    def test_echo_never_grants_a_route_or_completes_an_unobserved_site(self):
+        from research.flexed_v8.commission import evidence_reply
+        for cfg in FILTERS+ORDERS:
+            roles,route,log=exercise(cfg,"flexed",damage=("echo","current"))
+            self.assertEqual(roles,["read"]*4)
+            self.assertEqual([e["goal"] for e in log if e["event"]=="commissioned-action"],["S2","S3","S4","H"])
+            self.assertEqual(sum(e["event"]=="reader-echo" for e in log),4)
+            roles,route,log=exercise(cfg,"flexed",damage=("echo","reverse"))
+            self.assertEqual(roles[0],"read")
+            self.assertTrue(roles[1:] and set(roles[1:])=={"ordinary"})
+            self.assertFalse(any(e["event"]=="commissioned-action" for e in log))
+        s=public_controls(ORDERS[0])["inspection"]
+        book=Ledger(SITES,"e",schema=s)
+        book.offer=SITES
+        robot=SimpleNamespace(camera_order=SITES,intent=SimpleNamespace(order=SITES,on_finish=True),ledger=book)
+        sample=dict(records=[dict(evidence_image_id="x")],pending=list(SITES[1:]))
+        copied=deepcopy(sample)
+        self.assertEqual(evidence_reply(robot,sample,"S1"),dict(records=sample["records"]))
+        self.assertEqual(copied,sample)
+        self.assertFalse(book.permits("H"))
+        for extra in (dict(pending=[]),dict(pending="S2"),dict(pending=["S2","S2","S4"]),
+                      dict(pending=["S2","S3","H"]),dict(work=None),dict(action={}),dict(stop=True),dict(report={})):
+            r=dict(sample,**extra)
+            self.assertIs(evidence_reply(robot,r,"S1"),r)
+            self.assertFalse(reader_shape(r,"x"))
+        for k in ("S2","H"):
+            self.assertIs(evidence_reply(robot,sample,k),sample)
+        robot.camera_order=()
+        self.assertIs(evidence_reply(robot,sample,"S1"),sample)
+
+    def test_counts_are_bound_to_public_ids_not_camera_or_row_order(self):
+        from research.flexed_v8.commission import user_counts
+        from scripts.flexed_v8_cross import order_trial
+        from itertools import permutations
+        for cfg,op in zip(ORDERS,("<",">")):
+            s=public_controls(cfg)["inspection"]
+            keys=s.registry
+            expected=dict(s.orders)
+            self.assertNotIn("provided_counts",cfg["transfer"])
+            h,entries=cfg["instruction"].split("订单：")
+            lines=entries.split("；")
+            for rows in permutations(lines):
+                self.assertEqual(user_counts(h+"订单："+"；".join(rows),keys),expected)
+            for text in (entries+"；"+lines[0],entries.replace(keys[0],keys[1]),
+                         "；".join(lines[1:]),entries.replace("需要","需要0",1),
+                         entries.replace(keys[-1],keys[-1]+"0"),entries+"x"):
+                with self.assertRaises(ValueError):
+                    FilterSurvey.from_task(cfg["transfer"],h+"订单："+text)
+            for terms in ([["box_count",op,expected[keys[0]]]],[["order_count","=",2]],[]):
+                with self.assertRaises(ValueError):
+                    s.bind_tests(terms)
+            tests=[["box_count",op,"order_count"]]
+            readings=[dict(name=k,measurement=expected[k]+delta,pic="p"+k)
+                      for k,delta in zip(keys,(0,-1,1,0))]
+            for order in permutations(readings):
+                result=order_trial(s,tests,order)
+                self.assertTrue(result.settled)
+                self.assertEqual(result.selected,(keys[1 if op=="<" else 2],))
+                self.assertFalse(order_trial(s,tests,order[:-1]).settled)
+            for duplicate in (dict(name=keys[0]),dict(pic="p"+keys[0])):
+                with self.assertRaises(ValueError):
+                    order_trial(s,tests,readings[:-1]+[dict(readings[-1],**duplicate)])
+            source=field(s,"S2",dict(asset_id=keys[0],order_count=expected[keys[0]],box_count=1,selected=False),"p")
+            for field_name in ("box_count","order_count"):
+                for bad in (True,False,None,1.0,-1):
+                    altered=deepcopy(source)
+                    altered["facts"]["reading"][field_name]=bad
+                    self.assertIsNone(item(altered,SITES,cfg["transfer"]["family"],
+                                            linked={"p":dict(key="S2",valid=True)}))
+                    self.assertFalse(s.fields(altered,SITES))
+
+    def test_independent_check_rejects_wrong_direction_and_keeps_missing_unknown(self):
+        from scripts.flexed_v8_cross import first_filter_checks
+        import json
+        with TemporaryDirectory() as work:
+            root=Path(work)
+            p=root/"private/robot"
+            p.mkdir(parents=True)
+            for cfg,op,wrong in zip(ORDERS,("<",">"),(">","<")):
+                for comparison,ok in ((op,True),(wrong,False),(op+"=",False)):
+                    tests=[["box_count",comparison,"order_count"]]
+                    (p/"model_calls.jsonl").write_text(json.dumps(dict(output=dict(work=dict(tests=tests))))+"\n")
+                    result=first_filter_checks(root,cfg)
+                    self.assertEqual(len(result["checks"]),24)
+                    self.assertIs(result["boundary_ok"],ok)
+                    self.assertFalse(result["issued"])
+                corrupted=deepcopy(cfg)
+                corrupted["instruction"]=cfg["instruction"].replace("1箱","9箱")
+                devices=[dict(identity=n,box_count=1,order_count=999)
+                         for n in cfg["transfer"]["public_names"]]
+                with self.assertRaises(ValueError):
+                    reference(corrupted,devices)
 
     def test_postflight_checks_do_not_invent_a_declined_filter(self):
         from scripts.flexed_v8_cross import first_filter_checks
@@ -415,16 +520,16 @@ class Commission(TestCase):
             upstream()
         except FileNotFoundError:
             self.skipTest("Pinned original absent")
-        for cfg in CASES+FILTERS:
+        for cfg in CASES+FILTERS+ORDERS:
             roles,_,_=exercise(cfg,"original")
             self.assertEqual(roles,["ordinary"]*(2 if cfg is CASES[1] else 4))
 
     @skipUnless((REFERENCE/"minispec").exists() and PYTHON.exists(),"Pinned TypeFly absent")
     def test_typefly(self):
-        for cfg,n in zip(CASES+FILTERS,(4,2,4,4)):
+        for cfg,n in zip(CASES+FILTERS+ORDERS,(4,2,4,4,4,4)):
             self.assertEqual(exercise(cfg,"typefly")[0],["read"]*n)
 
     @skipUnless((REFERENCE/"SRDrone").exists(),"Pinned SRDrone absent")
     def test_srdrone(self):
-        for cfg,n in zip(CASES+FILTERS,(4,2,4,4)):
+        for cfg,n in zip(CASES+FILTERS+ORDERS,(4,2,4,4,4,4)):
             self.assertEqual(exercise(cfg,"srdrone")[0],["read"]*n)

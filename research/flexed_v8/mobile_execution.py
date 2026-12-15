@@ -173,7 +173,12 @@ class RowRobot:
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             accept=now<self._end and self.fresh()
             if reader:
-                from .commission import reader_shape,agrees,FilterSurvey
+                from .commission import reader_shape,agrees,FilterSurvey,evidence_reply
+                observed=data["geometry"]["station"]
+                reading=evidence_reply(self,result,observed)
+                if reading is not result:
+                    self.log("reader-echo",call=model.calls,station=observed)
+                    result=reading
                 accept=accept and reader_shape(result,data["current_image_id"])
                 if accept and isinstance(self.inspection,FilterSurvey):
                     accept=self.read_filter is not None and agrees(self.read_filter,result,data["current_image_id"])

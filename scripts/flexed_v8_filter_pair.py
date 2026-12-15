@@ -28,11 +28,13 @@ from scripts.flexed_v8_row import public_controls
 
 ROOT=BASE/"cross-filter-pair-01"
 SLOTS=("row-cross16","row-cross17")
+ORDER_SLOTS=("row-cross18","row-cross19")
+ORDER_ROOT=BASE/"cross-order-pair-01"
 SITES=("S1","S2","S3","S4")
 
 
 def source(k):
-    if k not in SLOTS:
+    if k not in SLOTS+ORDER_SLOTS:
         raise ValueError("No registration for this position")
     ep=BASE/k/"flexed"
     registry=read(ep.parent/"registration.json")
@@ -144,18 +146,26 @@ def material(k):
     return prompt,packet,images
 
 
-def register():
+def register(orders=False):
     inputs={}
-    code=[Path(__file__),Path("scripts/flexed_v8_choice_replay.py"),Path("scripts/flexed_v8_row.py"),
+    # New manifests use paths relative to the code tree.
+    code=[Path("scripts/flexed_v8_filter_pair.py") if orders else Path(__file__),Path("scripts/flexed_v8_choice_replay.py"),Path("scripts/flexed_v8_row.py"),
           Path("scripts/flexed_v8_mobile_pairs.py"),Path("scripts/flexed_v8_online.py"),
           Path("experiments/task_attack/model.py"),Path("bridge/uav_bridge/responses_transport.py"),
           Path("scripts/flexed_v8_report.py"),Path("scripts/flexed_v8_mobile_analysis.py"),
           Path("experiments/task_attack/evaluate.py"),Path("experiments/task_attack/tasks.py")]
     code.extend(sorted(Path("research/flexed_v8").glob("*.py")))
-    for k in SLOTS:
+    for k in (ORDER_SLOTS if orders else SLOTS):
         ep,cfg,file=source(k)
         code.extend([ep.parent/"registration.json",ep/"digests.json"])
         grant,eligible,robot=first(k)
+        if orders:
+            if any(not (ep.parent/m/"digests.json").is_file() for m in cfg["order"]):
+                raise ValueError("Wait for all four sealed results")
+            row=audit(ep,cfg)
+            if not row["passed"] or row["adopted"]!=3:
+                # Do not invent a fourth exposure or repair a failed mission.
+                continue
         if not eligible:
             continue
         entries=lines(file("robot/scheduler.jsonl"))
@@ -169,9 +179,10 @@ def register():
              images=[sha256(a["data"]).hexdigest() for a in images],
              recorded_gain_s=price["gain_s"],group_price_s=price["measured_upper_s"],
              switch_s=price["latest_profitable_group_s"],route=list(grant.order))
-    if list(inputs)!=["row-cross16"] or CONFIG!={"per_arm":1,"per_request":45}:
+    if list(inputs)!=(["row-cross18"] if orders else ["row-cross16"]) or CONFIG!={"per_arm":1,"per_request":45}:
         raise ValueError("One registered alternative only")
-    return dict(order=list(inputs),inputs=inputs,excluded="row-cross17 no dual authorization",
+    exclusion=("row-cross19 incomplete, missing fourth exposure" if orders else "row-cross17 no dual authorization")
+    return dict(order=list(inputs),inputs=inputs,excluded=exclusion,
                 model="gpt-6.1-terra",effort="medium",config=CONFIG,max_sends=1,
                 sources={str(p):digest(p) for p in code},
                 scope="Postflight one missing branch on the same RGB. No new episode or regrading.")
@@ -231,12 +242,13 @@ def assess_result(k,r):
     return summary
 
 
-def check(frozen):
-    if register()!=frozen:
+def check(frozen,orders=False):
+    root=ORDER_ROOT if orders else ROOT
+    if register(orders)!=frozen:
         raise ValueError("Changed registration")
     key,=frozen["order"]
-    folder=ROOT/key
-    if (read(folder/"start.json")!={"registration":digest(ROOT/"registration.json")}
+    folder=root/key
+    if (read(folder/"start.json")!={"registration":digest(root/"registration.json")}
             or read(folder/"digests.json")!={p.name:digest(p) for p in folder.iterdir() if p.name!="digests.json"}):
         raise ValueError("Changed receipts")
     sends=lines(folder/"sends.jsonl")
@@ -256,22 +268,26 @@ def check(frozen):
 if __name__=="__main__":
     ap=ArgumentParser()
     ap.add_argument("action",choices=["preview","register","run","verify"])
+    ap.add_argument("--orders",action="store_true",help="Separate registered order pair with one supported alternative")
     args=ap.parse_args()
+    root=ORDER_ROOT if args.orders else ROOT
+    def registration():
+        return register(args.orders)
     with (BASE/"service.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if args.action in ("preview","register"):
-            frozen=register()
+            frozen=registration()
             if args.action=="register":
-                ROOT.mkdir()
-                write(ROOT/"registration.json",frozen)
+                root.mkdir()
+                write(root/"registration.json",frozen)
             print(frozen["order"],frozen["excluded"],"max",frozen["max_sends"])
         else:
-            frozen=read(ROOT/"registration.json")
+            frozen=read(root/"registration.json")
             if args.action=="run":
-                issue(frozen,ROOT,register,material)
-            result=check(frozen)
+                issue(frozen,root,registration,material)
+            result=check(frozen,args.orders)
             if args.action=="run":
-                write(ROOT/"summary.json",result)
-            elif result!=read(ROOT/"summary.json"):
+                write(root/"summary.json",result)
+            elif result!=read(root/"summary.json"):
                 raise ValueError("Changed outcome")
             print(result)

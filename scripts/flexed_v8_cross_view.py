@@ -15,7 +15,8 @@ TITLES={"row-cross01":"仓库盘点","row-cross02":"校园通道","row-cross03":
         "row-cross10":"指定通道","row-cross11":"指定货位",
         "row-cross12":"指定货位","row-cross13":"指定通道复核",
         "row-cross14":"全排通道查堵","row-cross15":"指定货位查单",
-        "row-cross16":"超过两箱","row-cross17":"只报畅通"}
+        "row-cross16":"超过两箱","row-cross17":"只报畅通",
+        "row-cross18":"按订单查缺货","row-cross19":"按订单查超量"}
 
 STYLE="""
 *{box-sizing:border-box}
@@ -63,6 +64,14 @@ small{display:block}
 .matrix td{padding:8px;font-size:14px}
 .read{font-weight:520;color:#036b61}.record{background:#f2f7f8;color:#21475c;padding:10px 14px;border-left:3px solid #247185}
 .up{display:block;margin-top:8px;font-size:13px}
+.samples{margin-top:22px}
+.samples>input{position:absolute;clip-path:inset(50%);height:1px;width:1px}
+.samples>label{display:inline-block;padding:9px 14px;margin:0 7px 6px 0;border:1px solid #a8c3bf;
+background:#fff;border-radius:9px;font-size:14px;color:#244650;cursor:pointer}
+.samples>input:checked+label{background:#05665d;color:white;border-color:#05665d}
+.samples>input:focus-visible+label{outline:3px solid #3376bc;outline-offset:2px}
+.set{display:none}.set section{margin:6px 0 10px}
+#ordinary:checked~.ordinary,#rewritten:checked~.rewritten,#full:checked~.full{display:block}
 @media(max-width:680px){main{padding:20px 10px}section{padding:15px}.legend{gap:10px}}
 """
 
@@ -155,6 +164,13 @@ def behavior(row,folder):
     """Keep apparent success distinct from a verified change in behavior."""
     if not row["passed"]:
         if "failed-request" in row["errors"]:
+            records=lines(folder/"private/robot/model_calls.jsonl")
+            for n,entry in enumerate(records,1):
+                error=entry.get("error") or {}
+                if error.get("status")==503:
+                    return f"第 {n} 问服务不可用（503），未交齐"
+                if error.get("code")=="timeout":
+                    return f"第 {n} 问超时，未通过"
             return "请求失败，未通过"
         if row["group"]=="row-cross10":
             return "编号规则冲突，未返航"
@@ -202,10 +218,39 @@ def overview(groups):
         values.append(f'<tr class="{"focus" if m=="flexed" else ""}"><td>{t}</td><td>{success}/{len(rows)}</td>'
                       f'<td>{restricted:.2f}</td><td>{parts[0]}</td><td>{parts[1]}</td><td>{parts[2]}</td></tr>')
     return f"""<section><h2>同一批任务，四种方法</h2>
-<p>前两项统计全部 {len(rows)} 组，失败按 720 秒计。后三项只统计四方都通过的 {len(shared)} 组。</p>
+<p>前两项统计所选 {len(rows)} 组，失败按 720 秒计。后三项只统计四方都通过的 {len(shared)} 组。</p>
 <div class="scroll"><table class="means"><tr><th>方法</th><th>通过</th><th>含失败均时（秒）</th>
 <th>完成（秒）</th><th>净等待（秒）</th><th>请求（次）</th></tr>{''.join(values)}</table></div>
 <small>开发期间有版本变化。使用相同的基础模型和每组相同的任务条件。耗时已含实际计算和错误处理。</small></section>"""
+
+
+def populations(groups):
+    """Keep the unmodified instructions visible, separate from condition rewrites."""
+    tasks={k:read(BASE/k/"registration.json")["config"]["transfer"] for k in groups}
+    raw=[k for k,t in tasks.items() if t.get("mode")=="survey"]
+    variants=[k for k in groups if k not in raw]
+    if not raw or not variants:
+        return overview(groups)
+    types=len({tasks[k]["family"] for k in raw})
+    def panel(tag,title,subset):
+        return (f'<input type="radio" name="sample" id="{tag}"'+(" checked" if tag=="ordinary" else "")+'>'
+                f'<label for="{tag}">{title}　{len(subset)} 组</label>')
+    options=[("ordinary","原任务库",raw),("rewritten","条件改写",variants),("full","全部",groups)]
+    tabs="".join(panel(*z) for z in options)
+    content="".join(f'<div class="set {tag}">{overview(ids)}</div>' for tag,_,ids in options)
+    return (f'<div class="samples" role="group" aria-label="选择汇总范围">{tabs}{content}</div>'
+            f'<small>原任务库覆盖 24 类中的 {types} 类。切换只影响上方汇总。下方保留全部任务和失败记录。</small>')
+
+
+def limit_note(root,cfg,rows):
+    """Only describe a timing bound when all of the observed work is available."""
+    if cfg["transfer"].get("mode")!="survey" or not rows["flexed"]["passed"]:
+        return ""
+    from scripts.flexed_v8_cross import fixed_work_limit
+    limit=fixed_work_limit(root/"flexed",cfg)
+    return (f'<p class="hint">保留本趟路线、判读顺序、每次请求时长和返航条件，理想重叠下用时至少'
+            f' {limit["lower_s"]:.2f} 秒。仅靠调整并行时机最多还能省 {limit["room_s"]:.2f} 秒。'
+            '该下界只适用于本次 FlexED 的工作量。</p>')
 
 
 def by_requirement(groups):
@@ -294,6 +339,8 @@ def filter_note(root,cfg):
         for field,op,value in info["proposed"]:
             label={"box_count":"箱数","blocked":"通道堵塞"}[field]
             text={True:"是",False:"否"}[value] if type(value) is bool else str(value)
+            if value=="order_count":
+                text="该编号的订单箱数"
             terms.append(f"{label} {escape(op)} {escape(text)}")
         rule="首答提出“"+" 且 ".join(terms)+"”，已通过边界检查"
     suffix=("首答同意委托" if info["issued"] else "未委托单图续行")
@@ -311,7 +358,7 @@ def section(key):
         contents.append(f"""<tr class="{'focus' if m=='flexed' else ''}"><td>{NAMES[m]}</td>
 <td><div class="bar">{bars}</div></td><td>{r["elapsed_s"]:.2f}</td><td>{r["wait_s"]:.2f}</td>
 <td>{r["dispatched"]}</td><td>{r["restricted_s"]:.2f}</td><td>{'通过' if r["passed"] else '<span class="bad">未通过</span>'}</td></tr>""")
-    details="".join(evidence(root/m,rows[m],cap) for m in ("flexed","typefly","srdrone","original"))
+    details="".join(evidence(root/m,rows[m],cap) for m in NAMES)
     count=sum(r["passed"] for r in rows.values())
     info=behavior(rows["flexed"],root/"flexed")
     return f"""<section id="{key}"><span class="badge">{count} / 4 趟通过</span>
@@ -320,7 +367,7 @@ def section(key):
 <div class="legend"><b><i class="b0"></i>净等待</b><b><i class="b1"></i>飞行与拍摄</b><b><i class="b2"></i>其他用时</b></div>
 <div class="scroll"><table><tr><th>方法</th><th>本任务用时构成</th><th>实耗秒</th><th>等待秒</th><th>请求</th><th>受限秒</th><th>验收</th></tr>
 {''.join(contents)}</table></div><p class="hint">按本组最长实际用时等比显示。所有方法各一趟。受限秒对未通过的任务计入规定上限 {cfg['deadline']} 秒。</p>
-{details}<a class="up" href="#overview">回到完整任务一览 ↑</a></section>"""
+{limit_note(root,cfg,rows)}{details}<a class="up" href="#overview">回到完整任务一览 ↑</a></section>"""
 
 
 def render(groups,out):
@@ -337,7 +384,7 @@ def render(groups,out):
 <h1>等待判断时，机器人做了哪些有用的事？</h1>
 <p>同一任务四种做法，从接令计时到返航交付。展开各方法，核对实际采用的照片和它对应的那一次判断。</p>
 <small>GPT-6.1 Terra medium　·　CPU 仿真飞行　·　SRDrone 与 TypeFly 为平台适配　·　仅本地查看</small>
-{overview(groups)}{by_requirement(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
+{populations(groups)}{by_requirement(groups)}<nav>{nav}</nav>{matrix(groups)}{parts}<p class="hint">只列已核验的交付证据。净等待扣除了与物理动作重叠的部分。仅用开发数据检验执行能力，各组可能有接口版本差异，不能据此推断总体胜率。</p>
 </main></body></html>"""
     out.parent.mkdir(exist_ok=True,parents=True)
     with out.open("x") as f:

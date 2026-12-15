@@ -6,6 +6,8 @@ deadline timeout. Multiple incidents need an explicit digest of all seals,
 with successful intervening requests. Never retry a failed or partial arm.
 A sealed, status-less connection loss additionally needs separate review,
 an exact ledger, and a positive connectivity check before the next worker.
+A single terminal HTTP 503 has a separate review, receipt and link check.
+It can only release the next unused position. No failed work is retried.
 A local per-arm cap can only close an arm with exactly the registered
 number of completed replies. No limit or result may change on continuation.
 """
@@ -179,6 +181,30 @@ def terminal_disconnect(outcome,records,send_count,timeout):
         return False
 
 
+def terminal_unavailable(outcome,records,send_count,timeout):
+    """One confirmed final HTTP 503, preceded by clean completed responses."""
+    from math import isfinite
+    if (len(records)<2 or len(records)!=send_count or outcome.get("external")
+            or any(r.get("error") or not r.get("output") for r in records[:-1])):
+        return False
+    last=records[-1]
+    expected=dict(type="TransportError",code="http_error",status=503)
+    info=outcome.get("error")
+    if (last.get("output") is not None or last.get("error")!=expected
+            or not isinstance(info,dict) or set(info)-{"trace"}!=set(expected)
+            or any(info[k]!=v for k,v in expected.items())):
+        return False
+    previous=0.
+    for row in records:
+        t,b,limit=(row.get(k) for k in ("dispatched_monotonic_seconds","return_monotonic_seconds",
+                                        "effective_timeout_seconds"))
+        if (any(type(v) not in (int,float) or not isfinite(v) for v in (t,b,limit,timeout))
+                or not previous<=t<b or not 0<b-t<=limit<=timeout):
+            return False
+        previous=b
+    return True
+
+
 def verify_link():
     """Anonymous reachability only. The worker separately checks the original plan."""
     from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -224,7 +250,7 @@ def check_before_start(positions,used):
     return None
 
 
-def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
+def reconcile(path,issue=False,review=None,reviewed_disconnect=False,reviewed_unavailable=False):
     from experiments.task_attack.runtime import write_json
     from scripts.flexed_v8_row import BASE,registration,seal,check
     check()
@@ -239,6 +265,7 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
     recovered=[]
     replanned=[]
     disconnects=[]
+    unavailable=[]
     exhausted=[]
     positions=[]
     seals=[]
@@ -283,6 +310,9 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                     recovered.append(name)
                 elif "network_error" in g["failures"] and terminal_disconnect(outcome,calls,g["sends"],cfg["per_request"]):
                     disconnects.append(name)
+                elif ("http_error" in g["failures"] and "failed-request" in g["failures"]
+                      and terminal_unavailable(outcome,calls,g["sends"],cfg["per_request"])):
+                    unavailable.append(name)
                 else:
                     raise RuntimeError("No continuation after unresolved external or accounting error")
                 positions.append(used)
@@ -290,7 +320,8 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
             write_json(directory/"summary.json",dict(used=sum(r["sends"] for r in rows),cap=cfg["max_sends"],
                        planned=len(cfg["order"]),sealed=len(rows),rows=rows,
                        prior_timeouts_retained=recovered,prior_disconnects_retained=disconnects,
-                       prior_local_limits_retained=exhausted,failed_with_later_replan=replanned))
+                       prior_local_limits_retained=exhausted,failed_with_later_replan=replanned,
+                       terminal_503_retained=unavailable))
         if issue and new:
             summarize()
         key=review_key(digest(manifest),seals,new)
@@ -301,7 +332,9 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
             print("local per-arm caps retained",exhausted,flush=True)
         if replanned:
             print("strict failure with a later completed replan",replanned,flush=True)
-        if new and (len(positions)>1 or disconnects or exhausted or replanned):
+        if unavailable:
+            print("terminal HTTP 503 retained",unavailable,flush=True)
+        if new and (len(positions)>1 or disconnects or unavailable or exhausted or replanned):
             print("previous dispatch positions",positions,"review key",key,flush=True)
         if not issue or not new:
             return
@@ -313,11 +346,18 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False):
                 raise RuntimeError("Independent terminal connection loss requires explicit prefix review")
         elif reviewed_disconnect:
             raise ValueError("Unexpected connection review")
+        if unavailable:
+            if (not reviewed_unavailable or review!=key or len(unavailable)!=1 or disconnects
+                    or cfg["study"]!="development" or len(positions)>2):
+                raise RuntimeError("One isolated HTTP 503 needs its own exact receipt review")
+        elif reviewed_unavailable:
+            raise ValueError("Unexpected HTTP 503 review")
         health=check_before_start(positions,used)
         ep=directory/new
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(manifest),parent=os.getpid(),
-              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects+exhausted+replanned,reviewed_prefix=key,link_check=health))
+              supervisor=digest(Path(__file__)),previous_failed_arms=recovered+disconnects+exhausted+replanned+unavailable,
+              reviewed_prefix=key,reviewed_503=unavailable,link_check=health))
         with (ep/"worker.log").open("x") as stream:
             result=subprocess.run([sys.executable,"-m","scripts.flexed_v8_row","worker",cfg["id"][4:],
                 "--config",str(path),"--method",new],env={**os.environ,"FLEXED_V8_PARENT":str(os.getpid())},
@@ -337,5 +377,6 @@ if __name__=="__main__":
     ap.add_argument("--next-only",action="store_true")
     ap.add_argument("--reviewed-prefix",help="Exact previous seals and next arm printed by read-only reconciliation")
     ap.add_argument("--reviewed-disconnect",action="store_true",help="One settled status-less failure only, also requires the current digest")
+    ap.add_argument("--reviewed-unavailable",action="store_true",help="One isolated final HTTP 503 with the current digest")
     args=ap.parse_args()
-    reconcile(args.config,args.next_only,args.reviewed_prefix,args.reviewed_disconnect)
+    reconcile(args.config,args.next_only,args.reviewed_prefix,args.reviewed_disconnect,args.reviewed_unavailable)

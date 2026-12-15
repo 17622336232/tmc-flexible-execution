@@ -7,12 +7,20 @@ def reference(cfg,devices):
     t=cfg["transfer"]
     family=t["family"]
     expected={"locate_order":("one",("box_count","order_count")),"blocked_exit":("all",("blocked",)),
+              "shortage":("all",("box_count","order_count")),"overstock":("all",("box_count","order_count")),
               "large_inventory":("all",("box_count",)),"clear_exit":("all",("blocked",))}
     names=sorted(d["identity"] for d in devices)
     counts=t.get("provided_counts",{})
     if (names!=t["public_names"] or len(set(names))!=4 or len(names)!=4
             or SCENES[family]!=t["scene"] or (t["scope"],tuple(t["properties"]))!=expected[family]):
         raise ValueError("Changed sensor or coverage")
+    if family in ("shortage","overstock"):
+        # Fixed public orders are reconstructed independently of the robot and
+        # of the simulator's unobserved defaults. Check the entire user text.
+        declared={"row-cross18":(2,4,1,3),"row-cross19":(4,3,2,1)}
+        if counts or not t.get("first_turn_filter"):
+            raise ValueError("Quantities must originate in the user order")
+        counts=dict(zip(names,declared[cfg["id"]]))
     families=[k for k in SCENES if not k.endswith("_labels")]
     # Orders come from the user's text. No placement-dependent generation.
     text,spec,_=make_task(family,[dict(identity=n,temperature=0,order_count=counts.get(n,0)) for n in names],
@@ -26,7 +34,7 @@ def reference(cfg,devices):
             from experiments.task_attack.evaluate import _selected
             if "blocked" in spec["required"] and d["blocked"] is not bool(d["approach_obstructions"]):
                 raise ValueError("Inconsistent obstruction")
-            measured={k:d[k] for k in spec["required"]}
+            measured={k:counts[d["identity"]] if k=="order_count" else d[k] for k in spec["required"]}
             value=dict(measured,asset_id=d["identity"],selected=_selected(measured,d["identity"],spec))
         elif d["identity"]==spec["target"]:
             value=dict(asset_id=d["identity"],box_count=d["box_count"],order_count=counts[d["identity"]],selected=True)
@@ -59,8 +67,8 @@ def item(r,sites,family,*,linked):
         need.add("box_count")
         if type(v.get("box_count")) is not int or v["box_count"]<0:
             return None
-    elif family=="locate_order":
-        if v["selected"]:
+    elif family in ("locate_order","shortage","overstock"):
+        if family!="locate_order" or v["selected"]:
             need.update(("box_count","order_count"))
             if any(type(v.get(k)) is not int or v[k]<0 for k in ("box_count","order_count")):
                 return None

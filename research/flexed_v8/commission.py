@@ -95,6 +95,28 @@ facts 只含 reading 对象。reading 内写 asset_id（实物 ASSET ID 全称�
                 else Survey.paper_prompt(self,prompt,type_row))
 
 
+def user_counts(instruction,names):
+    """Parse only the public ID/quantity table used by the task generator.
+
+    The order of entries is irrelevant. No operator, selected object,
+    placement or measured value comes from this input convention.
+    """
+    header,sep,table=instruction.partition("订单：")
+    if not sep or not header or any(_identity(k,header) for k in names):
+        raise ValueError("Ambiguous inventory")
+    out={}
+    for row in table.split("；"):
+        name,marker,quantity=row.partition("需要")
+        n=quantity[:-1]
+        if (name not in names or name in out or not marker or not quantity.endswith("箱")
+                or not n or not n.isascii() or not n.isdecimal() or len(n)>9 or str(int(n))!=n):
+            raise ValueError("Unbound or repeated quantity")
+        out[name]=int(n)
+    if set(out)!=set(names):
+        raise ValueError("Missing inventory reference")
+    return out
+
+
 @dataclass(frozen=True)
 class FilterSurvey(Camera):
     """An ordinary inventory. No field test or route in the capability card."""
@@ -107,14 +129,23 @@ class FilterSurvey(Camera):
         if (t.get("scope")!="all" or t.get("first_turn_filter") is not True
                 or t.get("reference")!="from_photo" or not t.get("subject")
                 or type(names) is not list or not names or any(not _identity(k,k) for k in names)
-                or sorted(set(names))!=names or any(_identity(k,instruction) for k in names)
+                or sorted(set(names))!=names or not isinstance(instruction,str)
                 or not isinstance(props,list) or not props or len(set(props))!=len(props)
-                or not set(props)<={"blocked","box_count"} or "report_if_true" in t or "provided_counts" in t):
+                or not set(props)<={"blocked","box_count","order_count"} or "report_if_true" in t or "provided_counts" in t):
             raise ValueError("Expected public measurements only")
-        return cls(tuple(props),None,t["subject"],tuple(names),None,True,instruction=instruction)
+        orders={}
+        if "order_count" in props:
+            if "box_count" not in props:
+                raise ValueError("An order is not a physical measurement")
+            orders=user_counts(instruction,names)
+        elif any(_identity(k,instruction) for k in names):
+            raise ValueError("Unexpected order or target")
+        terms=Goal.parse(dict(target=None,fields=props,tests=[],rank=None,orders=orders),instruction)
+        return cls(tuple(props),None,t["subject"],tuple(names),None,True,terms.orders,instruction=instruction)
 
     def query(self):
-        desc={"blocked":"正中通道是否受阻，布尔值","box_count":"实物箱数，非负整数"}
+        desc={"blocked":"正中通道是否受阻，布尔值","box_count":"实物箱数，非负整数",
+              "order_count":"按实物编号在用户订单中核对的箱数，非负整数，不可按工位顺序推断"}
         columns="、".join(k+"（"+desc[k]+"）" for k in self.properties)
         return f"""仅按对应 Sn 的本次实拍判断。{self.subject}
 每处一条 records。object_id 写实物编号，evidence_image_id 引用该处所附图号。
@@ -124,7 +155,9 @@ facts 仅含 reading 对象，其内写 asset_id（完整实物编号）、{colu
     def bind_tests(self,tests):
         if not tests:
             raise ValueError("No first-turn selection rule")
-        goal=Goal.parse(dict(target=None,fields=list(self.properties),tests=tests,rank=None,orders={}),self.instruction)
+        goal=Goal.parse(dict(target=None,fields=list(self.properties),tests=tests,rank=None,orders=dict(self.orders)),self.instruction)
+        if self.orders and any(k!="box_count" or rhs!="order_count" for k,op,rhs in goal.tests):
+            raise ValueError("Cannot substitute one fixed number for the per-object reference")
         # Bind numeric constants to a whole literal. Do not infer polarity,
         # operators, threshold or a solution from the task identifier.
         import re
@@ -144,6 +177,9 @@ def agrees(goal,response,image):
             or type(r.get("selected")) is not bool or any(not valid(k,r.get(k)) for k in goal.sensed)):
         return False
     name=r["asset_id"]
+    if goal.orders and (not valid("order_count",r.get("order_count"))
+                        or dict(goal.orders).get(name)!=r["order_count"]):
+        return False
     progress=goal.progress([name],[(name,k,r[k],image) for k in goal.sensed])
     # Only the local claim is checked. This can never establish coverage.
     return not progress.pending and not progress.conflicts and r["selected"] is (name in progress.selected)
@@ -156,6 +192,8 @@ def offer(prompt,sensor):
     if isinstance(sensor,FilterSurvey):
         note="""
 若选择 follow，请在 work 另附 tests，即你从用户任务中读出的入选条件数组。每个条件是 [实测字段名,运算符,原文要求的数值或布尔值]，运算符仅限 = != < <= > >=，多个条件须同时满足。不要预填现场答案。若无法表达则取消单图委托。"""
+        if sensor.orders:
+            note+="比较每个实物与它自己的订单时，条件第三项用字符串 order_count，不要填写某处数量。"
     return prompt.replace("正好包含下列五项","包含下列六项")+f"""
 第六项 on_read 须由你决定。默认选择 cancel，按普通 GPT 回答并自行决定下一步。
 若可将单图判断委托给同一模型，并且你决定按如下条件继续，则写 on_read 为 follow。
@@ -271,6 +309,29 @@ def follow(robot,plan,response):
     robot.log("commissioned-action",via="explicit-first-reply",site=k,image=plan["image"],goal=goal,
               ignored_proposal=bool(set(response)-{"records"}))
     return dict(records=records,action=dict(type="move",goal=goal))
+
+def evidence_reply(robot,reply,at):
+    """An exact echo of the remaining authorized roster is not a new plan.
+
+    Discard only that redundant list on a read-only turn. Keep the recorded
+    raw reply, require all previous sites in the ledger, and never use an
+    echo as evidence, permission, a stop rule, or an instruction to move.
+    """
+    if not isinstance(reply,dict) or set(reply)!={"records","pending"}:
+        return reply
+    book=robot.ledger
+    order=robot.camera_order
+    if (not order or order!=robot.intent.order or order!=book.offer or at not in order
+            or not robot.intent.on_finish or book.conflict or book.violations
+            or not isinstance(book.schema,Camera) or book.schema.single_target
+            or set(order)!=set(book.sites) or len(order)!=len(book.sites)
+            or not isinstance(reply["pending"],list)):
+        return reply
+    i=order.index(at)
+    if set(book.rows)!=set(order[:i]) or reply["pending"]!=list(order[i+1:]):
+        return reply
+    return dict(records=reply["records"])
+
 
 def reader_shape(response,image):
     """A camera response can supply evidence only, never a movement.
