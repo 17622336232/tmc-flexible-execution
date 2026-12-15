@@ -23,6 +23,8 @@
 python3 -m scripts.flexed_v8_mobile_analysis --public-check docs/FLEXED_V8_ROW_METRICS.csv
 ```
 
+[五台中间合问的时间边界和反例](FLEXED_V8_FIVE_BOUNDS.md)解释为什么多飞一步、少问一次都可能不省时间，以及为什么事前决策仍需保留中间合问候选。
+
 ## 整排六台开发验证更新到第 20 组
 
 五台和四台单列。请参看[五台第 23 组实耗、先前失败及对照](FLEXED_V8_ROW23.md)和[全部普通开发逐趟表](FLEXED_V8_ROW_METRICS.csv)。
