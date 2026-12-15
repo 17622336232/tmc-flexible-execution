@@ -201,19 +201,23 @@ def fixture(cfg):
     if "transfer" in cfg or re.fullmatch(r"row-cross[0-9]{2}",cfg["id"]):
         from research.flexed_v8.inspection import Inspection
         t=cfg["transfer"]
-        if "read_clock_sha256" in cfg or cfg["id"] in ("row-cross14","row-cross15"):
+        if "read_clock_sha256" in cfg or cfg["id"] in ("row-cross14","row-cross15","row-cross16","row-cross17"):
             from scripts.flexed_v8_commission_history import EXPORT
             profile={"row-cross14":("campus","blocked_exit","CP-","all",("blocked",),()),
-                     "row-cross15":("warehouse","locate_order","BAY-","one",("box_count","order_count"),(1,4,2,3))}
+                     "row-cross15":("warehouse","locate_order","BAY-","one",("box_count","order_count"),(1,4,2,3)),
+                     "row-cross16":("warehouse","large_inventory","BAY-","all",("box_count",),()),
+                     "row-cross17":("campus","clear_exit","CP-","all",("blocked",),())}
+            first=cfg["id"] in ("row-cross16","row-cross17")
+            field="first_turn_filter" if first else ("provided_counts" if t.get("scope")=="one" else "report_if_true")
             scene,family,prefix,scope,fields,counts=profile[cfg["id"]]
             sensor=public_controls(cfg)["inspection"]
             names=tuple(prefix+"%02d"%n for n in range(1,5))
             if (t.get("mode")!="survey" or t["scene"]!=scene or t["family"]!=family or t["scope"]!=scope
                     or t.get("explicit_choice") is not True or cfg["count"]!=4 or x is not None
                     or sensor.registry!=names or fields!=sensor.properties or sensor.orders!=tuple(zip(names,counts))
-                    or sensor.report_if_true!=("blocked" if scope=="all" else None)
+                    or sensor.report_if_true!=("blocked" if scope=="all" and not first else None)
                     or set(t)!={"mode","scene","family","scope","properties","subject","public_names",
-                                "explicit_choice","reference"}|({"provided_counts"} if counts else {"report_if_true"})
+                                "explicit_choice","reference",field}
                     or "decision_clock_sha256" not in cfg or "whole_clock_sha256" in cfg
                     or cfg["read_clock_sha256"]!=EXPORT or cfg["study"]!="development"
                     or sorted(cfg["order"])!=["flexed","original","srdrone","typefly"]):
@@ -283,9 +287,10 @@ def public_controls(cfg):
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
         if "read_clock_sha256" in cfg:
-            from research.flexed_v8.commission import Camera
+            from research.flexed_v8.commission import Camera,FilterSurvey
+            kind=FilterSurvey if cfg["transfer"].get("first_turn_filter") is True else Camera
             return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
-                        inspection=Camera.from_task(cfg["transfer"],cfg["instruction"]),
+                        inspection=kind.from_task(cfg["transfer"],cfg["instruction"]),
                         explicit_choice=True,read_access=True)
         if cfg["transfer"].get("scope")=="one":
             from research.flexed_v8.target_scope import TargetSurvey

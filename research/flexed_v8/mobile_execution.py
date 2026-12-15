@@ -40,6 +40,7 @@ class RowRobot:
         self.inspection=settings.get("inspection")
         self.choice_mode=False
         self.camera_order=()
+        self.read_filter=None
         self.read_access=False
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
@@ -172,8 +173,10 @@ class RowRobot:
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             accept=now<self._end and self.fresh()
             if reader:
-                from .commission import reader_shape
+                from .commission import reader_shape,agrees,FilterSurvey
                 accept=accept and reader_shape(result,data["current_image_id"])
+                if accept and isinstance(self.inspection,FilterSurvey):
+                    accept=self.read_filter is not None and agrees(self.read_filter,result,data["current_image_id"])
             observation=dict(records=result["records"]) if reader and accept else result
             added=self.ledger.accept(observation,shown,now) if accept else []
             if self.update_work and now<self._end and self.fresh():

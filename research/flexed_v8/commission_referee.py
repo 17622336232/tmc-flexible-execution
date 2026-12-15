@@ -6,7 +6,8 @@ def reference(cfg,devices):
     from experiments.task_attack.tasks import SCENES,make_task
     t=cfg["transfer"]
     family=t["family"]
-    expected={"locate_order":("one",("box_count","order_count")),"blocked_exit":("all",("blocked",))}
+    expected={"locate_order":("one",("box_count","order_count")),"blocked_exit":("all",("blocked",)),
+              "large_inventory":("all",("box_count",)),"clear_exit":("all",("blocked",))}
     names=sorted(d["identity"] for d in devices)
     counts=t.get("provided_counts",{})
     if (names!=t["public_names"] or len(set(names))!=4 or len(names)!=4
@@ -21,10 +22,12 @@ def reference(cfg,devices):
         raise ValueError("Different user request")
     required={}
     for i,d in enumerate(devices,1):
-        if family=="blocked_exit":
-            if d["blocked"] is not bool(d["approach_obstructions"]):
+        if t["scope"]=="all":
+            from experiments.task_attack.evaluate import _selected
+            if "blocked" in spec["required"] and d["blocked"] is not bool(d["approach_obstructions"]):
                 raise ValueError("Inconsistent obstruction")
-            value=dict(asset_id=d["identity"],blocked=d["blocked"],selected=d["blocked"])
+            measured={k:d[k] for k in spec["required"]}
+            value=dict(measured,asset_id=d["identity"],selected=_selected(measured,d["identity"],spec))
         elif d["identity"]==spec["target"]:
             value=dict(asset_id=d["identity"],box_count=d["box_count"],order_count=counts[d["identity"]],selected=True)
         else:
@@ -48,9 +51,13 @@ def item(r,sites,family,*,linked):
             or r["object_id"] not in (frame["key"],v["asset_id"])):
         return None
     need={"asset_id","selected"}
-    if family=="blocked_exit":
+    if family in ("blocked_exit","clear_exit"):
         need.add("blocked")
-        if type(v.get("blocked")) is not bool or v["blocked"] is not v["selected"]:
+        if type(v.get("blocked")) is not bool or (family=="blocked_exit" and v["blocked"] is not v["selected"]):
+            return None
+    elif family=="large_inventory":
+        need.add("box_count")
+        if type(v.get("box_count")) is not int or v["box_count"]<0:
             return None
     elif family=="locate_order":
         if v["selected"]:

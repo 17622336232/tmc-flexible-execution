@@ -12,7 +12,7 @@ from research.flexed_v8 import mobile_execution as control
 from research.flexed_v8.commission_referee import reference,item
 from research.flexed_v8.inspection import stations
 from research.flexed_v8.mobile import Costs,State,Ledger
-from research.flexed_v8.commission import update,reader_shape
+from research.flexed_v8.commission import update,reader_shape,FilterSurvey,agrees
 from research.flexed_v8.decision_clocks import adjust
 from research.flexed_v8.survey_completion import whole
 from research.flexed_v8.intent import Intention
@@ -24,6 +24,7 @@ from test_flexed_v8_mobile import MAP,PYTHON,REFERENCE
 from test_flexed_v8_target import Search,clocks,setup
 
 CASES=[read("config/flexed_v8_cross_%d.json"%i) for i in (14,15)]
+FILTERS=[read("config/flexed_v8_cross_%d.json"%i) for i in (16,17)]
 
 
 def measured():
@@ -39,7 +40,8 @@ class CameraActor(Search):
         devices=setup(cfg,hit) if sensor.single_target else [
             dict(identity=n,blocked=i%2==0,approach_obstructions=["box"] if i%2==0 else [])
             for i,n in enumerate(reversed(sensor.registry))]
-        for d in devices:
+        for i,d in enumerate(devices):
+            d["box_count"]=i+1
             d["order_count"]=999  # Must not replace the public user order.
         super().__init__(method,cfg,devices,False,True)
         self.mode=mode
@@ -52,6 +54,11 @@ class CameraActor(Search):
                 assert "on_read" in prompt
                 result=super().request(prompt,data,images)
                 result["work"].update(on_read=self.mode,on_survey="cancel")
+                if isinstance(self.schema,FilterSurvey):
+                    assert "tests" in prompt
+                    if self.damage!="missing-tests":
+                        result["work"]["tests"]=[["blocked","=",False] if "blocked" in self.schema.properties
+                                                  else ["box_count",">",2]]
                 return result
             assert "on_read" not in prompt
             if self.schema.single_target or self.method=="original":
@@ -99,6 +106,11 @@ class CameraActor(Search):
                 v=dict(asset_id=name,selected=name==self.schema.target)
                 if v["selected"]:
                     v.update(box_count=d["box_count"],order_count=dict(self.schema.orders)[name])
+            elif isinstance(self.schema,FilterSurvey):
+                if "blocked" in self.schema.properties:
+                    v=dict(asset_id=name,selected=not d["blocked"],blocked=d["blocked"])
+                else:
+                    v=dict(asset_id=name,selected=d["box_count"]>2,box_count=d["box_count"])
             else:
                 v=dict(asset_id=name,selected=d["blocked"],blocked=d["blocked"])
             rows.append(dict(field(self.schema,k,v,t["image_id"]),object_id=name))
@@ -216,6 +228,11 @@ class Commission(TestCase):
             a=simulate(True,[4.]*4)
             b=simulate(True,[4.,4.,4.,20.])
             self.assertEqual(a["events"],b["events"])
+            same=measured()
+            same["single_control"]=deepcopy(same["commissioned"])
+            for move in (True,False):
+                self.assertEqual(simulate(move,[4.]*4),
+                    controlled_clocks(cfg,poses,SITES,same,7.,legs,12.,[4.]*4,move=move,reader=False))
             if cfg is CASES[1]:
                 first=simulate(True,[12.]*4,legs[:1])
                 self.assertEqual(a["events"][:1],first["events"])
@@ -285,22 +302,69 @@ class Commission(TestCase):
                     self.assertEqual([e["previous"] for e in log if e["event"]=="read-control-recheck"],["S1"])
                 self.assertEqual(route[-1],"H")
 
+    def test_live_filter_is_only_an_extra_guard(self):
+        for cfg in FILTERS:
+            self.assertIsNone(fixture(cfg))
+            sensor=public_controls(cfg)["inspection"]
+            self.assertIsNone(sensor.report_if_true)
+            self.assertIsInstance(sensor,FilterSurvey)
+            for tests in ([], [["wrong","=",True]],[["box_count",">",20]], [["blocked","=",0]]):
+                with self.assertRaises(ValueError):
+                    sensor.bind_tests(tests)
+            roles,_,log=exercise(cfg,"flexed")
+            self.assertEqual(roles,["read"]*4)
+            self.assertEqual(len([e for e in log if e["event"]=="commissioned-action"]),4)
+            roles,_,log=exercise(cfg,"flexed",damage="missing-tests")
+            self.assertEqual(roles,["ordinary"]*4)
+            roles,_,log=exercise(cfg,"flexed",damage="S1")
+            self.assertEqual(roles[0],"read")
+            self.assertTrue(set(roles[1:])=={"ordinary"})
+            self.assertTrue(any(e["event"]=="read-control-returned" for e in log))
+
+    def test_only_the_record_accepted_at_the_receipt_is_reused(self):
+        from scripts.flexed_v8_cross import accepted_rows
+        s=public_controls(FILTERS[0])["inspection"]
+        name=s.registry[0]
+        book=Ledger(SITES,"v",schema=s)
+        meta={"pic":dict(epoch="v",key="S1",received=2.,camera_begin=1.,sha256="abc")}
+        invalid=field(s,"S1",dict(asset_id=name,box_count=2),"pic")
+        valid=field(s,"S1",dict(asset_id=name,box_count=3,selected=True),"pic")
+        retained=accepted_rows(book,dict(records=[invalid,valid]),meta,3.,["S1"])
+        self.assertEqual(retained,[valid])
+        with self.assertRaises(ValueError):
+            accepted_rows(book,dict(records=[invalid]),meta,3.,["S1"])
+
+    def test_filter_is_derived_from_the_answer_only(self):
+        for cfg,a,b,u in zip(FILTERS,([">",2],["=",False]),([">=",2],["=",True]),(2,False)):
+            s=public_controls(cfg)["inspection"]
+            k=s.properties[0]
+            first=s.bind_tests([[k,*a]])
+            changed=s.bind_tests([[k,*b]])
+            name=s.registry[0]
+            def holds(g,v):
+                tip=field(s,"S1",v,"p")
+                return agrees(g,dict(records=[tip]),"p")
+            for value in (False,True):
+                v={k:u,"asset_id":name,"selected":value}
+                self.assertNotEqual(holds(first,v),holds(changed,v))
+                self.assertFalse(holds(first,dict(asset_id=name,selected=value)))
+
     def test_public_scope_for_other_controllers(self):
         from experiments.flexible_execution.adapters.original_controller import upstream
         try:
             upstream()
         except FileNotFoundError:
             self.skipTest("Pinned original absent")
-        for cfg in CASES:
+        for cfg in CASES+FILTERS:
             roles,_,_=exercise(cfg,"original")
             self.assertEqual(roles,["ordinary"]*(2 if cfg is CASES[1] else 4))
 
     @skipUnless((REFERENCE/"minispec").exists() and PYTHON.exists(),"Pinned TypeFly absent")
     def test_typefly(self):
-        for cfg,n in zip(CASES,(4,2)):
+        for cfg,n in zip(CASES+FILTERS,(4,2,4,4)):
             self.assertEqual(exercise(cfg,"typefly")[0],["read"]*n)
 
     @skipUnless((REFERENCE/"SRDrone").exists(),"Pinned SRDrone absent")
     def test_srdrone(self):
-        for cfg,n in zip(CASES,(4,2)):
+        for cfg,n in zip(CASES+FILTERS,(4,2,4,4)):
             self.assertEqual(exercise(cfg,"srdrone")[0],["read"]*n)

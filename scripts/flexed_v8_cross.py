@@ -397,7 +397,7 @@ def commissioned_prefix(group):
     The simulated ledger is private to this replay. No new dispatch or flight.
     """
     from types import SimpleNamespace
-    from research.flexed_v8.commission import update,reader_shape,follow
+    from research.flexed_v8.commission import update,reader_shape,follow,FilterSurvey,agrees
     from research.flexed_v8.intent import Intention
     from research.flexed_v8.mobile import resolve_station
     from scripts.flexed_v8_row import public_controls
@@ -446,10 +446,13 @@ def commissioned_prefix(group):
                     or digest(folder/(pic+".jpg"))!=meta["sha256"]
                     or meta["received"]>call["dispatched_monotonic_seconds"]):
                 raise ValueError("Missing or changed camera input")
-            if policy=="registered":
+            filtered=isinstance(book.schema,FilterSurvey)
+            if policy=="registered" and not filtered:
                 eligible=set(answer)=={"records"}
             else:
                 eligible=reader_shape(answer,pic)
+                if filtered:
+                    eligible=eligible and robot.read_filter is not None and agrees(robot.read_filter,answer,pic)
             added=book.accept(answer,{pic:meta},call["return_monotonic_seconds"]) if eligible else []
             plan=dict(at=goal,order=robot.intent.order,image=pic,epoch=robot.epoch)
             reply=follow(robot,plan,answer if eligible else {})
@@ -499,8 +502,11 @@ def controlled_clocks(cfg,goals,order,history,first,legs,home,services,*,move,re
     from research.flexed_v8.mobile import State,Costs,select
     policy=cfg["policy"]
     named=cfg["transfer"]["scope"]=="one"
-    opt=dict(policy,single_target=named,single_pass_camera=True,unknown_position=True,commissioned=reader)
-    prices=Costs(goals,dict(history,leg_span=policy["leg_span"]))
+    # Both calibration roles have one image and identical empty memory.
+    # Change only the observed service profile, never the attachment count.
+    opt=dict(policy,single_target=named,single_pass_camera=True,unknown_position=True,commissioned=True)
+    stock=history["commissioned" if reader else "single_control"]
+    prices=Costs(goals,dict(history,leg_span=policy["leg_span"],commissioned=stock))
     if (len(order)!=4 or len(set(order))!=4 or not 0<len(legs)<=len(order)
             or len(services)!=4 or any(not 0<v<cfg["per_request"] for v in services)
             or (not named and len(legs)!=len(order)) or not first>0 or home<=0):
@@ -522,7 +528,7 @@ def controlled_clocks(cfg,goals,order,history,first,legs,home,services,*,move,re
         delay=0.
         if move and i+1<len(order):
             state=State(order,dict.fromkeys(order[:i],False),site,0.,cfg["deadline"]-now,
-                cfg["per_arm"]-i-2,1 if reader else min(3,i+2),cfg["motion_budget"]-flown,
+                cfg["per_arm"]-i-2,1,cfg["motion_budget"]-flown,
                 verified_finish=True,collective_tails=((),))
             result=select(state,prices,opt,can_defer=False)
             if result["why"]=="calculation-limit":
@@ -564,8 +570,12 @@ def same_route_controls(group):
     prior=read(cfg["history"])
     if digest(Path(cfg["history"]))!=reg["files"][cfg["history"]]:
         raise ValueError("Changed motion support")
-    history=dict(prior,commissioned=checked())
+    readings=checked()
     samples={r["slot"]:r["seconds"] for r in read(ROOT/"summary.json")}
+    controls=[dict(v,duration=samples[str(i)+"-control"]) for i,v in enumerate(readings,1)]
+    if any(v["block"]!="role"+str(i) for i,v in enumerate(controls,1)):
+        raise ValueError("Calibration order changed")
+    history=dict(prior,commissioned=readings,single_control=controls)
     f=ep/"private/robot"
     calls=lines(f/"model_calls.jsonl")
     order=tuple(calls[0]["output"]["work"]["sweep"])
@@ -595,10 +605,121 @@ def same_route_controls(group):
     valid=[r["grid"] for r in samples_out if all(v["supported"] for v in r["grid"].values())]
     means={k:mean(g[k]["seconds"] for g in valid) for k in valid[0]} if valid else {}
     return dict(group=group,all_assignments=len(samples_out),supported=len(valid),means=means,
+                attachment_count=1,calibration_reused=True,
                 sensitivity=samples_out,measured_positions=len(sequence),observed_return_s=home,
                 first_to_plan_s=first,legs=legs,
                 scope="Conditional costs with perfect readings and granted final return. Not live flight time. "
                       "Uses historical role pairs, not observations from the hypothetical alternative.")
+
+
+def accepted_rows(book,answer,shown,received,receipt):
+    """Read exactly what the original evidence schema stored at this receipt."""
+    entered=book.accept(answer,shown,received)
+    if entered!=receipt:
+        raise ValueError("Cannot reproduce the original receipt")
+    return [book.rows[k] for k in dict.fromkeys(entered) if k not in book.conflict]
+
+
+def field_transfer():
+    """Project new filters on earlier real fields without borrowing any selection."""
+    from collections import Counter
+    from scripts import flexed_v8_language as corpus
+    from scripts.flexed_v8_row import public_controls
+    from research.flexed_v8.commission import agrees
+    from research.flexed_v8.requirements import valid
+    if corpus.assess(read(corpus.ROOT/"registration.json"))!=read(corpus.ROOT/"summary.json"):
+        raise ValueError("Changed language source")
+    old=[BASE/("row-cross%02d"%i) for i in (*range(1,11),12,13,14,15)]
+    rules={}
+    for slot,by in corpus.groups().items():
+        v=lines(corpus.ROOT/slot/"model_calls.jsonl")[0]
+        for prompt,answer in zip(v["input"]["tasks"],v["output"]["jobs"]):
+            if prompt["key"]!=answer["key"]:
+                raise ValueError("Out-of-order task")
+            rules[prompt["instruction"]]=answer
+    result=[]
+    for i in (16,17):
+        cfg=read("config/flexed_v8_cross_%d.json"%i)
+        sensor=public_controls(cfg)["inspection"]
+        instruction=cfg["instruction"]
+        proposal=rules[instruction]
+        field,=sensor.properties
+        if proposal["fields"]!=[field] or proposal["rank"] or proposal["target"] or proposal["orders"]:
+            raise ValueError("Different scope in historical language reply")
+        goal=sensor.bind_tests(proposal["tests"])
+        def project(name,pic,measurement):
+            def candidate(bit,observed):
+                value=dict(asset_id=name,selected=bit)
+                if observed:
+                    value[field]=measurement
+                tip=dict(object_id=name,evidence_image_id=pic,facts=dict(reading=value))
+                return agrees(goal,dict(records=[tip]),pic)
+            if any(candidate(b,False) for b in (True,False)):
+                raise ValueError("Unknown reading used as an observation")
+            keep=[b for b in (True,False) if candidate(b,True)]
+            if len(keep)!=1:
+                raise ValueError("Ambiguous local reading")
+            return keep[0]
+        accepted=[]
+        all_sites=[]
+        for f in old:
+            prior=read(f/"registration.json")["config"]
+            if prior["transfer"]["scene"]!=cfg["transfer"]["scene"]:
+                continue
+            for m in prior["order"]:
+                loc=f/m
+                p=loc/"private/robot"
+                observed=set()
+                receipts={q["call"]:q["accepted"] for q in lines(p/"scheduler.jsonl") if q["event"]=="receipt"}
+                schema=public_controls(prior)["inspection"]
+                if not getattr(schema,"survey_only",False):
+                    # Separate attribute and ID exposures are outside this projection.
+                    continue
+                epoch=lines(loc/"private/flight/flight.jsonl")[0]["epoch"]
+                book=Ledger(tuple("S%d"%(j+1) for j in range(prior["count"])),epoch,schema=schema)
+                for j,job in enumerate(lines(p/"model_calls.jsonl"),1):
+                    if not receipts.get(j):
+                        continue
+                    shown=shown_ids(job["input"])
+                    if len(shown)!=len(job["image_sha256"]) or len(set(shown))!=len(shown):
+                        raise ValueError("Unverifiable accepted observation")
+                    links={pic:read(p/(pic+".json")) for pic in shown}
+                    records=accepted_rows(book,job["output"],links,job["return_monotonic_seconds"],receipts[j])
+                    for r in records:
+                        v=r["facts"].get("reading",{})
+                        name=v.get("asset_id")
+                        pic=r.get("evidence_image_id")
+                        if name not in sensor.registry or not valid(field,v.get(field)) or pic not in shown:
+                            continue
+                        link=read(p/(pic+".json"))
+                        key=link["key"]
+                        if key not in receipts.get(j,[]) or key in observed or not key.startswith("S"):
+                            continue
+                        h=job["image_sha256"][shown.index(pic)]
+                        if (h!=digest(p/(pic+".jpg")) or h!=link["sha256"]
+                                or link["received"]>job["dispatched_monotonic_seconds"]):
+                            raise ValueError("Missing image or receipt")
+                        # Only one local property is reused, no old 'selected'
+                        # value, route, hidden predicate or mission score.
+                        val=project(name,pic,v[field])
+                        observed.add(key)
+                        accepted.append(dict(group=f.name,method=m,station=key,field_value=v[field],fingerprint=h,
+                                             selected=val,call=j))
+                if len(observed)==cfg["count"]:
+                    all_sites.append((f.name,m))
+                audit(loc,prior)
+        # Independent selection AFTER all projections. This checks agreement
+        # on the model's earlier values, not the truth of a new observation.
+        from experiments.task_attack.evaluate import _selected
+        _,_,spec=corpus.example(cfg["transfer"]["family"],0)
+        checks=[]
+        for v in ([0,1,2,3,4] if field=="box_count" else [True,False]):
+            checks.append(dict(field_value=v,selected=project(sensor.registry[0],"controlled",v)))
+        mismatch=sum(_selected({field:r["field_value"]},"unused",spec)!=r["selected"] for r in accepted+checks)
+        result.append(dict(scope=cfg["id"],field=field,rows=accepted,counts=dict(Counter(str(r["field_value"])
+                     for r in accepted)),unique_images=len({r["fingerprint"] for r in accepted}),mismatch=mismatch,
+                     complete_scopes=len(all_sites),controlled=checks,unsupported_if_no_observation=True))
+    return dict(sends=0,rows=result,scope="Actual prior fields only. No new permission, success or time claim.")
 
 
 if __name__=="__main__":
@@ -608,13 +729,20 @@ if __name__=="__main__":
     ap.add_argument("--survey-out",type=Path)
     ap.add_argument("--commission-out",type=Path)
     ap.add_argument("--fixed-route",action="store_true")
+    ap.add_argument("--field-transfer",type=Path)
     ap.add_argument("--named-prefix-out",type=Path)
     ap.add_argument("--summary",action="store_true",help="Also reconcile all-attempt and common-success cohorts")
     ap.add_argument("groups",nargs="*")
     args=ap.parse_args()
     if args.fixed_route and not args.commission_out:
         ap.error("Fixed routes require a sealed role audit")
-    if args.commission_out:
+    if args.field_transfer:
+        if args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,
+                              args.public_check,args.commission_out,args.fixed_route)):
+            ap.error("Choose only the field projection")
+        data=field_transfer()
+        write(args.field_transfer,data)
+    elif args.commission_out:
         if not args.groups or any((args.named_prefix_out,args.summary,args.survey_out,args.prefix_out,args.public_check)):
             ap.error("Provide only the named groups and the commission replay path")
         data=[(same_route_controls(k) if args.fixed_route else commissioned_prefix(k)) for k in args.groups]
