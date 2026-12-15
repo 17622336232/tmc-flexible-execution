@@ -72,6 +72,12 @@ class Intention:
              and work.get("on_pair","released_pair")=="released_pair")
 
 
+def local_grant(opt,intent):
+    """Whether the existing controller can honor this local continuation."""
+    return bool(opt.get("standing_offer") and opt.get("unique_closeup")
+                and getattr(intent,"on_record",False) is True)
+
+
 def local_action(intent,prior,at,reply,ledger,source):
     """A prior consent, no conflicting action, a grounded new positive, and no movement."""
     if (not prior.on_record or not intent.on_record or at not in prior.order or at not in intent.order

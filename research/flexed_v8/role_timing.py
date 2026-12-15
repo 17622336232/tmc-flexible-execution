@@ -32,11 +32,23 @@ def clock_source(state,costs,opt):
     n=len(state.order)
     if (not opt.get("transfer_ordered_clocks") or not opt.get("ordered_services")
             or not opt.get("symmetric_packets") or n not in (3,4,5)
-            or state.facts or state.at!=state.order[0] or state.order[0]!="S1"
+            or state.at not in state.order or state.order[0]!="S1"
             or any(k not in costs.goals for k in state.order)):
         return n
     if any(not abs(distance(costs.goals[i],costs.goals[j])-2.)<=.01
            for i,j in zip(state.order,state.order[1:])):
+        return n
+    prefix=state.order[:state.order.index(state.at)]
+    if not prefix:
+        return n if state.facts else 6
+    # No credits from a previous service. A late estimate may borrow the
+    # unresolved suffix only after checking the actual single-read history.
+    if (not opt.get("refresh_short_suffix") or len(prefix)>n-2 or state.images!=3
+            or set(state.facts)!=set(prefix) or any(type(v) is not bool for v in state.facts.values())
+            or len(costs.feedback)!=len(prefix)
+            or any(not isinstance(v,(tuple,list)) or len(v)!=2 or v[0]!=key
+                   or type(v[1]) not in (int,float) or not isfinite(v[1])
+                   or not 0<v[1]<=opt["service_bound"] for key,v in zip(prefix,costs.feedback))):
         return n
     return 6
 
@@ -72,7 +84,40 @@ def empirical_scenarios(state,h,minimum,*,source=None):
     return samples,max(r["duration"] for r in tails),len({r["group"] for r in tails})
 
 
-def timeline(widths,legs,shot,clock,terminal):
+def continuation_upper(history,enabled):
+    """Time from a grouped dispatch to a confirmed continuation.
+
+    An observed post-record delay stays attached to the service that
+    caused it. Do not charge two independent worst cases. This is an
+    adverse scenario only, never an estimate of the chance of a follow-up.
+    """
+    costs={2:0.,3:0.}
+    if not enabled:
+        return costs
+    observed=history.get("front_release_delays")
+    if not isinstance(observed,list):
+        return None
+    for row in observed:
+        if not isinstance(row,dict):
+            return None
+        width=row.get("width")
+        if (type(width) is not int or width not in costs
+            or not isinstance(row.get("group"),str) or not row["group"]
+            or type(row.get("settled")) is not bool):
+            return None
+        if not row["settled"]:
+            costs[width]=None
+            continue
+        if (any(type(row.get(k)) not in (int,float) or not isfinite(row[k]) or row[k]<=0
+                for k in ("elapsed","service","followup"))
+                or row["service"]+row["followup"]>row["elapsed"]+1.e-7):
+            return None
+        if costs[width] is not None:
+            costs[width]=max(costs[width],row["elapsed"])
+    return costs
+
+
+def timeline(widths,legs,shot,clock,terminal,*,last_pair=None):
     """Build the same calendar as frontier_batches.forecast once per plan.
 
     The body can only shoot the spare and prepare the following packet.
@@ -97,6 +142,8 @@ def timeline(widths,legs,shot,clock,terminal):
             singles.append((offset,body))
         else:
             service=terminal if k==3 and not nxt else clock[k]
+            if k==2 and not nxt and last_pair is not None:
+                service=max(service,last_pair)
             if not isfinite(service) or service<=0:
                 raise ValueError("Invalid grouped service")
             time+=max(body,service)
@@ -124,6 +171,9 @@ def adjust(state,costs,opt,values,legs,shot):
         # A new policy cannot take a shortcut on missing terminal evidence.
         return []
     samples,last,layouts=support
+    extra=continuation_upper(costs.prior,opt.get("price_record_followups"))
+    if extra is None:
+        return []
     count=len(forward(state))
     if len(legs)!=count-1:
         raise ValueError("Flight service mismatch")
@@ -147,8 +197,11 @@ def adjust(state,costs,opt,values,legs,shot):
             raise ValueError("Different pending work")
         cells=defaultdict(lambda:defaultdict(list))
         prices=[]
-        normal=timeline(widths,legs,shot,clock,last)
-        high=timeline(widths,legs,shot,clock,clock[3])
+        if extra.get(widths[-1],0.) is None:
+            continue
+        bound=max(last,extra[3] or 0.)
+        normal=timeline(widths,legs,shot,clock,bound,last_pair=extra[2])
+        high=timeline(widths,legs,shot,clock,max(clock[3],bound),last_pair=extra[2])
         # The surcharge on a terminal triple is independent of all
         # singleton prices and is paid exactly once.
         surcharge=high[0]-normal[0]
@@ -159,9 +212,17 @@ def adjust(state,costs,opt,values,legs,shot):
             quotes=[amount(normal,t) for t,_,_ in paths]
             prices.append(max(quotes))
             gap=min((ideal-price) for (_,ideal,_),price in zip(paths,quotes))
-            t,_,first=paths[0]
-            penalty=0. if v["opening_already_available"] else first
-            for credit,name in ((row["credit"],"path"),(v["terminal_credit_s"],"pooled")):
+            t=paths[0][0]
+            # At a late decision the next price may vary across alignments.
+            # Do not use the first alignment to credit a different one.
+            penalty=0. if v["opening_already_available"] else min(p[2] for p in paths)
+            credits=[(row["credit"],"path"),(v["terminal_credit_s"],"pooled")]
+            if (projected and opt.get("refresh_short_suffix")
+                    and any(x is True for x in state.facts.values())):
+                # The active evidence already releases a destination. As an
+                # additional stress allow the reference its entire final wait.
+                credits.append((t[-1],"released"))
+            for credit,name in credits:
                 ref=gap-min(t[-1],credit)
                 cells["role-"+name][row["group"]].append(ref+penalty)
                 cells["upper-"+name][row["group"]].append(ref+penalty-surcharge)
@@ -176,8 +237,12 @@ def adjust(state,costs,opt,values,legs,shot):
                  shared_width_stress_s=gain-v["cross_width_risk"]*state.remaining,
                  assumption="One ordered path per sample, same return, conditional on successful service. "
                             "Also require the global worst clock and no measured additional loss.")
+        if opt.get("price_record_followups"):
+            v.update(continuation_upper_s=extra.get(widths[-1],0.),
+                     terminal_stress_s=max(clock[3],bound) if widths[-1]==3 else
+                        max(clock[2],extra[2]) if widths[-1]==2 else None)
         if projected:
-            v.update(service_source_count=source,actual_count=len(state.order),projections=len(keep),
+            v.update(consumed_prefix=len(state.order)-count,service_source_count=source,actual_count=len(state.order),projections=len(keep),
                      source_episodes=len(samples),transfer="ordered-interior-worst-per-episode")
         cost_by_group[widths]=v
     return list(cost_by_group.values())

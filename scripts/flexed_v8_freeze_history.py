@@ -115,6 +115,8 @@ def build(last,root):
     write(root/"packets.json",packet.extend(root/"role.json",last))
     write(root/"qualified.json",commands.enrich(root/"packets.json"))
     final=clocks.include_joint(clocks.clocks(root/"qualified.json"),groups)
+    if last>=22:
+        final["front_release_delays"]=roles.followup_delays(final)
     if last>=19:
         append_calibration(final)
     if any("row-pressure" in p or "row-d17-" in p or "row-landing-" in p

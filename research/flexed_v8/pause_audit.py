@@ -5,7 +5,7 @@ index and body intervals. It is not visible to the live decision maker.
 """
 from math import isfinite
 from .mobile import State,resolve_station,shell
-from .intent import Intention
+from .intent import Intention,local_grant
 from .arrival import matches
 from .frontier_batches import catalogue
 
@@ -134,7 +134,8 @@ def audit(journal,calls,frames,aliases,body,opt,*,limit,motion,deadline,strict):
         req=calls[i-2]["input"]
         target=group[0]
         state=State(intents[i-1].order,facts,target,0.,row["remaining"],row["slots"],3,
-                    row["motion"],verified_finish=intents[i-1].on_finish)
+                    row["motion"],verified_finish=intents[i-1].on_finish,
+                    local_detail=local_grant(opt,intents[i-1]))
         active=sum(b-a for a,b,kind,_ in body if kind=="move" and b<=row["t"])
         reached=[k for a,b,kind,k in body if kind=="move" and now(i-1)<=a<=b<=row["t"]]
         if (n!=row["turn"] or row["site"]!=d or group!=tuple(row["group"])

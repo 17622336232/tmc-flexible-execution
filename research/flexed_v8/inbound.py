@@ -88,6 +88,21 @@ def tail_order(state,revealed,done):
     return tuple(sorted(unresolved,key=lambda k:int(k[1:]),reverse=True))
 
 
+def completion_routes(position,debt,local):
+    """Conservative alternatives for one complete-front record-only turn.
+
+    A normal movement response follows the nominal continuation. The local
+    permission applies only at this exact last front. In a reverse survey
+    that local action may *change* the first D and thus the whole walk.
+    """
+    target="D"+position[1:]
+    if not local or target not in debt:
+        return ((debt,1),)
+    if debt[0]==target:
+        return ((debt,0),)
+    return ((debt,0),((target,)+tuple(k for k in debt if k!=target),0))
+
+
 def capacity(state,target,options):
     """Bound an explicit alternative that finishes the whole survey first.
 
@@ -112,16 +127,19 @@ def capacity(state,target,options):
     branches={}
     for bits in product((False,True),repeat=len(open_sites)):
         released=dict(zip(open_sites,bits))
-        debt=tail_order(state,released,head)
-        steps=hops(position,debt[0]) if debt else 0
-        seconds,motion,sends=chain(debt,options,in_flight=False)
-        retry_steps=max(retry_steps,max((return_bound(a,b) for a,b in zip(debt,debt[1:])
-                                        if overlaps(a,b)),default=0))
-        # Permission to submit can be revoked by a later receipt. Even
-        # when the likely path uses it, the resource witness cannot.
-        delivery=pic+ask
-        total=steps*(move+check)+(pic if debt else 0.)+seconds+home+delivery+2*check
-        branches[bits]=Load(total,steps*move+motion+home,sends+1,exit="H")
+        nominal=tail_order(state,released,head)
+        choices=(completion_routes(position,nominal,state.local_detail)
+                 if options.get("reserve_terminal_order") and position in open_sites else ((nominal,0),))
+        bounds=[]
+        for debt,record in choices:
+            steps=hops(position,debt[0]) if debt else 0
+            seconds,motion,sends=chain(debt,options,in_flight=False)
+            retry_steps=max(retry_steps,max((return_bound(a,b) for a,b in zip(debt,debt[1:])
+                                            if overlaps(a,b)),default=0))
+            # Independent final confirmation even with a current grant.
+            total=steps*(move+check)+(pic if debt else 0.)+seconds+home+(1+record)*(pic+ask+2*check)
+            bounds.append((total,steps*move+motion+home,sends+1+record))
+        branches[bits]=Load(*map(max,zip(*bounds)),exit="H")
     retry=Load(retry_steps*(move+check)+2*pic+ask+2*check,retry_steps*move,1,exit=position)
     # Recovery can be used at any single failure, including reacquisition
     # of the new viewpoint. Its cost commutes with the remaining serial

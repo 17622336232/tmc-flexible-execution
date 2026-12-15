@@ -8,7 +8,7 @@ from itertools import product
 from statistics import mean,median
 from time import perf_counter
 
-from .inbound import chain,hops,tail_order
+from .inbound import chain,hops,tail_order,completion_routes
 from .mobile import distance
 
 
@@ -51,10 +51,14 @@ def serial_capacity(s,options,*,sent=False):
     totals=[]
     for bits in product((False,True),repeat=len(forward)):
         revealed=dict(zip(forward,bits))
-        inbound=tail_order(s,revealed,forward)
-        legs=hops(forward[-1],inbound[0]) if inbound else 0
-        t,f,n=chain(inbound,options,in_flight=False)
-        totals.append((time+legs*(m+c)+(p if inbound else 0.)+t,motion+legs*m+f,requests+n))
+        nominal=tail_order(s,revealed,forward)
+        choices=(completion_routes(forward[-1],nominal,s.local_detail)
+                 if options.get("reserve_terminal_order") else ((nominal,0),))
+        for inbound,record in choices:
+            legs=hops(forward[-1],inbound[0]) if inbound else 0
+            t,f,n=chain(inbound,options,in_flight=False)
+            totals.append((time+legs*(m+c)+(p if inbound else 0.)+t+record*(p+a+2*c),
+                           motion+legs*m+f,requests+n+record))
     upper,travel,calls=map(max,zip(*totals))
     why=("requests" if calls>s.sends else "motion" if travel>=s.motion_left else
          "time" if upper>=s.remaining else "covered")
@@ -94,6 +98,7 @@ def estimate(s,costs,opt):
     service=costs.prior.get("mobile",[])
     static=costs.prior.get("adjacent_surveys",[])
     if (len(static)<opt["min_rows"] or any(not r["ok"] or r["duration"]<=0 for r in static)
+            or any(type(r.get("case")) not in (str,int) for r in static)
             or len({r["case"] for r in static})!=len(static)):
         return dict(reason="unsupported-pair")
     ordinary=defaultdict(list)

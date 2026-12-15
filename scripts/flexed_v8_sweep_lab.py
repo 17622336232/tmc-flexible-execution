@@ -163,6 +163,10 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
                 "sweep-local-repair","sweep-repair-revoked","postponed","packet-repair-ready","selection")]
                 if policy.get("packet_stage") else [],
             opened=[v["group"] for v in log if v["event"]=="sweep-ready"],
+            declines=[dict(step=v["step"],at=v["decision"]["at"],why=v["decision"]["why"],
+                           estimates=len(v["decision"].get("estimates",())),
+                           ms=1000*v["decision"]["compute_s"])
+                      for v in log if v["event"]=="front-schedule-declined"],
             initial=[(v["event"],v.get("decision",v).get("why"))
                      for v in log if v.get("step")==2 and v["event"] in
                      ("front-schedule-declined","survey-choice")],
@@ -174,7 +178,8 @@ def trial(history,bits=(True,)*6,missed=(),behavior="follow",method="flexed",del
             deferred=[v["site"] for v in log if v["event"]=="postponed"],
             attached=[v for v in log if v["event"].startswith("attached-")],
             checks=[v["compute_s"]*1000 for v in log if "compute_s" in v],
-            exhausted=actor.calls==cfg["per_arm"] and not done)
+            follow_used=getattr(actor,"follow_used",None),
+            exhausted=actor.calls==actor.request_budget.limit and not done)
 
 
 def width_matrix(history,forms=((1,2,3),(1,3,2),(3,3),(2,2,2))):
@@ -214,7 +219,118 @@ def short_rows(history,options):
                 yield trial(history,bits,method=method,**options)
 
 
+class DelayedGrant(Respond):
+    """Local receipt only. The first shell is inspected without an on-return grant."""
+    def request(self,prompt,data,images):
+        begin=monotonic()
+        answer=super().request(prompt,data,images)
+        if self.calls==1:
+            answer["work"]=dict(self.scope)
+            answer["work"].pop("on_owed",None)
+        elif self.calls==2:
+            answer["work"]=dict(self.scope)
+        # The normal dispatch boundary is exercised, but no physical timing
+        # derived from a synthetic reply is ever written to a prior.
+        self.last_experiment_clock=(self.calls,begin,monotonic())
+        return answer
+
+
+class RecordLast(DelayedGrant):
+    """A complete final front answer that does not direct the next flight."""
+    local=False
+    limit=14
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.request_budget.limit=self.limit
+        if not self.local:
+            self.scope.pop("on_record",None)
+        self.follow=None
+        self.follow_used=False
+
+    def request(self,prompt,data,images):
+        at=data["geometry"]["station"]
+        if self.follow and at==self.sites[-1]:
+            if self.calls>=self.request_budget.limit or self.follow not in [
+                    "D"+k[1:] for k,v in self.done.items() if v is True]:
+                raise ValueError("Unreleased action or no request slot")
+            self.calls+=1
+            self.requests.append(data)
+            self.issued.append([])
+            target,self.follow=self.follow,None
+            self.follow_used=True
+            return dict(action=dict(type="move",goal=target))
+        terminal=(at==self.sites[-1] and at not in self.done
+                  and not data.get("pending_recheck") and not data.get("pending_details"))
+        answer=super().request(prompt,data,images)
+        if terminal and all(k in self.done for k in self.sites):
+            target=answer["action"].get("goal","")
+            if target.startswith("D"):
+                self.follow=target
+                answer["action"]=dict(type="record")
+        return answer
+
+
+def record_clock(history):
+    """Price the same complete survey reply with and without a local grant.
+
+    S1 is a single before the grant. The last group returns only records.
+    Three declined D readings still need fresh attempts. A ten-turn cap is
+    diagnostic only, never an adjustment of an actual experiment budget.
+    """
+    plan=read("config/flexed_v8_mobile_22.json")["policy"]
+    data=modified_clock(history,12.)
+    for reserve,local,last,limit in product((False,True),(False,True),(False,True),(10,14)):
+        class Actor(RecordLast):
+            pass
+        Actor.local=local
+        Actor.limit=limit
+        opt=dict(plan,price_record_followups=True,measured_front_cost=True,
+                 refresh_short_suffix=True,reserve_terminal_order=reserve)
+        r=trial(data,(False,True,True,last),missed=("D2",)*3,actor_type=Actor,**opt)
+        yield dict(r,local=local,reserve=reserve,limit=limit,last=last,single_stress_s=12.)
+
+
+def modified_clock(history,seconds):
+    """Stress a single service class. Durations on disk remain unchanged."""
+    if seconds is None:
+        return history
+    changed=[]
+    for row in history["ordered_fronts"]:
+        if row["status"]=="single" and row["count"]==6:
+            row=dict(row,duration=[seconds]*6,credit=min(row["credit"],seconds))
+        changed.append(row)
+    return dict(history,ordered_fronts=changed)
+
+
+def late_clock(history):
+    options=read("config/flexed_v8_mobile_22.json")["policy"]
+    revised=dict(options,refresh_short_suffix=True,price_record_followups=True,measured_front_cost=True,
+                 reserve_terminal_order=True)
+    # No forced plan. All 16 assignments for the published prior and two
+    # stress regimes. Missing, revoked and never-issued grants are controls.
+    for t in (None,8.,12.):
+        data=modified_clock(history,t)
+        for bits in product((False,True),repeat=4):
+            for mode,policy in (("previous",options),("updated",revised),("fewest",revised)):
+                task=trial(data,bits,actor_type=DelayedGrant,
+                    method="without-history" if mode=="fewest" else "flexed",**policy)
+                yield dict(task,policy=mode,single_stress_s=t)
+    for behavior,missing in (("no-consent",()),("cancel",()),("immediate",()),
+                              ("follow",("S2",)),("follow",("S2","S3","S4"))):
+        first=behavior in ("cancel","immediate")
+        actor=DelayedGrant if behavior=="follow" else Respond
+        task=trial(modified_clock(history,8.),(first,True,False,False),missed=missing,
+                   behavior=behavior,actor_type=actor,**revised)
+        yield dict(task,policy="boundary",single_stress_s=8.)
+
+
 def matrix(history,plan,renew=False):
+    if plan=="record-clock":
+        yield from record_clock(history)
+        return
+    if plan=="late-clock":
+        yield from late_clock(history)
+        return
     if plan in ("short","short-original"):
         options=read("config/flexed_v8_pressure_08.json")["policy"]
         options.update(transfer_ordered_clocks=plan=="short")
@@ -246,7 +362,7 @@ def matrix(history,plan,renew=False):
 
 if __name__=="__main__":
     p=ArgumentParser()
-    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control","short","short-original"])
+    p.add_argument("plan",choices=["observations","losses","concurrent","width","pair-control","short","short-original","late-clock","record-clock"])
     p.add_argument("--prior",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--renew",action="store_true")
@@ -267,6 +383,7 @@ if __name__=="__main__":
                     args.prior,DEVELOPMENT,Path(control.__file__),Path("research/flexed_v8/sweep.py"),
                     Path("config/flexed_v8_pressure_08.json"),Path("scripts/flexed_v8_mobile_repair_loop.py"),
                     Path("research/flexed_v8/role_timing.py"),Path("research/flexed_v8/survey_reserve.py"),
-                    Path("research/flexed_v8/packet_risk.py"),
+                    Path("research/flexed_v8/packet_risk.py"),Path("research/flexed_v8/mobile.py"),
+                    Path("config/flexed_v8_mobile_22.json"),
                     Path("research/flexed_v8/sweep_runtime.py"),Path("research/flexed_v8/frontier_batches.py")]},rows=data,errors=errors))
         print(len(data),"complete",sum(r["complete"] for r in data),"exhausted",sum(r["exhausted"] for r in data))

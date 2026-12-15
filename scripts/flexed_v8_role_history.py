@@ -96,6 +96,71 @@ def terminal():
                    timestamp_window=row["prior_window"],interruption=any(row["single_failed"]))
 
 
+def followup_delays(h):
+    """Pair each accepted terminal packet with its own execution continuation.
+
+    No crop, world label or decoded identifier is used. The duration of an
+    extra action-only call is never pasted onto another packet's service.
+    Unmatched attempts remain unavailable for a transfer, including outages.
+    """
+    from scripts.flexed_v8_mobile_prior import settled_turn
+    observations=[]
+    seen=set()
+    for tick in h.get("continuation_turns",()):
+        if tick["role"]!="S" or tick["still_due"]!=1:
+            continue
+        name,arm=tick["block"].split("/")
+        if arm=="original":
+            continue
+        if (not name.startswith("row-dev") or not name[7:].isdigit() or not arm
+                or not arm.replace("-","").isalnum()):
+            raise ValueError("Unrecognized development source")
+        ep=BASE/name/arm
+        seals=read(ep/"digests.json")
+        def signed(part):
+            f=ep/part
+            if digest(f)!=seals[part] or h["sources"].get(str(f))!=seals[part]:
+                raise ValueError("Unverified follow-up clock")
+            return lines(f)
+        calls=signed("private/robot/model_calls.jsonl")
+        i=tick["call"]-1
+        if (not 1<=i<len(calls) or (ep,i) in seen):
+            raise ValueError("Unmatched or repeated service")
+        seen.add((ep,i))
+        prior,follow=calls[i-1:i+1]
+        fields=prior["input"].get("pending_surveys",())
+        if not fields:
+            continue
+        before,=[r for r in signed("private/robot/scheduler.jsonl")
+                 if r["event"]=="receipt" and r["call"]==i]
+        target,=before["remaining"]
+        if not target.startswith("D") or target[1:]==prior["input"]["geometry"]["station"][1:]:
+            continue
+        if (not settled_turn(follow["input"],prior,before)
+                or len(fields) not in (2,3) or set(before["accepted"])!={q["station"] for q in fields}
+                or follow["logical_job_attempt"]!=i+1 or prior["logical_job_attempt"]!=i
+                or not prior["return_monotonic_seconds"]<=before["t"]<=follow["dispatched_monotonic_seconds"]
+                or abs(tick["duration"]-(follow["return_monotonic_seconds"]-follow["dispatched_monotonic_seconds"]))>1.e-7):
+            raise ValueError("A follow-up used a different agreement or interval")
+        service=prior["return_monotonic_seconds"]-prior["dispatched_monotonic_seconds"]
+        key="adjacent_surveys" if len(fields)==2 else "triple_surveys"
+        if not any(v.get("group")==name and v.get("binding") and v["ok"]
+                   and v["duration"]==service for v in h[key]):
+            raise ValueError("Unmatched packet")
+        after=signed("private/flight/flight.jsonl")
+        end=next((v for v in after if v["event"]=="move_start"
+                  and v["t"]>=prior["dispatched_monotonic_seconds"]),None)
+        action=(follow.get("output") or {}).get("action",{})
+        agreed=(tick["status"]=="returned" and not follow.get("error")
+                 and action.get("type")=="move" and action.get("goal")==target
+                 and not follow["output"].get("records") and end is not None and end["key"]==target
+                 and end["t"]>=follow["return_monotonic_seconds"])
+        observations.append(dict(group=name,width=len(fields),service=service,
+                 followup=tick["duration"],settled=agreed,
+                 elapsed=end["t"]-prior["dispatched_monotonic_seconds"] if agreed else None))
+    return observations
+
+
 def terminal_roles(controls):
     """Only six fronts support an S1-S3 to S4-S6 return decision.
 

@@ -173,6 +173,9 @@ class State:
     motion_left: float
     shutter: bool = True
     verified_finish: bool = False
+    # Existing conditional permission for a record-only reply at the *same*
+    # newly confirmed bay. It grants no motion toward another cabinet.
+    local_detail: bool = False
 
     def work(self):
         surveys=[k for k in self.order if k not in self.facts]
@@ -191,11 +194,16 @@ class Costs:
         self.prior=history
         self.cache={}
         self.read_cache={}
+        self.initial_legs=len(self.legs)
+        self.fresh_front=[]
+        self.front_cache={}
 
     def update(self,a,b,seconds,photo=None):
         if a!=b and seconds>0:
             (self.home if b=="H" else self.legs).append((distance(self.goals[a],self.goals[b]),seconds))
             self.cache.clear()
+            if a.startswith("S") and b.startswith("S") and isfinite(seconds):
+                self.fresh_front.append((distance(self.goals[a],self.goals[b]),seconds))
         if photo and photo>0:
             self.shots.append(photo)
 
@@ -219,6 +227,33 @@ class Costs:
                     price=max(price,steps*median(t+piece-d for d,t in local))
             self.cache[a,b]=price
         return self.cache[a,b]
+
+    def front_duration(self,a,b,minimum):
+        """Price a local survey leg using past measurements at the same span.
+
+        Neighboring public poses may be reached with a few millimetres of
+        variation. A nominal width tie must not give the oldest three
+        measurements permanent precedence over all subsequent receipts.
+        Keep the original fallback and the conservative feasibility bounds.
+        """
+        ordinary=self.travel(a,b)
+        if (a==b or not a.startswith("S") or not b.startswith("S")):
+            return ordinary
+        length=distance(self.goals[a],self.goals[b])
+        if not 0<length<=self.prior.get("leg_span",4.5):
+            return ordinary
+        key=length,minimum
+        if key not in self.front_cache:
+            nearby=[duration+length-span for span,duration in self.legs[:self.initial_legs]
+                    if abs(span-length)<=.03 and isfinite(duration) and duration>0]
+            self.front_cache[key]=median(nearby) if len(nearby)>=max(minimum,4) else None
+        center=self.front_cache[key]
+        if not center or center<=0:
+            return ordinary
+        recent=[t+length-d for d,t in self.fresh_front if abs(length-d)<=.03]
+        # Same three-observation prior strength as the existing service
+        # update. No future leg or action from another current arm enters.
+        return (3*center+sum(recent))/(3+len(recent))
 
     def estimate(self,k,images):
         # One branch expansion prices the same skill many times. Feedback

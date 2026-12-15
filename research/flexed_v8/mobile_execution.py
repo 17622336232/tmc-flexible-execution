@@ -12,7 +12,7 @@ from experiments.task_attack.agent import run_agent
 from experiments.task_attack.runtime import append_json
 from .mobile import Costs, Ledger, State, distance, select, detail, shell
 from .native import Dispatch
-from .intent import Intention,local_action,release_finish
+from .intent import Intention,local_action,local_grant,release_finish
 
 CARD="""本场使用公开检修工位，仅开放表内 move。可直接把字符串工位名作为 goal，也可用表内完整坐标。
 H 是出发点。Sn 是第 n 个机柜的正面全幅拍摄位，Dn 是同一机柜下方 ASSET ID 的近拍位。
@@ -347,7 +347,8 @@ class Loop:
                    self.robot.execution_deadline_monotonic-monotonic(),
                    self.model.request_budget.limit-self.model.calls,3,
                    self.robot.motion_limit-self.robot.flight.motion,
-                   verified_finish=self.robot.intent.on_finish)
+                   verified_finish=self.robot.intent.on_finish,
+                   local_detail=local_grant(self.options,self.robot.intent))
         if pending and (pending["order"]!=state.order or pending["facts"]!=state.facts
                 or pending["forward"][0]!=here or pending["epoch"]!=self.robot.epoch):
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
@@ -517,7 +518,8 @@ class Loop:
         available=model.request_budget.limit-model.calls
         state=State(intent.order,self.ledger.facts,current,0.,
                     self.robot.execution_deadline_monotonic-monotonic(),available,n,
-                    self.robot.motion_limit-self.robot.flight.motion,verified_finish=intent.on_finish)
+                    self.robot.motion_limit-self.robot.flight.motion,verified_finish=intent.on_finish,
+                    local_detail=local_grant(self.options,intent))
         started=monotonic()
         coordinated=None
         if (self.options.get("joint_return") and self.combine and self.policy_method=="flexed"
@@ -866,7 +868,8 @@ class Loop:
                         state=State(offer,facts,at,monotonic()-signal.sent_at,remaining,
                             model.request_budget.limit-model.calls,len(images),
                             self.robot.motion_limit-self.robot.flight.motion,
-                            verified_finish=bool(self.options.get("standing_offer") and prior.on_finish))
+                            verified_finish=bool(self.options.get("standing_offer") and prior.on_finish),
+                            local_detail=local_grant(self.options,prior))
                         if paired:
                             from .pair_schedule import overlap
                             debt=tuple((self.cover or {}).get("unanswered",()))

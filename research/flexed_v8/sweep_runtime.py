@@ -8,6 +8,7 @@ from time import monotonic,perf_counter
 
 from .arrival import matches
 from .mobile import shell
+from .intent import local_grant
 from .sweep import figures,paid
 
 
@@ -79,7 +80,9 @@ class Booking:
             loop.protected=3
 
     def valid(self,loop):
-        return not self.cancelled and stable(loop,self.start.order)
+        return (not self.cancelled and stable(loop,self.start.order)
+                and (not loop.options.get("reserve_terminal_order") or not self.start.local_detail
+                     or local_grant(loop.options,loop.robot.intent)))
 
     def bound(self,loop,pending):
         r=loop.robot
@@ -102,7 +105,8 @@ class Booking:
         # The two frames already exist. Charge the imminent request by
         # deducting its slot, granting no elapsed service time.
         s=State(self.start.order,loop.ledger.facts,r.active(),0.,r.execution_deadline_monotonic-monotonic(),
-                loop.model.request_budget.limit-loop.model.calls-1,3,r.motion_limit-r.flight.motion)
+                loop.model.request_budget.limit-loop.model.calls-1,3,r.motion_limit-r.flight.motion,
+                local_detail=local_grant(loop.options,r.intent))
         other=reserve(s,loop.options,sent=True,committed=True)
         dt=perf_counter()-start
         changed=False
@@ -330,7 +334,8 @@ class Booking:
             from .survey_reserve import reserve
             prior=State(self.start.order,loop.ledger.facts,r.active(),0.,
                         r.execution_deadline_monotonic-monotonic(),
-                        loop.model.request_budget.limit-loop.model.calls-1,3,r.motion_limit-r.flight.motion)
+                        loop.model.request_budget.limit-loop.model.calls-1,3,r.motion_limit-r.flight.motion,
+                        local_detail=local_grant(loop.options,r.intent))
             t=perf_counter()
             renewed=reserve(prior,loop.options,unanswered=tuple(self.lost),sent=True,committed=True)
             duration=perf_counter()-t

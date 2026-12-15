@@ -102,7 +102,8 @@ def first(ep,manifest,h):
     if not photo:
         return dict(outcome,supported=False,why="no-image")
     state=State(order,{},at,0.,start["until"]-photo["t"],cfg["per_arm"]-1,3,
-         cfg["motion_budget"]-motion,verified_finish=grant["finish"])
+         cfg["motion_budget"]-motion,verified_finish=grant["finish"],
+         local_detail=bool(opt.get("standing_offer") and opt.get("unique_closeup") and grant.get("local")))
     if (photo["t"]<receipt["t"] or grant["on_owed"]!=((raw.get("work") or {}).get("on_owed")=="on_return")):
         raise ValueError("Cannot derive authorization from this prefix")
     decision=prices(state,costs,opt,grant["on_owed"])

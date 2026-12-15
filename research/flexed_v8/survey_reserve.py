@@ -6,7 +6,7 @@ no transfer of one field's authority, no claim that two outputs will arrive.
 from itertools import combinations,product
 from time import perf_counter
 
-from research.flexed_v8.inbound import hops
+from research.flexed_v8.inbound import hops,completion_routes
 from research.flexed_v8.mobile import detail
 
 
@@ -84,8 +84,15 @@ def load(s,opt,forward,sent,bits,missing,unanswered=(),*,buffered=False,separate
     # No credit for an unasked image. Each omission reserves an independent
     # request. An unused held exposure cannot authorize H or a new D.
     repair=p+a+2*c if buffered else 2*(m+c)+p+c+max(a,2*(m+c)+p)
-    return (seconds+t+extra*repair+h+p+a+2*c,
-            travel+r+(0 if buffered else 4*extra*m)+h,calls+n+extra+1)
+    record=0
+    if opt.get("reserve_terminal_order") and not missing:
+        choices=completion_routes(forward[-1],tuple(sequence),s.local_detail)
+        record=choices[0][1]
+        if len(choices)>1:
+            other=reverse_time(forward[-1],choices[1][0],opt,spares=extra if buffered else 0)
+            t,r=max(t,other[0]),max(r,other[1])
+    return (seconds+t+extra*repair+h+(1+record)*(p+a+2*c),
+            travel+r+(0 if buffered else 4*extra*m)+h,calls+n+extra+1+record)
 
 
 def compile_load(s,opt,forward,sent,unanswered,buffered,commits):
@@ -127,8 +134,16 @@ def compile_load(s,opt,forward,sent,unanswered,buffered,commits):
                     f+=motion
                     n+=1
                     at=goal
-            return (seconds+t+more*repair+h+p+a+2*c,
-                    travel+f+(0 if buffered else 4*more*m)+h,calls+n+more+1)
+            record=0
+            if opt.get("reserve_terminal_order") and not missing:
+                visits=tuple(d for _,d in walk if d is not None)
+                choices=completion_routes(forward[-1],visits,s.local_detail)
+                record=choices[0][1]
+                if len(choices)>1:
+                    other=reverse_time(forward[-1],choices[1][0],opt,spares=spares)
+                    t,f=max(t,other[0]),max(f,other[1])
+            return (seconds+t+more*repair+h+(1+record)*(p+a+2*c),
+                    travel+f+(0 if buffered else 4*more*m)+h,calls+n+more+1+record)
         return price
     return evaluate
 
@@ -151,7 +166,11 @@ def reserve(s,opt,*,sent=False,unanswered=(),committed=False,separate=False):
         return dict(ok=False,why="no-second-pair")
     commits=tuple((k,) for k in forward) if separate else packets(forward)
     owed=sum(v.startswith("D") for v in s.work())
-    needed=len(commits)-int(sent)+len(pending)+owed+3+1
+    # No complete normal survey with an earlier unresolved front. Otherwise
+    # a positive last bay with a local continuation needs no extra command.
+    # A negative one displaces a possible D read rather than adding a slot.
+    extra_turn=int(bool(opt.get("reserve_terminal_order")) and not unanswered and not s.local_detail)
+    needed=len(commits)-int(sent)+len(pending)+owed+3+1+extra_turn
     if needed>s.sends:
         return dict(ok=False,why="requests",sends=needed)
     count=0

@@ -231,6 +231,345 @@ def five_prefix():
                       "Residue removes visible body time and terminal service, not a new simulation.")
 
 
+def recorded_legs(group):
+    """Price each next adjacent leg, reveal its actual duration only at arrival.
+
+    These are the registered controller's actions. The time interval is
+    movement onset to movement completion; it excludes model and setup time.
+    A trajectory stops contributing after its first departure from the sweep.
+    """
+    from research.flexed_v8.mobile import distance
+    folder=BASE/group
+    registry=folder/"registration.json"
+    spec=read(registry)
+    cfg=spec["config"]
+    path=Path(cfg["history"])
+    h=read(path)
+    if (cfg["id"]!=group or spec["files"][str(path)]!=digest(path)
+            or any(group in Path(k).parts for k in h["sources"])):
+        raise ValueError("New trajectory used as a historical prediction input")
+    result=[]
+    for name in cfg["order"]:
+        ep=folder/name
+        check=verified(ep)
+        if read(check("start.json"))["registration"]!=digest(registry):
+            raise ValueError("Worker not registered for the chosen clock")
+        flight=iter(lines(check("private/flight/flight.jsonl")))
+        initial=next(flight)
+        goals=initial["goals"]
+        costs=Costs(goals,dict(h,leg_span=cfg["policy"]["leg_span"]))
+        at="H"
+        pending=None
+        count=0
+        failed=False
+        for row in flight:
+            if row["event"]=="move_start":
+                if pending:
+                    raise ValueError("Overlapping segment")
+                key=row["key"]
+                if not key.startswith("S") or key not in goals or at==key:
+                    break
+                entry=None
+                if at!="H":
+                    if abs(distance(goals[at],goals[key])-2.)>.01:
+                        break
+                    # Use poses only, before looking at completion or success.
+                    entry=dict(group=group,arm=name,order=count,base=costs.travel(at,key),
+                        pooled=Costs(goals,h).front_duration(at,key,4),
+                        updated=costs.front_duration(at,key,4))
+                pending=(key,row["t"],entry)
+            if row["event"] in ("move_end","move_failure"):
+                if not pending or row["key"]!=pending[0] or row["t"]<=pending[1]:
+                    raise ValueError("Unpaired motion time")
+                key,before,entry=pending
+                elapsed=row["t"]-before
+                failed=row["event"]=="move_failure"
+                if entry:
+                    result.append(dict(entry,seconds=elapsed,failed=failed))
+                    count+=1
+                if failed:
+                    break
+                costs.update(at,key,elapsed)
+                at=key
+                pending=None
+        if pending and pending[-1] and not failed:
+            raise ValueError("An open segment cannot be priced")
+    return result
+
+
+def cost_scores(rows,variants=("base","pooled","updated")):
+    from statistics import mean
+    by=defaultdict(lambda:defaultdict(list))
+    for row in rows:
+        if not row["failed"]:
+            by[row["group"]][row["arm"]].append(row)
+    def scores(name):
+        def average(g,fn):
+            return mean(mean(fn(t[name]-t["seconds"]) for t in arm) for arm in g.values())
+        return dict(abs_s=mean(average(g,abs) for g in by.values()),
+                    bias_s=mean(average(g,float) for g in by.values()),
+                    group_abs_s={k:average(g,abs) for k,g in by.items()})
+    return dict(legs=len(rows),failed=sum(t["failed"] for t in rows),groups=len(by),
+                arms=sum(len(g) for g in by.values()),prices={k:scores(k) for k in variants})
+
+
+def movement():
+    parts={"diagnostic":ORDINARY[14:]+["row-dev21"],"earlier":ORDINARY[5:14],
+           "pressure":PRESSURE,"four":["row-dev22"]}
+    result={}
+    for block,cohort in parts.items():
+        rows=[v for k in cohort for v in recorded_legs(k)]
+        result[block]=dict(cost_scores(rows),runs=cohort,rows=rows)
+    return dict(source=digest(Path(__file__)),method=digest(Path("research/flexed_v8/mobile.py")),
+        support="Weighted equally by group then arm. Only consecutive survey starts before a detour. "
+                "Failures are counted separately. These are already exposed development records. "
+                "No change to navigation, flight, actual call counts or reported task results.",
+        parts=result,requests=0)
+
+
+def prefix_updates():
+    """Same sealed observations, one new decision before opening the next reply.
+
+    Clocks through group 21 only. Revalidate the received grant, accepted
+    records, individual photos and dispatch times. The estimate of the cutoff
+    uses the logged end of the decision less its measured runtime. The
+    replay stops if the new rule leaves the observed path.
+    """
+    from research.flexed_v8.mobile import Ledger
+    from research.flexed_v8.intent import Intention
+    from scripts.flexed_v8_prefix_choices import projection
+    from scripts.flexed_v8_role_history import followup_delays
+    root=BASE/"row-dev22"
+    ep=root/"flexed"
+    check=verified(ep)
+    manifest=root/"registration.json"
+    reg=read(manifest)
+    cfg=reg["config"]
+    path=Path(cfg["history"])
+    if (read(check("start.json"))["registration"]!=digest(manifest)
+            or reg["files"][str(path)]!=digest(path)):
+        raise ValueError("Unregistered history")
+    h=read(path)
+    if any(root.name in Path(k).parts or digest(Path(k))!=v for k,v in h["sources"].items()):
+        raise ValueError("Cannot verify prior observations")
+    h=dict(h,front_release_delays=followup_delays(h))
+    opt=cfg["policy"]
+    variants=dict(old={},travel=dict(measured_front_cost=True),
+                  refreshed=dict(measured_front_cost=True,refresh_short_suffix=True),
+                  full=dict(measured_front_cost=True,refresh_short_suffix=True,price_record_followups=True,
+                            reserve_terminal_order=True))
+    flight=iter(lines(check("private/flight/flight.jsonl")))
+    start=next(flight)
+    goals=start["goals"]
+    costs=Costs(goals,dict(h,leg_span=opt["leg_span"]))
+    ledger=Ledger(tuple(k for k in goals if k.startswith("S")),start["epoch"])
+    intent=Intention()
+    calls=iter(lines(check("private/robot/model_calls.jsonl")))
+    log=iter(lines(check("private/robot/scheduler.jsonl")))
+    at="H"
+    motion=0.
+    leg=None
+    rows=[]
+    for e in flight:
+        if e["event"]=="move_start":
+            if leg or e["key"] not in ledger.sites:
+                break
+            leg=e
+        if e["event"]=="move_end":
+            if not leg or leg["key"]!=e["key"] or e["t"]<=leg["t"]:
+                raise ValueError("Missing or different move")
+            costs.update(at,e["key"],e["t"]-leg["t"])
+            motion+=e["t"]-leg["t"]
+            at=e["key"]
+            leg=None
+        if e["event"]!="camera_end":
+            continue
+        stem="private/flight/"+e["name"]
+        photo=read(check(stem+".json"))
+        if (leg or at!=e["key"] or at!=photo["key"] or photo["epoch"]!=start["epoch"]
+                or not photo["camera_begin"]<photo["received"]<=e["t"]
+                or not photo["sha256"]==e["sha256"]==digest(check(stem+".jpg"))):
+            raise ValueError("Unverified fresh front")
+        costs.update(at,at,0.,photo=photo["received"]-photo["camera_begin"])
+        if at=="H":
+            continue
+        i=len(rows)+1
+        reply=next(calls)
+        grant=next(v for v in log if v["event"]=="work-update")
+        receipt=next(v for v in log if v["event"]=="receipt")
+        entry=next(v for v in log if v["event"]=="front-schedule-declined")
+        live=entry["decision"]
+        cut=entry["t"]-live["compute_s"]
+        if (not i==grant["call"]==receipt["call"]==reply["logical_job_attempt"]
+                or entry["step"]!=i+1 or live["at"]!=at or e["t"]>cut or reply.get("error")
+                or not reply["dispatched_monotonic_seconds"]<reply["return_monotonic_seconds"]
+                <=grant["t"]<=receipt["t"]<=cut):
+            raise ValueError("Prefix with an unsettled grant or an unissued image")
+        shown=exposures(check,reply)
+        prior=shown[reply["input"]["current_image_id"]]["key"]
+        added=ledger.accept(reply["output"],shown,reply["return_monotonic_seconds"])
+        intent=intent.update(ledger.sites,reply["output"],ledger.facts,ledger.conflict)
+        ledger.offer=intent.order
+        if (ledger.violations or ledger.conflict or intent.order[i-1]!=at
+                or intent.on_finish!=grant["finish"] or intent.on_owed!=grant["on_owed"]
+                or list(intent.order)!=receipt["offer"] or receipt["accepted"]!=added
+                or [x.name for x in ledger.outstanding]!=receipt["remaining"]
+                or added!=([] if i==1 else [intent.order[i-2]])):
+            raise ValueError("Different accepted work or grant")
+        if i>1:
+            elapsed=reply["return_monotonic_seconds"]-reply["dispatched_monotonic_seconds"]
+            if added!=[prior] or abs(receipt["feedback_s"]-elapsed)>1.e-7:
+                raise ValueError("Missing or inconsistent single service")
+            costs.feedback.append((prior,elapsed))
+        state=State(intent.order,ledger.facts,at,0.,start["until"]-cut,cfg["per_arm"]-i,3,
+                    cfg["motion_budget"]-motion,verified_finish=intent.on_finish,
+                    local_detail=bool(opt.get("standing_offer") and opt.get("unique_closeup") and intent.on_record))
+        choices={}
+        for k,overrides in variants.items():
+            d=propose(state,costs,dict(opt,**overrides),"flexed",intent.on_owed)
+            choices[k]=dict(projection(d),compute_s=d["compute_s"],
+                         release_limits=[v.get("continuation_upper_s") for v in d.get("estimates",())])
+        finished=next(v for v in log if v["event"]=="survey-choice")
+        old=choices["old"]
+        before=projection(live)["estimates"]
+        if (finished["step"]!=i+1 or finished["selected"]!="single"
+                or live["selected"]!=old["selected"] or live["why"]!=old["why"]
+                or len(before)!=len(old["estimates"])
+                or any(a["widths"]!=b["widths"] or abs(a["gain_s"]-b["gain_s"])>.001
+                       for a,b in zip(before,old["estimates"]))):
+            raise ValueError("Did not reproduce the logged choice")
+        rows.append(dict(at=at,cutoff_s=cut-start["t"],calls=i,observations=len(costs.feedback),
+                      pending=state.work(),facts=state.facts,grant=intent.on_owed,
+                      motion_s=motion,choices=choices))
+        if choices["full"]["selected"]!=live["selected"]:
+            break
+    return dict(history=digest(path),registration=digest(manifest),seals=digest(ep/"digests.json"),
+             source=digest(Path(__file__)),sends=0,rows=rows,delays=h["front_release_delays"],
+             description="Decisions at real prefixes only. No counterfactual action, time saved or task score.")
+
+
+def single_trace(ep,n):
+    """Issue order, including incomplete fronts. No later answer gates an earlier row."""
+    cfg=read(ep.parent/"registration.json")["config"]
+    check=verified(ep)
+    if read(check("start.json"))["registration"]!=digest(ep.parent/"registration.json"):
+        raise ValueError("Mismatched dispatch registration")
+    calls=lines(check("private/robot/model_calls.jsonl"))
+    check_attempts(lines(check("private/robot/sends.jsonl")),calls,cfg["per_arm"])
+    if calls[0].get("error"):
+        return [],None,"interrupted-start"
+    log=lines(check("private/robot/scheduler.jsonl"))
+    receipts={r["call"]:r for r in log if r["event"]=="receipt"}
+    first=next((r["call"] for r in log if r["event"]=="work-update" and r["on_owed"]),None)
+    steps=[]
+    previous=calls[0]["return_monotonic_seconds"]
+    for i,job in enumerate(calls[1:n+1],1):
+        data=job["input"]
+        station="S%d"%i
+        if (data["geometry"]["station"]!=station or data.get("pending_surveys")
+                or data.get("pending_recheck") or data.get("pending_details")):
+            return steps,first,"other-work"
+        if (job["logical_job_attempt"]!=i+1 or previous>job["dispatched_monotonic_seconds"]
+                or job["model"]!="gpt-6.1-terra" or job["reasoning_effort"]!="medium"
+                or len(job["image_sha256"])!=(2 if i==1 else 3)
+                or exposures(check,job)[data["current_image_id"]]["key"]!=station):
+            raise ValueError("Non-comparable single")
+        d=job["return_monotonic_seconds"]-job["dispatched_monotonic_seconds"]
+        if not d>0:
+            raise ValueError("Missing service duration")
+        receipt=receipts.get(i+1)
+        status=(job.get("error") or {}).get("code")
+        if not status:
+            status="complete" if (receipt and receipt["accepted"]==[station]
+                    and not receipt["violations"] and not receipt["conflict"]) else "incomplete"
+        steps.append(dict(stage=i,seconds=d,status=status))
+        if status!="complete":
+            return steps,first,status
+        previous=receipt["t"]
+    return steps,first,"finished" if len(steps)==n else "partial"
+
+
+def prefix_records(groups):
+    for group in groups:
+        folder=BASE/group
+        cfg=read(folder/"registration.json")["config"]
+        for arm in cfg["order"]:
+            if arm in ("typefly","srdrone","original"):
+                continue
+            ep=folder/arm
+            rows,offer,reason=single_trace(ep,cfg["count"])
+            yield dict(group=group,arm=arm,count=cfg["count"],grant=offer,reason=reason,
+                       digest=digest(ep/"digests.json"),steps=rows)
+
+
+def service_update():
+    """Prequential diagnostic with the same dispatch cutoff for all rules.
+
+    Predict the next successful single. Count losses apart. For each layout,
+    use only earlier six-bay ordinary sources present in its registration.
+    The final position has its own historical clock. Unfinished sweeps can
+    contribute observations only before the first interruption or detour.
+    """
+    groups=ORDINARY[5:]+["row-dev21","row-dev22"]+PRESSURE
+    rows=list(prefix_records(groups))
+    predictions=[]
+    frozen={}
+    for group in groups:
+        reg=read(BASE/group/"registration.json")
+        path=Path(reg["config"]["history"])
+        if digest(path)!=reg["files"][str(path)]:
+            raise ValueError("Different forecast file")
+        h=read(path)
+        prior=defaultdict(lambda:defaultdict(list))
+        for earlier in rows:
+            name=earlier["group"]
+            if (not name.startswith("row-dev") or earlier["count"]!=6
+                    or group.startswith("row-dev") and name>=group):
+                continue
+            file=BASE/name/earlier["arm"]/"private/robot/model_calls.jsonl"
+            if str(file) not in h["sources"]:
+                continue
+            if digest(file)!=h["sources"][str(file)]:
+                raise ValueError("Unregistered timing source")
+            for q in earlier["steps"]:
+                if q["status"]=="complete":
+                    prior[q["stage"]][name].append(q["seconds"])
+        center={i:median(median(v) for v in samples.values())
+                for i,samples in prior.items() if len(samples)>=4}
+        frozen[group]=dict(history=digest(path),centers=center,
+                           support={i:sorted(g) for i,g in prior.items()})
+        for item in rows:
+            if item["group"]!=group:
+                continue
+            residual=[]
+            live=[]
+            for receipt in item["steps"]:
+                i=receipt["stage"]
+                key=i if i!=item["count"] else 6
+                if key not in center:
+                    break
+                c=center[key]
+                if live:
+                    forecast=dict(base=c,last=live[-1],updated=c+sum(residual)/(3+len(live)),
+                                  pooled=(3*c+sum(live))/(3+len(live)))
+                    predictions.append(dict(group=group,arm=item["arm"],stage=i,
+                            status=receipt["status"],seconds=receipt["seconds"],**forecast))
+                if receipt["status"]!="complete":
+                    break
+                residual.append(receipt["seconds"]-c)
+                live.append(receipt["seconds"])
+    parts={}
+    for kind,cohort in (("early",ORDINARY[9:14]),("late",ORDINARY[14:]+["row-dev21"]),
+                        ("pressure",PRESSURE),("short",["row-dev22"])):
+        subset=[r for r in predictions if r["group"] in cohort]
+        scored=[dict(r,failed=r["status"]!="complete") for r in subset]
+        stats=cost_scores(scored,("base","last","pooled","updated"))
+        parts[kind]=dict(stats,runs=cohort)
+    return dict(source=digest(Path(__file__)),sends=0,episodes=rows,forecasts=predictions,parts=parts,
+                frozen=frozen,scope="Conditional next single service time. No imputation for outages, "
+                "no new grades and no grouped response or flight cost inferred.")
+
+
 def evaluate():
     config=Path("config/flexed_v8_mobile_21.json")
     cfg=read(config)
@@ -274,7 +613,32 @@ if __name__=="__main__":
     p=ArgumentParser(description=__doc__)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--five-prefix",action="store_true")
+    p.add_argument("--movement",action="store_true")
+    p.add_argument("--short-update",action="store_true")
+    p.add_argument("--service-update",action="store_true")
     arg=p.parse_args()
+    if arg.service_update:
+        result=service_update()
+        write(arg.out,result)
+        for k,t in result["parts"].items():
+            print(k,t["groups"],t["arms"],t["legs"],t["failed"],
+                  [(name,round(v["abs_s"],5),round(v["bias_s"],5))for name,v in t["prices"].items()])
+        raise SystemExit
+    if arg.short_update:
+        result=prefix_updates()
+        write(arg.out,result)
+        for x in result["rows"]:
+            print(x["at"],x["pending"],[(k,c["why"],len(c["estimates"]),
+                  round(max((v["gain_s"] for v in c["estimates"]),default=0),3))
+                  for k,c in x["choices"].items()])
+        raise SystemExit
+    if arg.movement:
+        result=movement()
+        write(arg.out,result)
+        for k,t in result["parts"].items():
+            print(k,t["groups"],t["arms"],t["legs"],t["failed"],
+                  [(name,round(v["abs_s"],5),round(v["bias_s"],5))for name,v in t["prices"].items()])
+        raise SystemExit
     if arg.five_prefix:
         result=five_prefix()
         write(arg.out,result)

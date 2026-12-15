@@ -58,7 +58,7 @@ def survey_time(groups,opt):
     return spare+leg+(len(groups)-1)*stage+max(a,spare)+c
 
 
-def inbound(order,positives,repeat,opt,already=()):
+def inbound(order,positives,repeat,opt,already=(),*,local_detail=False):
     """Price the fixed reverse walk. A repeat is still unknown on arrival.
 
     On the reverse sweep a closeup is only taken AFTER a positive.
@@ -75,7 +75,16 @@ def inbound(order,positives,repeat,opt,already=()):
     seconds,movement,n=reverse_time(order[-1],visits,opt,spares=3)
     # reverse_time charged the third attempt for a repeated S. It is one
     # of the three repairs, not a fourth. Its repositioning is never free.
-    _,_,a,_,c=figures(opt)
+    _,p,a,_,c=figures(opt)
+    # A record-only final packet may need one fresh picture and one
+    # additional instruction before the return. This event requires every
+    # front to have been accepted on its ordinary turn. A physical repeat
+    # of a missing front is a different branch. All three D omissions and
+    # the independent H report remain payable even in the former branch.
+    if (opt.get("reserve_terminal_order") and repeat is None
+            and not (local_detail and order[-1] in positives)):
+        seconds+=p+a+2*c
+        n+=1
     return seconds+(3-int(repeat is not None))*(a+c),movement,n+3-int(repeat is not None)
 
 
@@ -105,7 +114,8 @@ def reserve(state,opt):
     for bits in product((True,False),repeat=len(path)):
         positives={site for site,bit in zip(path,bits) if bit}
         for site in (None,)+path:
-            seconds,body,n=inbound(state.order,positives|released,site,opt,state.facts)
+            seconds,body,n=inbound(state.order,positives|released,site,opt,state.facts,
+                                   local_detail=state.local_detail)
             cap[0]=max(cap[0],head+seconds+end)
             cap[1]=max(cap[1],travel+body)
             cap[2]=max(cap[2],n+len(groups)+1)

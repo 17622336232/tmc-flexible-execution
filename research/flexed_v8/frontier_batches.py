@@ -61,12 +61,15 @@ def continuation(s,opt):
         current={k for k in s.order if s.facts.get(k) is True}
         current.update(k for k,value in zip(path,pattern) if value)
         for loss in (None,)+path:
-            t,f,q=inbound(s.order,current,loss,opt,s.facts)
+            t,f,q=inbound(s.order,current,loss,opt,s.facts,local_detail=s.local_detail)
             paid[0]=max(paid[0],t+h+p+a+2*c)
             paid[1]=max(paid[1],f+h)
             paid[2]=max(paid[2],q+1)
             count+=1
-    return dict(seconds=paid[0],motion=paid[1],sends=paid[2],cases=count)
+    bound=dict(seconds=paid[0],motion=paid[1],sends=paid[2],cases=count)
+    if opt.get("reserve_terminal_order"):
+        bound.update(complete_front_record=True,local_detail=s.local_detail,order_turn_s=p+a+2*c)
+    return bound
 
 
 def shape(s,opt,widths,rest):
@@ -238,7 +241,8 @@ def valuation(s,costs,opt,rows,*,screened=False):
     last=max(mean(credits),(sum(credits)-min(credits))/(len(credits)-1))
     path=forward(s)
     shot=median(costs.shots)
-    legs=[costs.travel(a,b)+shot for a,b in zip(path,path[1:])]
+    legs=[(costs.front_duration(a,b,minimum) if opt.get("measured_front_cost")
+           else costs.travel(a,b))+shot for a,b in zip(path,path[1:])]
     if (not shot>0 or any(not isfinite(x) or x<=0 for x in legs)
             or any(distance(costs.goals[a],costs.goals[b])>opt["leg_span"] for a,b in zip(path,path[1:]))):
         return []
