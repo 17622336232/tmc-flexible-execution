@@ -91,6 +91,7 @@ class Context:
     motion: float
     requests: int
     opening: float
+    closed_direct: tuple=()
 
 
 def masks(collective):
@@ -115,6 +116,8 @@ def fixed_next(plan,facts,later):
 
 
 def proposal(ctx,mode,plan,facts,later,frame,age=0.):
+    if not plan.advance or not ctx.scope.parallel:
+        return None,later,"prohibited"
     if mode=="as_written":
         return None,later,"serial"
     if mode=="flexed":
@@ -126,10 +129,17 @@ def proposal(ctx,mode,plan,facts,later,frame,age=0.):
         if not row["proof"]["ok"]:
             raise ValueError("Unsigned history decision")
         site,delayed,why=row["target"],row["delayed"],"history"
-    elif mode in ("known_next","joint_fronts","later"):
+    elif mode in ("known_next","joint_fronts","later","next_front"):
         delayed=later
         site=fixed_next(plan,facts,delayed)
         why="certain"
+        if mode=="next_front" and not site and frame.at in plan.order:
+            # Same public single-front task. The next front is mandatory,
+            # even if a positive may make this the wrong instant to go.
+            remaining=[k for k in plan.order if k not in facts and k!=frame.at]
+            if remaining and plan.gated and not plan.batch and not plan.named:
+                site=remaining[0]
+                why="required-front"
         if not site:
             return None,later,"unresolved"
     else:
@@ -137,7 +147,8 @@ def proposal(ctx,mode,plan,facts,later,frame,age=0.):
     if not released(plan,facts,site):
         raise ValueError("Pending read admitted its own close-up")
     goals=ctx.prices.goals
-    if distance(goals[frame.at],goals[site])>ctx.policy["leg_span"]:
+    if ((frame.at,site) in ctx.closed_direct
+            or distance(goals[frame.at],goals[site])>ctx.policy["leg_span"]):
         return None,later,"no-direct-leg"
     proof=certificate(plan,facts,delayed,frame,goals,ctx.policy,advance=site)
     if not proof["ok"]:
@@ -168,8 +179,10 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
     Historical choices are actual decision calls. Decision time is reported
     separately as a sensitivity bound for identical schedules.
     """
-    if mode not in POLICIES or len(bits)!=4 or ctx.plan.collective and not any(bits):
+    if mode not in (*POLICIES,"next_front") or len(bits)!=4 or ctx.plan.collective and not any(bits):
         raise ValueError("Unregistered policy or branch")
+    if mode=="joint_fronts" and not ctx.scope.combine:
+        raise ValueError("Grouping prohibited")
     plan=replace(ctx.plan,batch=True) if mode=="joint_fronts" else ctx.plan
     prices=ctx.prices
     opt=ctx.policy
@@ -177,7 +190,7 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
     chosen={}
     # Fixed deferral is a schedule in its own right. Even if the first
     # in-flight action cannot be certified, the baseline keeps that schedule.
-    later=bool(mode=="later" and plan.delay and not plan.collective and not plan.batch)
+    later=bool(mode=="later" and ctx.scope.defer and plan.delay and not plan.collective and not plan.batch)
     elapsed=ctx.opening
     work=0.
     overlap=0.
@@ -191,6 +204,16 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
     wasted=0
     duty=0.
     first_detail=None
+    def fly(start,end):
+        if (start,end) in ctx.closed_direct:
+            # A released close-up has a previously observed front. Give
+            # all schedules the same physical detour in the closed-edge test.
+            via=opposite(end)
+            if (end not in plan.follow or via not in chosen or via==start
+                    or (start,via) in ctx.closed_direct or (via,end) in ctx.closed_direct):
+                raise ValueError("Unwitnessed detour")
+            return prices.travel(start,via)+prices.travel(via,end)
+        return prices.travel(start,end)
     def step(pending=False):
         return Window(at,ctx.deadline-elapsed,ctx.motion-work,ctx.requests-calls,pending)
     def row(ok):
@@ -204,6 +227,16 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
     if failed==1:
         elapsed=45.
         return row(False)
+    # Compare first-read width only after the first actual shutter.
+    at=carried=plan.order[0]
+    work+=fly("H",at)
+    elapsed+=work+shot
+    if mode=="flexed":
+        first=first_batch(plan,step(),ctx.schema,prices,opt,ctx.scope)
+        if first["why"]=="calculation-limit":
+            raise RuntimeError("Unstable control timing")
+        if first["changed"]:
+            plan=replace(plan,batch=first["selected"]=="together")
     while True:
         group=plan.next(chosen,later)
         if not group:
@@ -218,17 +251,13 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
                     raise ValueError("Lost earlier action")
                 carried=None
             else:
-                flight=prices.travel(at,k)
+                flight=fly(at,k)
                 work+=flight
                 elapsed+=flight+shot
                 at=k
             if k in route:
                 raise ValueError("Revisited source")
             route.append(k)
-            if len(route)==1 and mode=="flexed":
-                first=first_batch(plan,step(),ctx.schema,prices,opt,ctx.scope)
-                if first["changed"] or first["why"]!="unmatched-widths":
-                    raise ValueError("First service differs from the recorded decision")
         window=step(True)
         proof=certificate(plan,chosen,later,window,prices.goals,opt)
         if not proof["ok"]:
@@ -249,7 +278,7 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
         if target:
             direct+=1
             later=new_later
-            flight=prices.travel(at,target)
+            flight=fly(at,target)
             work+=flight
             active=duration-age
             # The camera only starts if the service has not returned on arrival.
@@ -274,11 +303,32 @@ def simulate(ctx,mode,bits,scale=1.,*,failed=0):
                 if flight>=active:
                     elapsed+=shot
             else:
-                restore=prices.travel(target,at)
-                wasted+=1
-                work+=restore
-                elapsed+=restore
-    leg=prices.travel(at,"H")
+                reaction="restore"
+                mode_after=ctx.policy.get("resolved_timing")
+                if (mode_after in ("direct","adaptive") and len(after)==1 and not later):
+                    from research.flexed_v8.receipt_choice import reconsider
+                    decision=reconsider(plan,chosen,at,replace(step(),at=target),prices,opt,
+                         direct=((target,after[0]) not in ctx.closed_direct and
+                                 distance(prices.goals[target],prices.goals[after[0]])<=opt["leg_span"]),
+                         defer=mode_after=="adaptive" and ctx.scope.defer)
+                    if decision["why"]=="calculation-limit":
+                        raise RuntimeError("Unstable return-boundary timing")
+                    reaction=decision["selected"]
+                    actions[-1]["post_return"]=reaction
+                if reaction=="postpone":
+                    at=carried=target
+                    later=True
+                    if flight>=active:
+                        elapsed+=shot
+                elif reaction=="direct":
+                    wasted+=1
+                    at=target
+                else:
+                    restore=fly(target,at)
+                    wasted+=1
+                    work+=restore
+                    elapsed+=restore
+    leg=fly(at,"H")
     elapsed+=leg
     work+=leg
     expected=set(FRONTS)|{opposite(k) for k,on in zip(FRONTS,bits) if on}

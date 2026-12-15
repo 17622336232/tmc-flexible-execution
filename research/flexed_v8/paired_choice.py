@@ -177,6 +177,51 @@ def history(rows,field,width,age,options):
     groups=windows(live,n=options["resamples"],minimum=minimum) if blocks>=minimum and not unknown else {}
     return groups,blocks,len(live)
 
+DETAIL_CLOCKS=("asset_id","extinguisher_present")
+
+
+def next_is_fixed(plan,facts,group,later):
+    """For an already due single follow-up, ignore *all* outcome values.
+
+    Sharing a service clock cannot release any work, predict the current
+    answer, modify a route or suggest extra visits. A missing response
+    remains a loss or recovery case in the comparison.
+    """
+    if (not plan.gated or plan.named or len(group)!=1 or group[0] not in plan.follow
+            or facts.get(opposite(group[0])) is not True):
+        return None
+    successors=set()
+    for bits in plan.active_bits(facts):
+        route=plan.route(facts,bits,later)
+        if len(route)<2 or route[0]!=group:
+            return None
+        successors.add(route[1][0])
+    if len(successors)!=1:
+        return None
+    site,=successors
+    if site in plan.follow and facts.get(opposite(site)) is not True:
+        return None
+    return site
+
+
+def fixed_clock(rows,field,age,options):
+    # Never borrow the meaning, prevalence or identity of another field.
+    # Preserve layout clustering, elapsed time and failed service returns.
+    compact=[dict(block=r["block"],n=1,duration=r["duration"],outcome=(),
+                  status=r["status"],field="follow-time")
+             for r in rows if r["field"] in DETAIL_CLOCKS and r["n"]==1]
+    exact=[r for r in rows if r["field"]==field and r["n"]==1 and r["duration"]>age]
+    if not any(r["status"]=="complete" for r in exact):
+        return {},0,0
+    groups,blocks,n=history(compact,"follow-time",1,age,options)
+    # Protect the sparse matching sample separately. It need not cover
+    # four layouts on its own, but it still has to support the decision.
+    if groups:
+        groups["same-observation"]=[Sample("same-"+str(i),r["block"],r["duration"],(),r["status"])
+                                    for i,r in enumerate(exact)]
+    return groups,blocks,n
+
+
 def decide(plan,facts,delayed,frame,schema,costs,options,age):
     """Price an early leg against waiting at the same decision.
 
@@ -206,6 +251,12 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
         return done("no-matching-field")
     groups,blocks,n=history(costs.prior.get("two_views",[]),field,len(group),age,options)
     result.update(blocks=blocks,support=n,field=field)
+    fixed=None
+    if not groups and options.get("fixed_follow_clock") is True and field in DETAIL_CLOCKS:
+        fixed=next_is_fixed(plan,facts,group,delayed)
+        if fixed:
+            groups,blocks,n=fixed_clock(costs.prior.get("two_views",()),field,age,options)
+            result.update(blocks=blocks,support=n,fixed_successor=fixed)
     if not groups:
         return done("no-history-support")
     hint=dict(plan.filters).get(field)
@@ -233,6 +284,8 @@ def decide(plan,facts,delayed,frame,schema,costs,options,age):
             continue
         proposals=sorted({next_[0] for next_,_,_ in scenario if next_})
         for site in proposals:
+            if fixed and (site!=fixed or later!=delayed):
+                continue
             if plan.gated and site in plan.follow and facts.get(opposite(site)) is not True:
                 continue  # no pending observation can authorize its own approach
             key=("delay:" if later and not delayed else "move:")+site

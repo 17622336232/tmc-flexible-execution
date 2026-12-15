@@ -225,6 +225,29 @@ class PairedWork:
         finally:
             model.dispatch_signal=None
 
+    def on_receipt(self,origin,early,destination):
+        """Try legal continuations from the actual pose, never a predicted one."""
+        from .receipt_choice import reconsider
+        r,b,loop=self.robot,self.book,self.loop
+        mode=loop.options.get("resolved_timing")
+        if (mode not in ("direct","adaptive") or loop.method!="flexed" or not r.timing_scope
+                or not self.valid() or self.delayed or self.group!=(origin,)
+                or not r.timing_scope.parallel or r.active()!=early or destination=="H"
+                or not b.permits(destination) or not b.permits(early)
+                or loop.held and loop.held[0]["key"]!=early):
+            return "restore"
+        known=b.facts
+        mark=monotonic()
+        query=reconsider(self.plan,known,origin,self.frame(),r.costs,loop.options,
+                         direct=r.single_leg(destination),
+                         defer=mode=="adaptive" and r.timing_scope.defer)
+        query.update(compute_s=monotonic()-mark,stage="returned")
+        if (query["compute_s"]>=loop.options["compute_ms"]*.001 or r.active()!=early
+                or not self.valid() or b.facts!=known or not b.permits(destination)):
+            query.update(selected="restore",why="expired-or-changed")
+        r.log("selection",step=loop.step,**query)
+        return query["selected"]
+
     def restore(self,origin):
         r=self.robot
         self.loop.held=None
@@ -275,7 +298,15 @@ class PairedWork:
         nxt=self.plan.next(b.facts,self.delayed)
         dest=nxt[0] if nxt else "H"
         if early and dest!=early:
-            self.restore(frame.at)
+            policy=self.on_receipt(frame.at,early,dest)
+            if policy=="postpone":
+                self.delayed=True
+                nxt=self.plan.next(b.facts,True)
+                dest=nxt[0]
+            elif policy=="direct":
+                loop.held=None
+            else:
+                self.restore(frame.at)
         if not b.permits(dest) or not r.fresh() or dest=="H" and not self.plan.finish:
             self.stop("ordinary-completion-required")
             return dict(action={"type":"record"},records=records),None
