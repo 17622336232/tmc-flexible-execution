@@ -391,8 +391,13 @@ class Collective(TestCase):
     def test_public_contrast(self):
         from scripts.flexed_v8_cross import validate
         result=validate(Path("docs/FLEXED_V8_CROSS_METRICS.csv"))
-        for key in ("row-cross01","row-cross02","row-cross03"):
+        self.assertEqual(set(result),{f"row-cross{i:02d}" for i in range(1,5)})
+        for key in result:
             self.assertEqual(set(result[key]),{"srdrone","typefly","original"})
+        self.assertFalse(result["row-cross04"]["srdrone"]["both"])
+        self.assertIsNone(result["row-cross04"]["original"]["saved_fraction"])
+        self.assertFalse(result["row-cross03"]["typefly"]["both"])
+        self.assertAlmostEqual(result["row-cross04"]["typefly"]["saved_fraction"],.2151,places=4)
 
     def test_historical_leg_never_releases_a_current_destination(self):
         from dataclasses import replace
