@@ -298,7 +298,8 @@ def public_controls(cfg):
             return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
                         inspection=kind.from_task(cfg["transfer"],cfg["instruction"]),
                         explicit_choice=True,read_access=True,
-                        **({"plan_access":True} if "probe_clock_sha256" in cfg else {}))
+                        **({"plan_access":True} if "probe_clock_sha256" in cfg else {}),
+                        **({"separate_grants":True} if "stage_history_sha256" in cfg else {}))
         if cfg["transfer"].get("scope")=="one":
             from research.flexed_v8.target_scope import TargetSurvey
             controls=dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"],
@@ -311,6 +312,8 @@ def public_controls(cfg):
                 controls["inspection"],cfg["transfer"]["provided_counts"],cfg["instruction"])
         if cfg["transfer"].get("explicit_choice") is True:
             controls["explicit_choice"]=True
+        if "stage_history_sha256" in cfg:
+            controls["separate_grants"]=True
         return controls
     return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"])
 
@@ -349,6 +352,13 @@ def registration(path,cfg):
         if digest(PRIOR)!=cfg["probe_clock_sha256"]:
             raise ValueError("Changed earlier evidence-only role history")
         package.extend(shared())
+        if "stage_history_sha256" in cfg:
+            from scripts.flexed_v8_generalization import FOLLOW_UP,path as case_path
+            from scripts.flexed_v8_stage_history import SOURCE
+            if digest(SOURCE)!=cfg["stage_history_sha256"]:
+                raise ValueError("Changed staged history")
+            package.extend([SOURCE,Path("scripts/flexed_v8_stage_history.py"),case_path(3),
+                            *[case_path(n) for n in FOLLOW_UP]])
     simulator=settings(cfg["seed"],cfg["count"])
     goals=stops(cfg["count"])
     if "transfer" in cfg:
@@ -419,6 +429,12 @@ def controller_run(folder,reg,method):
         if digest(PRIOR)!=cfg["probe_clock_sha256"] or digest(PRIOR)!=reg["files"][str(PRIOR)]:
             raise ValueError("Changed matched service source")
         history=dict(history,probe_blocks=read(PRIOR))
+    if "stage_history_sha256" in cfg:
+        from scripts.flexed_v8_stage_history import SOURCE
+        if digest(SOURCE)!=cfg["stage_history_sha256"] or digest(SOURCE)!=reg["files"][str(SOURCE)]:
+            raise ValueError("Missing verified staged history")
+        stage=read(SOURCE)
+        history=dict(history,stage_clock=stage["probes"],stage_controls=stage["controls"])
     if cfg.get("transfer",{}).get("mode")=="survey":
         clocks=BASE/"cross-survey-calibration-01/clocks.json"
         if digest(clocks)!=reg["files"][str(clocks)]:

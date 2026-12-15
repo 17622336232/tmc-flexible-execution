@@ -43,6 +43,8 @@ class RowRobot:
         self.read_filter=None
         self.read_access=False
         self.plan_access=False
+        self.stage_plan=None
+        self.separate_grants=False
         self.probe_basis=None
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
@@ -168,14 +170,26 @@ class RowRobot:
             self.return_boundary=(model.calls,finished)
             # A dedicated read cannot command the controller. Retain its raw
             # receipt and let only the earlier explicit grant supply an action.
+            stage=self.stage_plan is not None and bool(data.get("question_photos"))
             reader=self.read_access and bool(data.get("question_photos"))
-            a={} if reader else ((result.get("action") or {}) if isinstance(result,dict) else {})
+            if (reader or stage) and self.separate_grants:
+                from .continuation import sensor_only
+                observation=sensor_only(result,self.ledger.sites)
+                if observation is not result:
+                    self.log("sensor-advice-ignored",call=model.calls)
+                    result=observation
+            a={} if reader or stage else ((result.get("action") or {}) if isinstance(result,dict) else {})
             self.last_return=dict(step=model.calls,at=data.get("geometry",{}).get("station"),
                 id=data.get("current_image_id"),type=a.get("type"),to=self.resolve(a.get("goal")),
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             accept=now<self._end and self.fresh()
             group=reader and len(data["question_photos"])>1
-            if group:
+            if stage:
+                from .continuation import checked,stop
+                accept=accept and checked(self,result,data,shown)
+                if not accept:
+                    stop(self,"invalid-sensor-response")
+            elif group:
                 from .read_plan import validate
                 from .commission import clear
                 accept=accept and validate(self,result,data,shown)
@@ -191,9 +205,9 @@ class RowRobot:
                 accept=accept and reader_shape(result,data["current_image_id"])
                 if accept and isinstance(self.inspection,FilterSurvey):
                     accept=self.read_filter is not None and agrees(self.read_filter,result,data["current_image_id"])
-            observation=dict(records=result["records"]) if reader and accept else result
+            observation=dict(records=result["records"]) if (reader or stage) and accept else result
             added=self.ledger.accept(observation,shown,now) if accept else []
-            if self.update_work and not group and now<self._end and self.fresh():
+            if self.update_work and not group and not stage and now<self._end and self.fresh():
                 if self.read_access:
                     from .commission import update
                     self.intent=update(self,result,self.last_return.get("to") if self.last_return else None,
@@ -208,6 +222,9 @@ class RowRobot:
                     self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict,
                         rule=self.inspection.rule if self.inspection else "cracked")
                 self.ledger.offer=self.intent.order
+                if self.separate_grants:
+                    from .continuation import authorize
+                    authorize(self,result,first=model.calls==1)
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
                          on_survey=self.intent.on_survey,after_survey=self.intent.after_survey,
@@ -215,7 +232,7 @@ class RowRobot:
             self.presented.update((v["key"],v["received"],v["sha256"]) for v in shown.values())
             source=shown.get(data.get("current_image_id"))
             seconds=None
-            if (not group and source and source["key"] in added and not data.get("pending_surveys")
+            if (not group and not stage and source and source["key"] in added and not data.get("pending_surveys")
                     and not data.get("pending_recheck") and not data.get("pending_details")):
                 if not self.dispatch_clock:
                     seconds=now-t
@@ -270,6 +287,8 @@ class Loop:
             robot.plan_access=settings.get("plan_access") is True
             self.options["unknown_position"]=True
             self.options["match_field_demand"]=True
+        robot.separate_grants=settings.get("separate_grants") is True
+        self.options["stage_controls"]=robot.separate_grants and not self.options["single_pass_camera"]
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
         self.model=None
         self.pair=None
@@ -435,6 +454,9 @@ class Loop:
             self.robot.log("release-aborted",step=self.step+1,reason="changed-continuation")
             return
         one_pass=getattr(self.ledger.schema,"survey_only",False)
+        if getattr(self.robot,"separate_grants",False) and not self.robot.intent.on_survey:
+            self.robot.log("survey-veto",step=self.step+1,reason="no-group-permission")
+            return
         if one_pass and (self.robot.last_return or {}).get("stop"):
             self.robot.log("survey-veto",step=self.step+1,reason="immediate-or-reported")
             return
@@ -455,7 +477,16 @@ class Loop:
                 and self.robot.scene["catalog"]["scene_conditions"].get("dynamic") is False):
             # The previous per-pair and triple models were calibrated on
             # single-field checks and a possible conditional itinerary.
-            if (not one_pass and self.options.get("flexible_width") and not self.options.get("disable_width_plan")
+            if getattr(self.robot,"stage_plan",None):
+                from .continuation import whole_choice
+                trial=whole_choice(state,self.robot.costs,self.options,self.robot,self.policy_method)
+                if trial and trial["selected"]=="combine":
+                    choice=trial
+                else:
+                    if trial:
+                        self.robot.log("stage-declined",step=self.step+1,decision=trial)
+                    return
+            if (not choice and not one_pass and self.options.get("flexible_width") and not self.options.get("disable_width_plan")
                     and (not state.facts or self.options.get("resume_width") and not self.protected
                          and not self.survey_tail and not self.sweep and not self.front_repairs
                          and not self.repair_front and not self.retained and not self.ids.debt)):
@@ -473,7 +504,10 @@ class Loop:
             if (not choice and self.ledger.schema and self.ledger.schema.max_surveys==4
                     and not self.protected and not self.sweep and not self.survey_tail
                     and not self.front_repairs and not self.repair_front and not self.retained and not self.ids.debt):
-                from .survey_completion import whole
+                if self.options.get("stage_controls"):
+                    from .continuation import controller_choice as whole
+                else:
+                    from .survey_completion import whole
                 decision=whole(state,self.robot.costs,self.options,self.robot.intent,self.policy_method)
                 if one_pass and self.policy_method=="flexed" and "decision_clocks" in self.robot.costs.prior:
                     from .decision_clocks import adjust
@@ -936,9 +970,12 @@ class Loop:
             if getattr(self.robot,"read_access",False):
                 from .commission import offer as optional_read
                 prompt=optional_read(prompt,self.ledger.schema)
-                if self.robot.plan_access:
+                if self.robot.plan_access and not self.robot.separate_grants:
                     from .read_plan import offer as basis_offer
                     prompt=basis_offer(prompt,self.ledger.schema)
+        if getattr(self.robot,"separate_grants",False) and step==1:
+            from .continuation import first_prompt
+            prompt=first_prompt(prompt,self.ledger.schema)
         if getattr(self.robot,"read_retry",None):
             from .commission import restore
             prompt,data,images=restore(self.robot,prompt,data,images)
@@ -958,8 +995,17 @@ class Loop:
             program=prepare(self,data,images,step)
             if program:
                 self.robot.log("commissioned-read",step=step,at=at,image=program["image"])
+        if getattr(self.robot,"stage_plan",None) and not program:
+            from .continuation import request as commissioned
+            program=commissioned(self,data,images,paired)
         def ask():
             with trace.measure("model_request",step,image_id=data["current_image_id"]):
+                if program and program.get("stage"):
+                    from .continuation import follow
+                    if not paired or self.sweep:
+                        return follow(self.robot,program,model.request(*program["request"]))
+                    self.robot.stage_plan=None
+                    return model.request(prompt,data,images)
                 if program:
                     from .commission import follow
                     response=model.request(*program["request"])
@@ -1055,6 +1101,9 @@ class Loop:
                                                    seconds=rescue["proof"]["seconds"]-spent))
                             elif retry:
                                 selection=dict(at=at,selected="wait",why="ordinary-repair",compute_s=0.)
+                            elif program and program.get("stage"):
+                                from .continuation import pending as read_pending
+                                selection=read_pending(state,self.robot,self.options,self.policy_method)
                             else:
                                 permission=bool(prior.on_owed or not self.options.get("reconsider_owed"))
                                 price_options=dict(self.options,commissioned=True) if program else self.options

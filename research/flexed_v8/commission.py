@@ -219,6 +219,9 @@ def clear(robot,why):
 
 def update(robot,reply,goal,*,first):
     """Suppress malformed delegation without changing GPT's ordinary action."""
+    if getattr(robot,"separate_grants",False):
+        from .continuation import camera_choice
+        reply=camera_choice(reply,robot,first=first)
     work=reply.get("work") if isinstance(reply,dict) else None
     explicit=isinstance(work,dict) and "on_read" in work
     if first or isinstance(reply,dict) and "work" in reply:

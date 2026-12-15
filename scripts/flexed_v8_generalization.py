@@ -21,6 +21,10 @@ GROUPS=tuple(range(20,20+len(CASES)))
 PRIOR=Path("outputs/flexed-v8/plan-origin-01/timings.json")
 EXPECTED="e8e57b21fd07f3f8ee8a3a9be151b8c58bb2603d0d77c6593060e83c400eb53f"
 STUDY="role-and-continuation-01"
+TRANSFER=(("clear_exit",0),("minimum",1),("local",2),("shortage",3))
+FOLLOW_UP=tuple(range(28,28+len(TRANSFER)))
+STAGED="separate-authority-01"
+SOURCE_HASH="16c92fa03583fe50f9ad76bb8e59cf826cc72fa4028d73a569af5337c463d811"
 
 
 def path(n):
@@ -38,15 +42,22 @@ def shared():
 
 
 def config(n):
-    if n not in GROUPS:
+    if n not in GROUPS+FOLLOW_UP:
         raise ValueError("Outside this cohort")
-    family,index=CASES[n-GROUPS[0]]
+    later=n in FOLLOW_UP
+    family,index=TRANSFER[n-FOLLOW_UP[0]] if later else CASES[n-GROUPS[0]]
     common=read(path(18))
-    template=read(path({"local":2,"global":4}.get(family,18)))
+    template=read(path({"local":2,"global":4,"minimum":3}.get(family,18)))
     cfg=dict(template,cohort=STUDY,id="row-cross%02d"%n,seed=610840+n,
              order=[ARM[i] for i in ORDERS[index]],probe_clock_sha256=EXPECTED,
              purpose="Fixed multi-task development. New layout and new replies. No adaptation between missions.")
-    if family in ("local","global"):
+    if later:
+        cfg.update(cohort=STAGED,stage_history_sha256=SOURCE_HASH,
+                   purpose="Separate preference, independent survey, released checks and completion. No mid-cohort change.")
+        if family in ("local","minimum"):
+            cfg.update(transfer=dict(cfg["transfer"],max_surveys=4),
+                       whole_clock_sha256=read(path(4))["whole_clock_sha256"])
+    if family in ("local","global","minimum"):
         return cfg
     scene=SCENES[family]
     prior=read(path(14 if scene=="campus" else 16))["transfer"]
@@ -114,11 +125,13 @@ def check(group_ids=GROUPS):
 if __name__=="__main__":
     parser=ArgumentParser()
     parser.add_argument("mode",choices=("new","verify","registered"))
+    parser.add_argument("--follow-up",action="store_true")
     opt=parser.parse_args()
+    selected=FOLLOW_UP if opt.follow_up else GROUPS
     if opt.mode=="registered":
-        print(check())
+        print(check(selected))
     else:
-        for i in GROUPS:
+        for i in selected:
             if opt.mode=="new":
                 write(path(i),config(i))
             case=read(path(i))

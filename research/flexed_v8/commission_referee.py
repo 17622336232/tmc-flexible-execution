@@ -17,7 +17,7 @@ def reference(cfg,devices):
             or SCENES[family]!=t["scene"] or (t["scope"],tuple(t["properties"]))!=expected[family]):
         raise ValueError("Changed sensor or coverage")
     if cfg.get("cohort"):
-        if family=="order_check":
+        if family in ("order_check","shortage","overstock"):
             # Reconstruct public quantities independently of the controller.
             import re
             pairs=re.findall(r"(BAY-[0-9]+)需要([0-9]+)箱",cfg["instruction"])
