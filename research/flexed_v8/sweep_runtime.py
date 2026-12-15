@@ -387,8 +387,8 @@ def release_front(loop):
     backup=loop.front_repairs[0]
     obs=backup[0]
     k=obs["key"]
-    if (not loop.held or not stable(loop,loop.ledger.offer) or not loop.ledger.offer
-            or k not in loop.ledger.offer or k in loop.ledger.facts or obs["epoch"]!=r.epoch
+    if (not loop.held or not stable(loop,loop.ledger.offer,whole=getattr(loop,"whole_repair",False))
+            or not loop.ledger.offer or k not in loop.ledger.offer or k in loop.ledger.facts or obs["epoch"]!=r.epoch
             or not r.fresh() or not matches(obs,r.flight.goals[k])
             or sha256(obs["data"]).hexdigest()!=obs["sha256"] or loop.releases
             or obs["ros_stamp"]<=obs["after"]):
@@ -398,7 +398,8 @@ def release_front(loop):
     loop.held=backup
     loop.archive()
     loop.held=here
-    loop.repair_front=dict(station=k,image_id=loop.releases[-1]["image_id"],field="cracked")
+    loop.repair_front=dict(station=k,image_id=loop.releases[-1]["image_id"],
+                           field=loop.ledger.name(k) if getattr(loop.ledger,"schema",None) else "cracked")
     r.log("sweep-repair",step=loop.step+1,site=k,exposure=obs["exposure"],
           image_id=loop.repair_front["image_id"])
     items,loop.releases=loop.releases,[]

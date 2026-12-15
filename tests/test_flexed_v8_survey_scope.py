@@ -10,7 +10,9 @@ from unittest.mock import patch
 from experiments.flexible_execution.timeline import Timeline
 from research.flexed_v8 import mobile_execution as control
 from research.flexed_v8.inspection import Inspection,stations
-from research.flexed_v8.inspection_referee import survey_item,survey_expected
+from research.flexed_v8.inspection_referee import survey_item
+from research.flexed_v8.mobile_referee import survey_reference
+from research.flexed_v8.choice import FIRST
 from research.flexed_v8.intent import Intention
 from research.flexed_v8.mobile import Ledger,State,Costs
 from research.flexed_v8.referee import lines,read
@@ -20,7 +22,7 @@ from test_flexed_v8_cross import SITES,Flight,field
 from test_flexed_v8_mobile import Replies,REFERENCE,PYTHON,MAP
 from test_flexed_v8_short_row import mixed
 
-CONFIGS=[read("config/flexed_v8_cross_0%d.json"%n) for n in (5,6)]
+CONFIGS=[read("config/flexed_v8_cross_0%d.json"%n) for n in (5,6,7,8)]
 
 
 def example(i):
@@ -37,6 +39,10 @@ def observation(cfg,i):
             out["color"]=d["color"]
     else:
         out=dict(asset_id=d["identity"],box_count=i,color=d["color"],selected=i in (2,4))
+    if cfg["transfer"]["family"]=="inventory":
+        out["selected"]=True
+    if cfg["transfer"]["family"]=="vehicle_search":
+        out["selected"]=out.get("color")=="red" and out["vehicle_present"]
     return out
 
 
@@ -56,9 +62,15 @@ class Actor(Replies):
         self.by=Inspection.load(cfg["transfer"])
         self.widths=[]
         self.known=set()
+        self.miss=False
+        self.first_offer=True
+        self.repairs=[]
 
     def request(self,prompt,data,images):
         self.calls+=1
+        explicit=(self.calls==1 and self.method=="flexed" and self.cfg["transfer"].get("explicit_choice",False))
+        if (FIRST in prompt)!=explicit:
+            raise AssertionError("First-turn contract misplaced")
         if self.calls>11:
             raise AssertionError("Unexpected extra request")
         if any(x in prompt for x in ("D2","裂纹","crack judgment","cracked")):
@@ -80,29 +92,37 @@ class Actor(Replies):
                             "<Probe name='S1|S2|S3|S4'/><Goto name='H'/><Submit/></Sequence></BehaviorTree></root>")
             answer=dict(action=dict(type="move",goal="S1"))
             if self.method!="original":
-                answer["work"]=dict(sweep=list(SITES),finish="H",detail_if="none",
+                answer["work"]=(dict(sweep=list(SITES),finish="H",detail_if="none",
                                     on_finish="return_verified",on_survey="group" if self.authorize else "cancel")
+                                    if self.first_offer else None)
             return answer
         here=data["geometry"]["station"]
         if here=="H":
             return dict(action=dict(type="submit"),report=dict(outcome="accepted",records=data["records"]))
         rows=[]
-        tasks=data.get("question_photos") or data.get("pending_surveys") or [
+        pending=data.get("pending_recheck")
+        if pending:
+            self.repairs.append(pending)
+        tasks=([pending] if pending else []) or data.get("question_photos") or data.get("pending_surveys") or [
             dict(station=here,image_id=data["current_image_id"])]
         self.widths.append(len(tasks))
         for t in tasks:
             k=t.get("station") or t["view"]
+            if self.miss and len(tasks)==4 and k=="S2":
+                continue
             self.known.add(k)
             if t.get("field","reading")!="reading":
                 raise AssertionError("Wrong field")
             rows.append(field(self.by,k,observation(self.cfg,int(k[1:])),t["image_id"]))
         if self.method in ("srdrone","typefly"):
             return dict(records=rows)
+        if self.miss is True and len(tasks)==4:
+            return dict(records=rows,action=dict(type="record"))
         dest=next((k for k in SITES if k not in self.known),"H")
         return dict(records=rows,action=dict(type="move",goal=dest))
 
 
-def trial(cfg,method,single=6.,authorize=True):
+def trial(cfg,method,single=6.,authorize=True,*,miss=False,offer=True):
     with TemporaryDirectory() as temp:
         root=Path(temp)
         settings=public_controls(cfg)
@@ -111,17 +131,24 @@ def trial(cfg,method,single=6.,authorize=True):
         flight.visited={}
         robot=control.RowRobot(flight,dict(history(single),leg_span=4.5),settings,root)
         actor=Actor(cfg,method,authorize)
+        actor.miss=miss
+        actor.first_offer=offer
         with patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM="test")):
             report,_=control.run(robot,cfg["instruction"],root,lambda *a,**kw:None,cfg["deadline"],
                  model=actor,trace=Timeline(root/"timeline.jsonl"),method=method,settings=settings,
                  started=monotonic())
-        assert report["outcome"]=="accepted" and flight.route==list(SITES)+["H"]
+        expected_route=list(SITES)+(["S2"] if miss=="explicit" else [])+["H"]
+        assert report["outcome"]=="accepted" and flight.route==expected_route
         assert not robot.ledger.conflict and not robot.ledger.violations
         assert len(report["records"])==4
-        truth=survey_expected(cfg,[example(i) for i in range(1,5)])
+        truth,instrument=survey_reference(cfg,[example(i) for i in range(1,5)])
+        if miss is True:
+            assert len(actor.repairs)==1 and actor.repairs[0]["station"]=="S2"
+        if miss=="explicit":
+            assert not actor.repairs
         seen=set()
         for r in report["records"]:
-            k,v,photo=survey_item(r,SITES,cfg["transfer"]["family"])
+            k,v,photo=survey_item(r,SITES,instrument)
             assert truth[k]==v and read(root/(photo+".json"))["key"]==k
             seen.add(k)
         assert seen==set(SITES)
@@ -132,6 +159,7 @@ class OnePass(TestCase):
     def test_receipt_is_neither_a_detail_grant_nor_global_coverage(self):
         for cfg in CONFIGS:
             self.assertIsNone(fixture(cfg))
+            _,instrument=survey_reference(cfg,[example(i) for i in range(1,5)])
             schema=Inspection.load(cfg["transfer"])
             book=Ledger(SITES,"v",schema=schema)
             r=field(schema,"S2",observation(cfg,2),"ok")
@@ -146,7 +174,7 @@ class OnePass(TestCase):
                 del value[key]
                 item=field(schema,"S2",value,"ok")
                 self.assertFalse(schema.fields(item,SITES))
-                self.assertIsNone(survey_item(item,SITES,cfg["transfer"]["family"]))
+                self.assertIsNone(survey_item(item,SITES,instrument))
             altered=dict(r["facts"]["reading"],selected=1)
             self.assertFalse(schema.fields(field(schema,"S2",altered,"ok"),SITES))
             changed=field(schema,"S2",dict(r["facts"]["reading"],selected=False),"ok")
@@ -184,6 +212,16 @@ class OnePass(TestCase):
             self.assertEqual(slow,[4])
             self.assertEqual(fast,[1,1,1,1])
             self.assertEqual(denied,[1,1,1,1])
+
+    def test_explicit_refusal_and_missing_field(self):
+        for cfg in CONFIGS[-2:]:
+            refused,trace=trial(cfg,"flexed",10.,offer=False)
+            self.assertEqual(refused,[1]*4)
+            self.assertFalse(any(e["event"]=="advance" for e in trace))
+            missing,trace=trial(cfg,"flexed",10.,miss=True)
+            self.assertEqual(missing,[4,1])
+            revisit,_=trial(cfg,"flexed",10.,miss="explicit")
+            self.assertEqual(revisit,[4,1])
 
     def test_original(self):
         from experiments.flexible_execution.adapters.original_controller import upstream

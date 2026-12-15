@@ -204,8 +204,11 @@ def fixture(cfg):
         spec=Inspection.load(t)
         if getattr(spec,"survey_only",False):
             contracts={"row-cross05":("campus","parking",("restricted","vehicle_present"),"vehicle_present"),
-                       "row-cross06":("warehouse","color_search",("box_count",),"box_count")}
+                       "row-cross06":("warehouse","color_search",("box_count",),"box_count"),
+                       "row-cross07":("warehouse","inventory",("box_count",),"box_count"),
+                       "row-cross08":("campus","vehicle_search",("restricted","vehicle_present"),"vehicle_present")}
             if (contracts.get(cfg["id"])!=(t["scene"],t["family"],spec.properties,spec.color_when)
+                    or t.get("explicit_choice",False) is not (cfg["id"] in ("row-cross07","row-cross08"))
                     or cfg["count"]!=4 or cfg["study"]!="development" or x is not None
                     or "whole_clock_sha256" in cfg
                     or set(cfg["order"])!={"srdrone","typefly","original","flexed"}):
@@ -242,7 +245,10 @@ def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
-        return platform(cfg)
+        controls=platform(cfg)
+        if cfg["transfer"].get("explicit_choice") is True:
+            controls["explicit_choice"]=True
+        return controls
     return dict(policy=dict(cfg["policy"]),motion_budget=cfg["motion_budget"])
 
 

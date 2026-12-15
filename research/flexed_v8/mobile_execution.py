@@ -38,6 +38,7 @@ class RowRobot:
         self.root=Path(root)
         self.epoch=flight.epoch
         self.inspection=settings.get("inspection")
+        self.choice_mode=False
         self.ledger=Ledger(tuple(k for k in flight.goals if k.startswith("S")),self.epoch,schema=self.inspection)
         self.return_boundary=self.last_return=None
         self.presented=set()
@@ -166,8 +167,15 @@ class RowRobot:
                 stop=a.get("immediate") is True or bool(result.get("report"))) if isinstance(a,dict) and isinstance(result,dict) else None
             added=self.ledger.accept(result,shown,now) if now<self._end and self.fresh() else []
             if self.update_work and now<self._end and self.fresh():
-                self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict,
-                    rule=self.inspection.rule if self.inspection else "cracked")
+                if self.choice_mode:
+                    from .choice import permission
+                    self.intent=permission(result,self.ledger.sites,
+                          self.last_return.get("to") if self.last_return else None,
+                          self.intent,self.ledger.facts,self.ledger.conflict or self.ledger.violations,
+                          first=model.calls==1)
+                else:
+                    self.intent=self.intent.update(self.ledger.sites,result,self.ledger.facts,self.ledger.conflict,
+                        rule=self.inspection.rule if self.inspection else "cracked")
                 self.ledger.offer=self.intent.order
                 self.log("work-update",call=model.calls,scope=self.intent.order,
                          local=self.intent.on_record,finish=self.intent.on_finish,on_owed=self.intent.on_owed,
@@ -217,6 +225,10 @@ class Loop:
         self.method=method
         self.policy_method="flexed" if method in ("without-merge","without-transit","without-detail-merge") else method
         self.options=settings["policy"]
+        if settings.get("explicit_choice"):
+            if not getattr(robot.inspection,"survey_only",False):
+                raise ValueError("Explicit survey choice requires a one-pass camera")
+            robot.choice_mode=True
         self.combine=bool(self.options.get("pair_survey") and method in ("flexed","without-history","without-transit","without-detail-merge"))
         self.model=None
         self.pair=None
@@ -849,8 +861,12 @@ class Loop:
         if self.repair_front:
             if self.repair_front["image_id"] not in shown_ids(data)[:-1] or paired or self.ids.active:
                 raise RuntimeError("Invalid historical attachment")
-            data=dict(data,pending_recheck=self.repair_front)
-            prompt+="\n先前的正面漏答，pending_recheck 指向同一工位的另一张实拍，请只用该图号补答该工位裂纹。末张是当前停留位置的已有图，未取得的字段请保留。仍要在此补答时选 record。"
+            if getattr(self.ledger.schema,"survey_only",False):
+                from .choice import one_pass_repair
+                prompt,data=one_pass_repair(self.ledger.schema,self.repair_front,prompt,data)
+            else:
+                data=dict(data,pending_recheck=self.repair_front)
+                prompt+="\n先前的正面漏答，pending_recheck 指向同一工位的另一张实拍，请只用该图号补答该工位裂纹。末张是当前停留位置的已有图，未取得的字段请保留。仍要在此补答时选 record。"
         if self.ask_held:
             if self.ask_held["image_id"] not in shown_ids(data)[:-1] or paired:
                 raise ValueError("Retained original must be attached as history")
@@ -862,6 +878,9 @@ class Loop:
         if self.options.get("bind_attached_pair") and not paired and not self.ids.active:
             from .pending_evidence import prepare
             data,images,prompt,attached=prepare(self,model,data,images,prompt)
+        if getattr(self.robot,"choice_mode",False) and step==1:
+            from .choice import offer_prompt
+            prompt=offer_prompt(prompt,self.ledger.schema,first=True)
         # The current evidence is frozen before making any motion decision.
         if self.recovery_due in self.ledger.facts:
             self.recovery_due=None

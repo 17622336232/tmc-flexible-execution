@@ -88,6 +88,43 @@ def arrival_exposure(movement,camera,first,site,*,bounded):
     return next((n for n,rec in camera.items() if rec[0]==site and rec[1]>=first[1] and rec[2]<=end),None)
 
 
+def survey_reference(cfg,devices):
+    """Same complete camera packet across tasks. Choose findings independently.
+
+    Use the fixed instrument's schema solely to validate the measured
+    attributes. The task generator decides which rows are user findings.
+    This function is never called from a robot decision or simulator reset.
+    """
+    from .inspection_referee import survey_expected
+    from experiments.task_attack.tasks import make_task,SCENES,object_facts
+    from experiments.task_attack.evaluate import _selected
+    from random import Random
+    t=cfg["transfer"]
+    if not t.get("explicit_choice"):
+        return survey_expected(cfg,devices),t["family"]
+    family=t["family"]
+    instrument={"campus":"parking","warehouse":"color_search"}[t["scene"]]
+    if SCENES[family]!=t["scene"]:
+        raise ValueError("Unexpected instrument")
+    families=[k for k in SCENES if not k.endswith("_labels")]
+    text,spec,_=make_task(family,devices,Random(610845+families.index(family)))
+    if text.partition(" 报告中以 object_id")[0]!=cfg["instruction"]:
+        raise ValueError("Does not match the user instruction")
+    required={}
+    for i,d in enumerate(devices,1):
+        obs={k:d[k] for k in t["properties"]}
+        if obs[t["color_when"]]:
+            obs["color"]=d["color"]
+        picked=_selected(object_facts(d),d["identity"],spec)
+        if picked and not set(spec["required"])<=set(obs):
+            raise ValueError("Camera cannot verify this finding")
+        obs.update(asset_id=d["identity"],selected=picked)
+        required["S"+str(i)]=tuple(sorted(obs.items()))
+    if len({d["identity"] for d in devices})!=len(devices):
+        raise ValueError("Ambiguous physical identities")
+    return required,instrument
+
+
 def score(folder,cfg):
     from scripts.flexed_v8_report import check_attempts
     run=read(folder/"result.json")
@@ -99,9 +136,8 @@ def score(folder,cfg):
     devices=read(world/"private/truth.json")["devices"]
     transfer=cfg.get("transfer")
     if transfer and transfer.get("mode")=="survey":
-        from .inspection_referee import survey_expected,survey_item
-        family=transfer["family"]
-        required=survey_expected(cfg,devices)
+        from .inspection_referee import survey_item
+        required,family=survey_reference(cfg,devices)
         parse=lambda row,sites:survey_item(row,sites,family)
         is_release=lambda value:False
         second=None
