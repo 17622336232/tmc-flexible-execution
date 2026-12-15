@@ -27,7 +27,9 @@ FORECAST_GROUPS=(62,63,64,65)
 FORECAST_SOURCES=(59,58,55,56)
 RELEASE_GROUPS=(66,67,68,69)
 RELEASE_SOURCES=(64,65,62,63)
-ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS
+TRANSFER_GROUPS=(70,71,72,73)
+TRANSFER_SOURCES=(49,60,67,61)
+ALL_GROUPS=GROUPS+RELATION_GROUPS+STRUCTURED_GROUPS+SHARED_GROUPS+tuple(CONTINUATIONS)+RECEIPT_GROUPS+FORECAST_GROUPS+RELEASE_GROUPS+TRANSFER_GROUPS
 CLOCK=BASE/"material-01"/"history.json"
 CLOCK_HASH="a70dbe292d526a14c3c3c8f16c86d9612c3e0f041048d21ed6458b11a9e4a257"
 WRITES=CLOCK.parent/"local_writes.json"
@@ -176,6 +178,21 @@ ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有�
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
+    if n in TRANSFER_GROUPS:
+        i=TRANSFER_GROUPS.index(n)
+        source=trial(TRANSFER_SOURCES[i])
+        info=source["transfer"]
+        if info.get("mode")=="paired":
+            text,spec,_=make_task(info["family"],[dict(identity=k,temperature=0)
+                                   for k in info["public_names"]],Random(920000+n))
+            if info["properties"]!=spec["required"]:
+                raise ValueError("Mismatched public camera")
+            source["instruction"]=text.partition(" 报告中以 object_id")[0]+FORMAT
+        return dict(source,id="row-cross%02d"%n,seed=610840+n,
+                    separate_outstanding=True,receipt_exchange=True,forecast_sha256=FORECAST_HASH,
+                    schedule_released=True,certify_implicit=True,forecast_released=True,
+                    cohort="transfer-02",order=[ARM[j] for j in ORDERS[(i+3)%len(ORDERS)]],
+                    purpose="Matched transfer, clarify local predicates, keep valid ties and preserve user controls.")
     if n in RELEASE_GROUPS:
         i=RELEASE_GROUPS.index(n)
         source=trial(RELEASE_SOURCES[i])
@@ -286,6 +303,8 @@ def controls(cfg):
         ctrl["policy"].update(balance_layouts=True,match_follow_writes=True)
     if cfg.get("schedule_released") is True:
         ctrl["policy"].update(schedule_released=True)
+    if cfg.get("certify_implicit") and cfg.get("forecast_released"):
+        ctrl["policy"].update(certify_implicit=True,forecast_released=True)
     return ctrl
 
 
@@ -353,6 +372,9 @@ def files(cfg,reg=None):
     if cfg.get("schedule_released") is True:
         batch=RELEASE_GROUPS
         extra.extend(path(n) for n in RELEASE_SOURCES)
+    if cfg.get("certify_implicit") and cfg.get("forecast_released"):
+        batch=TRANSFER_GROUPS
+        extra.extend(path(n) for n in TRANSFER_SOURCES)
     if "amends" in cfg:
         for replacement,(old,seal) in CONTINUATIONS.items():
             home=BASE/trial(old)["id"]

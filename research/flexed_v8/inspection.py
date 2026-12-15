@@ -147,7 +147,7 @@ on_finish 为 return_verified 表示证据已齐且选择回 H 或仅记录最�
 
     def branch(self):
         if self.collective:
-            return "已收到所有 S 的有效计数，并按用户要求的全排比较结果入选。最后一次计数后须再次查询所有工位，不能使用先前暂未放行的结果"
+            return "已收到所有 S 的有效计数，并按用户要求的全排比较结果入选。计数齐全后，逐处用 iv 查询已有记录中的当前入选状态。iv 是本地查询，不重新发图。p 会将照片送去判读，仍可在确需复核时使用。不能沿用计数尚未齐全时的入选状态"
         return self.rule
 
     def query(self):

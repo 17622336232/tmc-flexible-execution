@@ -100,6 +100,7 @@ class MaterialWork(PairedWork):
         return self.observed(loop.held)
 
     def check(self,frame,step):
+        r=self.robot
         start=perf_counter()
         limit=start+self.loop.options["compute_ms"]*.001
         tours={self.plan.route(self.book.facts,w,self.delayed) for w in self.plan.active_bits(self.book.facts)}
@@ -109,9 +110,32 @@ class MaterialWork(PairedWork):
         proof=reserve(tours,frame,self.robot.flight.goals,self.loop.options,
                       stored=available,
                       historical=bool(self.historical),until=limit)
+        replacement=None
+        scope=getattr(r,"timing_scope",None)
+        opt=self.loop.options
+        if (not proof["ok"] and opt.get("certify_implicit") and self.loop.method=="flexed"
+                and not frame.pending and not self.delayed and not source and not self.loop.held
+                and not self.book.facts and not self.group and self.valid() and scope and scope.defer
+                and proof["reason"]!="calculation-limit" and perf_counter()<limit):
+            from .receipt_swap import alternate_reserve
+            replacement=alternate_reserve(self.plan,frame,r.flight.goals,opt,until=limit)
+            if replacement:
+                refreshed=self.frame()
+                candidate=replacement["proof"]
+                if (not self.valid() or self.book.facts or self.loop.held or self.saved or self.historical
+                        or r.timing_scope!=scope or refreshed.at!=frame.at or refreshed.sends!=frame.sends
+                        or refreshed.repair_available!=frame.repair_available or refreshed.motion!=frame.motion
+                        or refreshed.seconds<candidate["seconds"] or perf_counter()>=limit):
+                    replacement=None
+                else:
+                    replacement["rejected"]=proof
+                    proof=candidate
         duration=perf_counter()-start
         if perf_counter()>=limit:
             proof.update(ok=False,reason="calculation-limit")
+        if replacement and proof["ok"]:
+            self.plan=replace(self.plan,follow=replacement["order"])
+            self.robot.log("certified-alternative",step=step,**replacement)
         self.robot.log("selection",step=step,stage="remaining",selected="continue" if proof["ok"] else "handback",
                        why="remaining-resources",proof=proof,compute_s=duration)
         return proof["ok"]

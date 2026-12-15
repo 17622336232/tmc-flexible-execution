@@ -224,6 +224,50 @@ def exchange(plan,facts,frame,schema,costs,opt,*,held,until):
         return finish("same-work-paired-cost")
     return finish("preserve")
 
+def future_window(plan,facts,later,frame,schema,costs,opt,order,cal,until):
+    """First inter-question window of an already authorized on-site suffix.
+
+    Project the real guard at the next question. Use no future answer, no
+    shutter that has not yet succeeded, and no time observed after this
+    decision. A clock lacking a supported age origin earns no credit.
+    The live controller must still reconfirm every physical step.
+    """
+    from .paired_choice import steps
+    result=dict(credit_s=0.,why="not-supported")
+    a,b=order[:2]
+    if not opt.get("require_write") or perf_counter()>=until:
+        return result
+    bound=opt["compute_ms"]*.001
+    age=bound+.005
+    hops=steps(costs.goals,frame.at,a)
+    price=hops*opt["move_bound"]
+    elapsed=price+opt["photo_bound"]+(hops+2)*opt["check_bound"]+bound+age
+    # A service reservation for the next question has not been spent.
+    # reserve() separately charges its full duration and future repairs.
+    pending=replace(frame,at=a,pending=True,motion=frame.motion-price,seconds=frame.seconds-elapsed)
+    if pending.seconds<=0. or pending.motion<=0. or pending.sends<=0:
+        return result
+    current=role(plan,schema,(a,))
+    if reservation_basis(costs.prior.get("two_views",()),current,1,opt):
+        return result
+    exposure=overlap_interval(cal,(a,),cal.move(a,b)+cal.shot)
+    if not exposure or exposure["low"]<=age:
+        return result
+    scheduled=replace(plan,follow=order+tuple(k for k in plan.follow if k not in order))
+    q=select(scheduled,facts,later,pending,schema,costs,opt,age,order,until=until)
+    key=q["selected"]
+    result.update(why=q["why"],selected=key,origin=a,target=b,age=age)
+    if (not key.startswith("G") or q.get("target")!=b or not q.get("proof",{}).get("ok")
+            or q.get("blocks",0)<opt["min_rows"] or perf_counter()>=until):
+        return result
+    quote=q["scores"][key]
+    if quote.get("risk_delta",1.)>0 or not quote.get("accepted"):
+        return result
+    result.update(credit_s=max(0.,min(exposure["low"]-age,quote["gain_s"])-bound),
+                  service_blocks=exposure["blocks"],gain_s=quote["gain_s"])
+    return result
+
+
 def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
     """Choose the next stop only after a measured release, without any live job.
 
@@ -320,8 +364,68 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
             best=dict(proposed=order,gain_s=gain,alternative_s=price,proof=proof)
     if not best:
         return finish("no-legal-alternative")
+    if (opt.get("forecast_released") and best["gain_s"]<=opt["margin"]
+            and nominal-best["alternative_s"]>opt["margin"]+slack):
+        # Only extend the cheapest certified contender. A common missing
+        # service earns zero benefit on both routes. With neither waiting
+        # opportunity, the proposed serial schedule must still be better.
+        outlook=future_window(plan,facts,later,entry,schema,costs,opt,best["proposed"],cal,until)
+        credit=min(debit,outlook["credit_s"])
+        net=nominal-best["alternative_s"]-debit+credit
+        result.update(projected=outlook,credit_s=credit,without_credit_s=best["gain_s"])
+        best["gain_s"]=min(net,net*(1.-loss))-slack
     result.update(best)
     if best["gain_s"]<=opt["margin"]:
         return finish("preserve")
     result.update(selected="reorder",order=best["proposed"])
     return finish("same-released-work")
+
+def alternate_reserve(plan,frame,goals,opt,*,until):
+    """Fill an omitted follow-up order when its initial default is infeasible.
+
+    No early visit is issued or credited. Compare a *single* causal order
+    against every still compatible tie set, including all ties together.
+    Protect every survey, terminal condition and recovery in the old scope.
+    """
+    from itertools import permutations
+    from .dual_sensor import opposite
+    if (frame.pending or not plan.order or frame.at!=plan.order[0] or not plan.follow_implicit
+            or not plan.collective or not plan.delay or not plan.finish or plan.named
+            or plan.priority or plan.immediate_follow or plan.combine_follow
+            or not 2<=len(plan.follow)<=4 or len(set(plan.follow))!=len(plan.follow)
+            or len(plan.order)!=len(plan.follow) or not set(plan.order+plan.follow)<=set(goals)
+            or set(plan.order)!={opposite(k) for k in plan.follow}
+            or opt.get("disable_defer")):
+        return None
+    entry=replace(frame,seconds=frame.seconds-opt["compute_ms"]*.001)
+    cases=[(world,plan.route({},world,False)) for world in plan.active_bits({})]
+    if not cases:
+        return None
+    edges={}
+    best=None
+    considered=passed=0
+    for order in permutations(sorted(plan.follow)):
+        if order==plan.follow:
+            continue
+        if perf_counter()>=until:
+            return None
+        variant=replace(plan,follow=order)
+        alternate=[]
+        for world,original in cases:
+            route=variant.route({},world,False)
+            if (not route or route[0]!=original[0] or sorted(route)!=sorted(original)
+                    or tuple(k for g in route for k in g if k in plan.order)!=plan.order):
+                return None
+            alternate.append(route)
+        considered+=1
+        proof=reserve(set(alternate),entry,goals,opt,until=until,legs=edges)
+        if proof["ok"]:
+            passed+=1
+            rank=(proof["seconds"],proof["motion"],proof["sends"],order)
+            if best is None or rank<best[0]:
+                best=rank,proof
+    if not best or perf_counter()>=until:
+        return None
+    rank,proof=best
+    return dict(order=rank[-1],proof=proof,considered=considered,admissible=passed,
+                original=plan.follow,branches=len(cases))
