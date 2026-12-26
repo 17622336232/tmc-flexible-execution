@@ -358,6 +358,9 @@ class MaterialWork(PairedWork):
                                     r.costs,options,allowed,limit)
         result=select(quoted,known,self.delayed,current,self.book.schema,r.costs,options,
                       now-origin,allowed,stored=stored,until=limit,remote=remote)
+        if options.get("required_transit") and not stored and not remote and quoted==self.plan:
+            from .required_transit import propose
+            result=propose(self,current,known,signal,result,options,limit,now)
         if quoted!=self.plan and result["selected"]!="W":
             original={self.plan.route(known,w,self.delayed) for w in self.plan.active_bits(known)}
             witness=reserve(original,current,r.flight.goals,options,until=limit)
@@ -409,9 +412,12 @@ class MaterialWork(PairedWork):
                        and self.valid() and self.book.facts==known):
                     choice,expires=self.quote(known,frame,signal,stored)
                     site=choice.get("target")
+                    transit="via_pose" in choice
+                    if transit:
+                        from .required_transit import matched,move as transit_move
                     if choice["selected"]!="W":
                         if (task.done() or not self.valid() or r.ledger.facts!=known or r.active()!=choice["at"]
-                                or not r.single_leg(site) or not r.may_capture(site)
+                                or not (matched(r,choice) if transit else r.single_leg(site)) or not r.may_capture(site)
                                 or frame.sends-1!=model.request_budget.limit-model.calls
                                 or choice["proof"]["sends"]>frame.sends or monotonic()>=expires):
                             choice.update(selected="W",why="changed-or-unavailable")
@@ -427,10 +433,21 @@ class MaterialWork(PairedWork):
                             continue
                         break
                     proof=dict(choice["proof"],valid_until=expires)
-                    issued,_=launch(loop,task,lambda:r.move(site,single=True),proof=proof,event="advance",
+                    command=(lambda:transit_move(r,choice,monotonic)) if transit else (lambda:r.move(site,single=True))
+                    issued,arrived=launch(loop,task,command,proof=proof,event="advance",
                                  step=step,site=site,origin=r.active(),selected=choice["selected"],sent=signal.sent_at,
-                                 local_write=getattr(signal,"written_at",None))
+                                 local_write=getattr(signal,"written_at",None),
+                                 **({"intermediate_for":choice["via_target"]} if transit else {}))
                     if not issued:
+                        break
+                    if transit:
+                        if not arrived:
+                            # Still at the send origin. Consume the first
+                            # response exactly once before doing more work.
+                            break
+                        target=site
+                        loop.held=None
+                        r.log("intermediate-arrival",step=step,at=site,remaining=choice["via_target"])
                         break
                     if self.historical and not stored:
                         # The physical location has changed. The historical
