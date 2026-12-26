@@ -1,0 +1,9 @@
+version,arm,reference,total,mean_time_s,net_s,faster,slower,worst_loss_s,expirations
+extra-return-stress,active-et,et,490,58.383363,5.523323,256,0,0.0,0
+new-positions-only,active-et,et,490,58.383363,5.523323,256,0,0.0,0
+extra-return-stress,active-ee,ee,490,59.045425,0.0,0,0,0.0,0
+new-positions-only,active-ee,ee,490,59.045425,0.0,0,0,0.0,0
+extra-return-stress,active-te,te,490,57.261543,0.518472,56,18,15.409079,0
+new-positions-only,active-te,te,490,56.968592,0.811424,56,0,0.0,0
+extra-return-stress,active-tt,tt,490,55.134062,5.219307,292,0,0.0,0
+new-positions-only,active-tt,tt,490,55.134062,5.219307,292,0,0.0,0

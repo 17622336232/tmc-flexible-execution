@@ -74,7 +74,8 @@ class PairedWork:
             from dataclasses import replace
             from .paired_choice import first_batch
             self.priced=True
-            quote=first_batch(self.plan,self.frame(),self.book.schema,r.costs,loop.options,r.timing_scope)
+            quote=first_batch(self.plan,self.frame(),self.book.schema,r.costs,loop.options,r.timing_scope,
+                              delayed=self.delayed)
             if quote.get("changed"):
                 live=self.frame()
                 check=quote.get("proof",{})
@@ -139,7 +140,8 @@ class PairedWork:
             t=perf_counter()
             if relation:
                 from .task_constraints import bind_relation
-                bound=bind_relation(r,reply,data.get("authorized_task"),typed=loop.options.get("typed_guards",False))
+                bound=bind_relation(r,reply,data.get("authorized_task"),typed=loop.options.get("typed_guards",False),
+                                    width_preference=loop.options.get("width_preference") is True)
                 # A missing adjunct keeps the normal path. A decline,
                 # rejected proposal, or revoked offer ends solicitation.
                 self.allow_offer=isinstance(reply,dict) and "work" not in reply and not reply.get("report")
@@ -148,7 +150,8 @@ class PairedWork:
                 self.plan,self.delayed=bound if bound else (None,False)
                 status=("confirmed" if bound else "omitted" if self.allow_offer else
                         "declined" if isinstance(reply,dict) and reply.get("work") is None else "inconsistent")
-                r.log("relation-response",step=loop.step,status=status,visible=len(self.book.facts))
+                meta=({"deferred_at_entry":self.delayed} if loop.options.get("width_preference") else {})
+                r.log("relation-response",step=loop.step,status=status,visible=len(self.book.facts),**meta)
             elif r.timing_scope:
                 if loop.options.get("material_schedule"):
                     from .task_constraints import partial_plan as compile_plan

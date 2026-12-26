@@ -511,7 +511,8 @@ class Loop:
                 if self.options.get("relation_binding"):
                     from .task_constraints import relation_prompt
                     self.system=relation_prompt(schema,base_system,typed=self.options.get("typed_guards",False),
-                                                constrained=self.options.get("separate_outstanding",False))
+                                                constrained=self.options.get("separate_outstanding",False),
+                                                width_preference=self.options.get("width_preference") is True)
                 else:
                     self.system=base_system+"\n"+material_prompt(schema)
                 self.linked=MaterialWork(self)

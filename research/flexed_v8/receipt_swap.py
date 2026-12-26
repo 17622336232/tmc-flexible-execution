@@ -268,7 +268,8 @@ def future_window(plan,facts,later,frame,schema,costs,opt,order,cal,until):
     return result
 
 
-def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived=None,held=False):
+def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived=None,held=False,
+                   retired=None):
     """Choose the next stop only after a measured release, without any live job.
 
     A bit here is an acceptance in the evidence ledger, never a guessed
@@ -281,6 +282,12 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
     result=dict(selected="hold-order",at=frame.at,candidates=0,feasible=0)
     local=bool(opt.get("arrival_exchange") and arrived and arrived==frame.at and
                arrived in ready and arrived not in facts and arrived in plan.follow)
+    flexible=opt.get("release_geometry") is True
+    dropped=bool(flexible and not arrived and not held and retired and retired==frame.at
+                 and retired in plan.follow and retired not in ready and retired not in facts
+                 and facts.get(opposite(retired)) is False)
+    if dropped:
+        result.update(retired=retired)
     if local:
         result.update(arrived=arrived,shutter_paid=held)
     def finish(reason):
@@ -291,9 +298,11 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
             result["order"]=result["before"]
         return result
     if (not opt.get("schedule_released") or not plan.follow_open or not plan.advance
-            or not plan.finish or not plan.delay or plan.named or plan.combine_follow
+            or not plan.finish or not plan.delay or plan.named
+            or plan.combine_follow and not (flexible and plan.follow_implicit and opt.get("typed_camera"))
             or frame.pending or opt.get("disable_defer") or opt.get("disable_experience")
-            or opt.get("disable_forward") or not costs.shots or frame.at not in facts and not local
+            or opt.get("disable_forward") and not flexible or not costs.shots
+            or frame.at not in facts and not local and not dropped or retired and not dropped
             or (held or arrived) and not local
             or frame.at not in costs.goals or "H" not in costs.goals
             or len(plan.order)!=len(set(plan.order)) or len(plan.follow)!=len(set(plan.follow))
@@ -304,15 +313,15 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         return finish("scope")
     due=tuple(k for k in plan.follow if facts[opposite(k)] is True and k not in facts)
     result.update(before=due,order=due)
-    if local and due and due[0]==arrived:
+    if local and due and due[0]==arrived and not flexible:
         return finish("already-first")
     if (not 2<=len(due)<=4 or len(ready)!=len(due) or set(ready)!=set(due)
             or not set(due)<=set(costs.goals)
             or len({role(plan,schema,(k,)) for k in due})!=1):
         return finish("different-remaining-requirements")
     # An independent ledger and the actual conditional continuation must
-    # agree. A multi-image question would have a different service risk.
-    expected=tuple((k,) for k in due)
+    # agree. Never change the proposed question partition here.
+    expected=(due,) if plan.combine_follow else tuple((k,) for k in due)
     worlds=list(plan.active_bits(facts))
     if not worlds or any(plan.route(facts,w,later)!=expected for w in worlds):
         return finish("not-independent")
@@ -326,13 +335,21 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
     if not base["ok"]:
         return finish("reference-reserve")
     cal=Calendar(plan,schema,frame,costs,opt,0.)
+    if plan.combine_follow:
+        return collect_released(plan,facts,later,worlds,cal,check,due,local,arrived,held,until,
+                                result,finish)
+    # Only the new post-flight cases need a new return stress. A
+    # confirmed unmodified pose already has its own calibrated estimate.
+    changed_origin=dropped or local and due[0]==arrived
     # If the confirmed current image could be saved for the very next
     # question, the incumbent does not owe a physical return to that pose.
     # Its held remote service has its own unshared window. Keep the
     # incumbent in that case, rather than tilting the comparison.
     if local and held and due[1]==arrived:
         return finish("incumbent-can-reuse")
-    nominal=cal.tail(frame.at,frozenset(),expected)
+    # Both sides can use the same arrival exposure at the first site.
+    locked=frozenset((arrived,)) if local and held and due[0]==arrived else frozenset()
+    nominal=cal.tail(frame.at,locked,expected)
     if cal.extrapolated or not isfinite(nominal) or nominal>=entry.seconds:
         return finish("unpriced-or-clipped")
     # A full service overlap ceiling is debited for each inter-question
@@ -345,7 +362,7 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         if not clock:
             return finish("missing-history")
         intervals.append(clock)
-    debit=sum(x["high"] for x in intervals)
+    debit=0. if opt.get("disable_forward") else sum(x["high"] for x in intervals)
     loss=min(1.,len(due)*max(x["loss"] for x in intervals))
     result.update(original_s=nominal,debited_s=debit,loss=loss,risk_delta=0.,
                   risk_basis="same-field-width-and-on-site-questions",
@@ -372,6 +389,9 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         # Same multiset of on-site roles. Stress all of their historical
         # failure mass together. A shared failure earns no positive gain.
         delta=nominal-price-debit
+        if changed_origin and order[-1]!=due[-1]:
+            from .phase_history import home_stress
+            delta-=home_stress(costs,due[-1],order[-1],opt["min_rows"])
         gain=min(delta,(1.-loss)*delta)-slack
         if best is None or gain>best["gain_s"]:
             best=dict(proposed=order,gain_s=gain,alternative_s=price,proof=proof)
@@ -385,6 +405,9 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         outlook=future_window(plan,facts,later,entry,schema,costs,opt,best["proposed"],cal,until)
         credit=min(debit,outlook["credit_s"])
         net=nominal-best["alternative_s"]-debit+credit
+        if changed_origin and best["proposed"][-1]!=due[-1]:
+            from .phase_history import home_stress
+            net-=home_stress(costs,due[-1],best["proposed"][-1],opt["min_rows"])
         result.update(projected=outlook,credit_s=credit,without_credit_s=best["gain_s"])
         best["gain_s"]=min(net,net*(1.-loss))-slack
     result.update(best)
@@ -392,6 +415,66 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         return finish("preserve")
     result.update(selected="reorder",order=best["proposed"])
     return finish("same-released-work")
+
+
+def collect_released(plan,facts,later,worlds,cal,check,due,local,arrived,held,until,result,finish):
+    """Fill an *unspecified* acquisition order for one already authorized job.
+
+    No new service or service credit. The exact same question fields and
+    evidence order are preserved separately. Charge the full bounded
+    service in both reserves and never trade a worse approach for an
+    estimated faster return. A final failure still gets the full horizon.
+    """
+    from itertools import permutations
+    from .phase_history import home_stress
+    opt=cal.options
+    def clocks(order):
+        loc=cal.frame.at
+        t=0.
+        for i,k in enumerate(order):
+            t+=cal.move(loc,k)
+            if i or not (held and loc==arrived==k):
+                t+=cal.shot
+            loc=k
+        return t,cal.move(loc,"H")
+    motion,home=clocks(due)
+    original=motion+home
+    slack=opt["compute_ms"]*.001
+    if not isfinite(original) or original+opt["service_bound"]+slack>=cal.frame.seconds:
+        return finish("unpriced-or-clipped")
+    result.update(original_s=original,debited_s=0.,question_order=due,margin=opt["margin"],
+                  risk_basis="unchanged-planned-group-conditional-on-measurement",
+                  service_credit_s=0.,conditional_on_acceptance=True)
+    rest=tuple(k for k in plan.follow if k not in due)
+    best=None
+    for order in permutations(due):
+        if perf_counter()>=until:
+            return finish("calculation-limit")
+        if order==due or local and order[0]!=arrived:
+            continue
+        result["candidates"]+=1
+        alt=replace(plan,follow=order+rest)
+        if any(alt.route(facts,w,later)!=(order,) for w in worlds):
+            continue
+        proof=check((order,))
+        if not proof["ok"]:
+            continue
+        result["feasible"]+=1
+        walk,back=clocks(order)
+        stress=home_stress(cal.costs,due[-1],order[-1],opt["min_rows"])
+        # No earnings from an earlier final answer, a shorter service
+        # or from an unsupported change to the home origin alone.
+        saving=min(motion-walk,original-walk-back-stress)-slack
+        if isfinite(saving) and (best is None or saving>best["gain_s"]):
+            best=dict(proposed=order,gain_s=saving,alternative_s=walk+back,
+                      stressed_return_s=stress,proof=proof)
+    if not best:
+        return finish("no-legal-alternative")
+    result.update(best)
+    if best["gain_s"]<=opt["margin"]:
+        return finish("preserve")
+    result.update(selected="reorder",order=best["proposed"])
+    return finish("implicit-acquisition-order")
 
 def alternate_reserve(plan,frame,goals,opt,*,until):
     """Fill an omitted follow-up order when its initial default is infeasible.

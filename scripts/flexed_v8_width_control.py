@@ -45,12 +45,12 @@ def proposal(cfg,work,arm):
     return value
 
 
-def replay(n,bits,profile,arm,offer,h,calendar,*,experiment=None):
+def replay(n,bits,profile,arm,offer,h,calendar,*,experiment=None,watch=None,clock_class=Camera):
     cfg=study(n)
     opts=controls(cfg)
     events=[]
     cams=[]
-    class Frozen(Camera):
+    class Frozen(clock_class):
         measured=True
         def request(self,prompt,data,images):
             if not self.calls and not self.dispatch_signal:
@@ -78,6 +78,8 @@ def replay(n,bits,profile,arm,offer,h,calendar,*,experiment=None):
             raise ValueError("No proof of issued intervention")
     if not set(cam.final_exposures)<=set(cam.accepted):
         raise ValueError("Unobserved or lost fact")
+    if watch:
+        watch(events,cam)
     return dict(complete=True,first_width=width,best_first_s=r["elapsed"],
                 **{k:r[k] for k in ("elapsed","wait","overlap","travel","calls","shots",
                                      "P","G","delayed","cpu_ms","expired")})

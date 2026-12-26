@@ -363,6 +363,12 @@ class MaterialWork(PairedWork):
                         if alt.follow!=self.plan.follow and alt.combine_follow:
                             self.question_order=self.plan.follow
                         self.plan=alt
+                        # Matched mechanism control. Keep this same flight
+                        # but stop before the shutter. Never create a
+                        # synthetic photograph or a second paid request.
+                        if loop.options.get("movement_only"):
+                            r.log("held-shutter",step=step,site=site)
+                            break
                     if task.done() or not self.valid() or not r.may_capture(site):
                         break
                     try:
@@ -409,13 +415,23 @@ class MaterialWork(PairedWork):
         """The verified answer, not an estimated last sign, unlocks this gate."""
         loop,b,r=self.loop,self.book,self.robot
         opt=loop.options
+        from .dual_sensor import opposite
+        dynamic=opt.get("release_geometry") is True
+        retired=bool(dynamic and early and early==r.active() and early in self.plan.follow
+                     and early not in b.facts and b.facts.get(opposite(early)) is False
+                     and early not in {v.name for v in b.outstanding})
         arrival=bool(opt.get("arrival_exchange") and early and early==r.active()
-                     and early not in b.facts and b.permits(early))
-        if (not opt.get("schedule_released") or loop.method!="flexed" or early and not arrival or self.saved
-                or self.historical or loop.held and not arrival or self.question_order or not self.valid()
+                     and early not in b.facts and not retired and b.permits(early))
+        if (not opt.get("schedule_released") or loop.method!="flexed"
+                or (early or loop.held) and not (arrival or retired) or self.saved
+                or self.historical or self.question_order and not dynamic or not self.valid()
                 or not self.plan.follow_open or not r.timing_scope or not r.timing_scope.defer
                 or not r.timing_scope.parallel or not r.timing_scope.applies(task,r)
                 or not set(self.plan.order)<=set(b.facts) or len(b.outstanding)<2):
+            return
+        if self.plan.combine_follow and (not dynamic or not r.timing_scope.combine
+                or not self.plan.follow_implicit or self.question_order and
+                set(self.question_order)!=set(self.plan.follow)):
             return
         from .receipt_swap import order_released
         start=perf_counter()
@@ -439,7 +455,8 @@ class MaterialWork(PairedWork):
         if not admitted():
             return
         quote=order_released(self.plan,known,self.delayed,frame,b.schema,r.costs,opt,
-                             ready=ready,until=limit,arrived=early if arrival else None,held=bool(held))
+                             ready=ready,until=limit,arrived=early if arrival else None,
+                             held=bool(held) and not retired,retired=early if retired else None)
         if quote["selected"]=="reorder":
             order=quote["order"]
             live=self.frame()
@@ -453,6 +470,8 @@ class MaterialWork(PairedWork):
                 quote.update(selected="hold-order",why="changed-or-expired",order=quote["before"])
             else:
                 rest=tuple(k for k in self.plan.follow if k not in ready)
+                if self.plan.combine_follow and not self.question_order:
+                    self.question_order=self.plan.follow
                 self.plan=replace(self.plan,follow=order+rest)
         r.log("selection",step=loop.step,stage="released-order",ready=ready,
               compute_s=perf_counter()-start,**quote)

@@ -16,13 +16,15 @@ def group_kind(plan,schema):
     return schema.name(plan.order[0])
 
 
-def checks(plan,schema,options,scope,frame):
+def checks(plan,schema,options,scope,frame,*,delayed=False):
     """A single named target can legally stop early. Never make four compulsory."""
     return (options.get("typed_camera") and scope.combine and plan.finish and not frame.pending
             and not plan.named and not plan.batch and not plan.priority and not plan.immediate_follow
             and len(plan.order)==4 and all(k.startswith("S") for k in plan.order)
             and set(plan.order)=={"S"+d[1:] for d in plan.follow}
-            and not plan.combine_follow and (plan.collective or scope.defer and plan.delay
+            and (not plan.combine_follow or options.get("width_preference") and options.get("program_calendar")
+                 and (plan.collective or delayed))
+            and (plan.collective or scope.defer and plan.delay
                 and not options.get("disable_defer"))
             and (plan.gated or "blocked" in dict(plan.filters)) and frame.at==plan.order[0])
 
@@ -129,7 +131,7 @@ def service_span(sample,legs):
                               zip(sample["duration"],sample["write_s"],legs))
 
 
-def policies(original,sweep,other,cal,world):
+def policies(original,sweep,other,cal,world,*,delayed=False):
     """The unamended direct continuation and a predeclared deferred stream.
 
     The former waits at each point before relying on the new answer. The
@@ -139,7 +141,7 @@ def policies(original,sweep,other,cal,world):
     intervention on the last reply needs a separate, live certificate.
     """
     proposed,stream=common_phase(sweep,other,world,cal)
-    direct=original.route({},world,False)
+    direct=original.route({},world,delayed)
     if sorted(direct)!=sorted(stream):
         raise ValueError("Changed task obligations")
     extra=movement(cal,direct)-movement(cal,proposed)
@@ -260,7 +262,7 @@ def order_for_both(plan,cal,worlds,work,edges,until):
     set. The optional order only takes effect if grouping also wins.
     """
     opt=cal.options
-    if (not plan.follow_open or not plan.delay or opt.get("disable_defer")
+    if (not plan.follow_open or not plan.delay or opt.get("disable_defer") or plan.combine_follow
             or not opt.get("return_sweep") or not opt.get("frame_rejoin")):
         return plan,{}
     opposite_order=tuple(opposite(k) for k in reversed(plan.order))
@@ -282,7 +284,7 @@ def order_for_both(plan,cal,worlds,work,edges,until):
                                                min_s=min(diffs),max_s=max(diffs),proof=proof)
 
 
-def assess(plan,frame,schema,costs,opt,scope):
+def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     """Compare two complete schedules from one state; prices are empirical."""
     start=perf_counter()
     limit=start+opt["compute_ms"]*.001
@@ -292,7 +294,7 @@ def assess(plan,frame,schema,costs,opt,scope):
         if perf_counter()>=limit:
             verdict.update(why="calculation-limit",selected="each",changed=False)
         return verdict
-    if not checks(plan,schema,opt,scope,frame) or not costs.shots:
+    if not checks(plan,schema,opt,scope,frame,delayed=delayed) or not costs.shots:
         return finish("unchanged-primary-order")
     uniform=opt.get("program_calendar",False)
     series=costs.prior.get("stage_series",())
@@ -312,7 +314,7 @@ def assess(plan,frame,schema,costs,opt,scope):
     if change:
         verdict.update(sweep_check=change)
     routes=[{p.route({},w,delayed) for w in worlds} for p,delayed in
-            ((plan,False),(sweep,True),(alt,False))]
+            ((plan,delayed),(sweep,True),(alt,False))]
     guards=[reserve(group,work,costs.goals,opt,legs=edges,until=limit) for group in routes]
     verdict.update(reference=guards[0],stream=guards[1],proof=guards[2])
     if not all(g["ok"] for g in guards):
@@ -325,7 +327,7 @@ def assess(plan,frame,schema,costs,opt,scope):
         if perf_counter()>=limit:
             return finish("calculation-limit")
         n=sum(world[k] for k in plan.order)
-        delta,loss=(policies(plan,sweep,alt,cal,world) if uniform else
+        delta,loss=(policies(plan,sweep,alt,cal,world,delayed=delayed) if uniform else
                     direct_effect(sweep,alt,cal,world,scope.parallel))
         old=costs_by_count.get(n,(delta,0.))
         costs_by_count[n]=min(delta,old[0]),max(loss,old[1])

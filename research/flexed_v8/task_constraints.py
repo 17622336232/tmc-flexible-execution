@@ -447,7 +447,7 @@ def partial_plan(robot,reply,task,*,continuation=False,anchor=None):
                   leading=first[0],aggregate=plan.collective,single=plan.named)
     return plan
 
-def relation_prompt(schema,base,*,typed=False,constrained=False):
+def relation_prompt(schema,base,*,typed=False,constrained=False,width_preference=False):
     """Put the optional semantic offer where the normal JSON shape is declared.
 
     GPT need not generate a time policy. A null value or missing field
@@ -481,17 +481,33 @@ def relation_prompt(schema,base,*,typed=False,constrained=False):
                         '范围填 one 或 all。编号用字符串，直接观察的是否条件用布尔值，不要填写推导条件。')
         condition+=('work 只含上述字段和后文列出的可选路线或分组偏好。'
                     '原因与说明写在 work 外的 reason。若有无法表达的执行限制请把 work 写为 null。')
+    if width_preference:
+        if not (typed and constrained) or condition.count('"finish":"H"')!=1:
+            raise ValueError("Width preference requires a verified work schema")
+        # A meaningful choice in the existing controller turn, without
+        # an example answer, an inferred grant or any extra request.
+        condition=condition.replace('"finish":"H"',
+                  '"on_read":"首批方式","on_follow":"复查方式","finish":"H"')
+        condition=condition.replace("可选路线或分组偏好","可选路线偏好")
+        condition+=("请单独考虑首批和复查的判读方式，按用户目标和当前状态各选一个。"
+                    "each 逐处判读，较早拿到结果，可以据此决定下一步。"
+                    "together 先拍齐这批需要且已获许可的照片再合读，减少请求但要等照片拍齐。"
+                    "能提前结束时不必查完整排。偏好不能代替许可。无把握的偏好可省略。")
+    description=("可以确认时在 work 写范围、核对条件、判读偏好和终点。" if width_preference else
+                 "可以确认时 work 只需写 coverage、核对条件和 finish（完成后返回的工位）。")
+    how=("已获得的事实不重做。" if width_preference else
+         "可选 on_read 和 on_follow 分别给首批及复查判读的偏好，each 是逐处，together 是先拍齐再判读。已获得的事实不重做。")
     return base+"""
 这是一次普通的机器人决策。请照常给出 action，同时在同一 JSON 中明确给出 work（对象或 null）。
 该字段只用来表达未完成的检查和证据关系。缺少关系、现场限制不清、另有强制顺序或不愿委托时写 null，由你继续正常执行。
-可以确认时 work 只需写 coverage、核对条件和 finish（完成后返回的工位）。"""+condition+"""
+"""+description+condition+"""
 你选择首个动作。若有路线偏好，sweep 可只写从本次 move 开始的同一视角工位，after_survey 可写另一视角的偏好顺序。
-可选 on_read 和 on_follow 分别给首批及复查判读的偏好，each 是逐处，together 是先拍齐再判读。已获得的事实不重做。
+"""+how+"""
 受托工具仅在任务、平台和现场许可内调整时间顺序。保留原本的取证、判读、报告和返航要求。遇到未决项交回你控制。
 若普通决策已收齐所有实拍证据，可在回 H 的 move 附 report 的 outcome 为 accepted、include_verified 为 true 授权到位交付。"""
 
 
-def bind_relation(robot,reply,task,*,typed=False):
+def bind_relation(robot,reply,task,*,typed=False,width_preference=False):
     """Validate a compact response now or at a later normal observation.
 
     Absence of a proposal is not a grant. A later offer has effect only
@@ -569,7 +585,15 @@ def bind_relation(robot,reply,task,*,typed=False):
     if (typed and not book.rows and not named and not proposed.follow_implicit
             and proposed.delay and proposed.advance and robot.timing_scope.independent_follow):
         proposed=replace(proposed,advisory_follow=True)
-    for delayed in ((False,True) if proposed.delay and not proposed.named else (False,)):
+    # A request to read the released follow-ups together is an ordinary
+    # plan preference, not permission to delay. At a later handoff
+    # try that preference first, but preserve the ordinary next move.
+    grouped_tail=(width_preference and typed and not proposed.named
+                  and proposed.combine_follow and not proposed.batch and not proposed.collective)
+    if grouped_tail and not proposed.delay:
+        return None
+    alternatives=(False,True) if proposed.delay and not proposed.named else (False,)
+    for delayed in ((True,False) if grouped_tail else alternatives):
         group=proposed.next(book.facts,delayed)
         if group and group[0]==start and all(book.permits(k) for k in group):
             return proposed,delayed

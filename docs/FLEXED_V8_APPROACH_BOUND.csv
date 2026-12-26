@@ -1,0 +1,15 @@
+group,advances,status,elapsed_s,motion_only_s,shutter_s,requests,reason
+74,0,no-local-advance,,,,,
+75,1,supported,49.853495,49.787119,-0.066376,5,
+76,1,unsupported,,,,,unverified-response
+77,0,no-local-advance,,,,,
+78,0,no-local-advance,,,,,
+79,0,no-local-advance,,,,,
+80,0,no-local-advance,,,,,
+81,0,no-local-advance,,,,,
+82,1,unsupported,,,,,changed-commitments
+83,1,supported,52.00226,52.00226,0.0,2,
+84,0,no-local-advance,,,,,
+85,0,no-local-advance,,,,,
+86,1,supported,49.805474,49.544021,-0.261453,5,
+87,0,no-local-advance,,,,,

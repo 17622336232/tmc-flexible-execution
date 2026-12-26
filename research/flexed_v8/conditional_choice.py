@@ -764,7 +764,7 @@ def local_order(plan,group,program,options):
                 or program.follow!=expected):
             raise ValueError("Unverified deferred order")
         return replace(plan,follow=program.follow)
-    if (program.mode=="P" and plan.delay and not options.get("disable_defer")
+    if (program.mode=="P" and plan.delay and plan.follow_open and not options.get("disable_defer")
             and len(group)>1 and not plan.named
             and set(group)<=set(plan.order) and program.visits[0] in plan.follow):
         site=program.visits[0]

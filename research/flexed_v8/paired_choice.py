@@ -407,7 +407,7 @@ def follow_upper_windows(series,plan,schema):
     return caps
 
 
-def first_batch(plan,frame,schema,costs,options,scope):
+def first_batch(plan,frame,schema,costs,options,scope,*,delayed=False):
     """One proposed reading schedule versus the other feasible reading order.
 
     Match requests within a historical layout. Give the incumbent its best
@@ -417,7 +417,7 @@ def first_batch(plan,frame,schema,costs,options,scope):
     """
     if options.get("phase_pricing") and not plan.batch:
         from .panel_timing import assess
-        return assess(plan,frame,schema,costs,options,scope)
+        return assess(plan,frame,schema,costs,options,scope,delayed=delayed)
     from dataclasses import replace
     from itertools import permutations
     start=perf_counter()

@@ -180,15 +180,17 @@ class Player:
         return set(delivered)
 
 
-def once(n,tape,mode,*,history=None):
+def once(n,tape,mode,*,history=None,changes=None,watch=None):
     from experiments.flexible_execution.adapters.original_controller import upstream
     # Restore the actual native initial instructions in the simulation double.
     trace=[]
     with patch.object(agent,"SYSTEM",upstream().SYSTEM):
         result=run(n,(),0.,mode,prior(n,read(BANK)) if history is None else history,recording=tape,examine=trace.extend,
-                   extras=dict(disable_grouping=False))
+                   extras=dict(disable_grouping=False,**(changes or {})))
     if any(e.get("why")=="calculation-limit" for e in trace):
         raise Unsupported("compute-budget")
+    if watch:
+        watch(trace)
     full=result["elapsed"]+.001*result["cpu_ms"]
     return dict(elapsed_s=result["elapsed"],wait_s=result["wait"],movement_s=result["travel"],
                 adopted_delegation=True,cpu_ms=result["cpu_ms"],with_checks_s=round(full,6),
