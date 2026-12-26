@@ -1,0 +1,8 @@
+group,arm,first_unresolved_call,width,initial_s,trigger_accepted,later_verified,same_image,complete_later,additional_calls,additional_errors,additional_service_s,until_coverage_or_end_s,separate_photo_match_s,separate_agreement
+75,srdrone,2,1,8.892908,0,1,1,True,3,0,38.276851,38.314277,6.855822,True
+75,typefly,3,1,4.764705,0,1,1,True,1,0,4.953618,4.964449,,
+76,srdrone,2,4,8.412338,0,4,4,True,5,0,52.477743,52.545664,6.923165,True
+76,flexed,2,4,9.968866,0,4,0,True,5,0,44.98515,63.996186,,
+78,srdrone,2,4,8.59458,0,0,0,False,2,0,27.969339,28.003565,,
+82,srdrone,2,4,8.802887,0,4,4,True,6,0,65.547238,65.637907,,
+82,typefly,2,1,8.425848,0,1,1,True,2,1,56.523373,56.549454,,

@@ -1,0 +1,25 @@
+group,stage,cases,four,same_time,improve,slower,elapsed_s,wait_s,with_cost_s,calls,expired,reasons
+81,archive,75,75,75,0,0,57.899779,22.36292,57.912776,4.133333,0,paired-bound=75
+81,before-second,75,0,0,15,60,63.511289,27.97443,63.528004,7.133333,0,incompatible-or-incomplete-group=75
+81,before-new,75,0,0,15,60,63.511289,27.97443,63.528448,7.133333,0,incompatible-or-incomplete-group=75
+82,archive,80,0,80,0,0,61.7721,24.192717,61.80125,7,0,incompatible-or-incomplete-group=80
+82,before-second,80,0,80,0,0,61.7721,24.192717,61.800862,7,0,incompatible-or-incomplete-group=80
+82,before-new,80,0,80,0,0,61.7721,24.192717,61.801055,7,0,incompatible-or-incomplete-group=80
+83,archive,80,80,80,0,0,55.725781,19.197432,55.74139,4,0,paired-bound=80
+83,before-second,80,0,0,21,59,61.996826,25.173196,62.020255,7,0,incompatible-or-incomplete-group=80
+83,before-new,80,0,0,21,59,61.996826,25.173196,62.020665,7,0,incompatible-or-incomplete-group=80
+84,archive,20,0,20,0,0,50.132296,21.957424,50.138643,4.5,0,unchanged-primary-order=20
+84,before-second,20,0,20,0,0,50.132296,21.957424,50.138599,4.5,0,unchanged-primary-order=20
+84,before-new,20,0,20,0,0,50.132296,21.957424,50.138569,4.5,0,unchanged-primary-order=20
+85,archive,80,0,80,0,0,61.288087,25.428689,61.341196,7,0,insufficient-matched-layouts=80
+85,before-second,80,0,80,0,0,61.288087,25.428689,61.341903,7,0,incompatible-or-incomplete-group=80
+85,before-new,80,0,80,0,0,61.288087,25.428689,61.341645,7,0,incompatible-or-incomplete-group=80
+86,archive,80,0,80,0,0,61.7721,24.192717,61.804565,7,0,unmatched-trigger-stratum=80
+86,before-second,80,80,0,62,18,55.120762,18.428973,55.139409,4,0,paired-bound=80
+86,before-new,80,80,0,62,18,55.120762,18.428973,55.139768,4,0,paired-bound=80
+87,archive,75,75,75,0,0,57.899779,22.36292,57.912621,4.133333,0,paired-bound=75
+87,before-second,75,0,0,15,60,63.511289,27.97443,63.528045,7.133333,0,incompatible-or-incomplete-group=75
+87,before-new,75,0,0,15,60,63.511289,27.97443,63.528292,7.133333,0,incompatible-or-incomplete-group=75
+all,archive,490,230,490,0,0,59.045425,22.927573,59.070918,5.530612,0,incompatible-or-incomplete-group=80 insufficient-matched-layouts=80 paired-bound=230 unchanged-primary-order=20 unmatched-trigger-stratum=80
+all,before-second,490,80,180,113,197,60.701145,24.679998,60.726877,6.44898,0,incompatible-or-incomplete-group=390 paired-bound=80 unchanged-primary-order=20
+all,before-new,490,80,180,113,197,60.701145,24.679998,60.727097,6.44898,0,incompatible-or-incomplete-group=390 paired-bound=80 unchanged-primary-order=20

@@ -325,6 +325,12 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
     worlds=list(plan.active_bits(facts))
     if not worlds or any(plan.route(facts,w,later)!=expected for w in worlds):
         return finish("not-independent")
+    if plan.combine_follow:
+        from .conditional_choice import unsupported_follow
+        missing=unsupported_follow(plan,[expected],schema,costs,opt)
+        if missing:
+            result.update(unpriced_follow=missing)
+            return finish("unmeasured-follow-contract")
     slack=opt["compute_ms"]*.001
     entry=replace(frame,seconds=frame.seconds-slack)
     bounds={}

@@ -79,8 +79,8 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
                 rescue=max(rescue,back*m+h)
                 charge(back,length+spare,1+spare)
             # Only the already acquired local source can be spent as a
-            # credit away from its station. No credit for an interrupted
-            # shutter or for any image in a multi-photo batch.
+            # credit away from its station. An interrupted shutter earns
+            # nothing. For a group prove the re-acquisition route too.
             rest=route[1:] if frame.pending else route
             availables=set(stored)
             if rest and len(rest[0])==1 and rest[0][0] in prefix[:-1]:
@@ -296,7 +296,9 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
               and not plan.collective and not plan.batch and not plan.combine_follow
               and options.get("reopen_local") and len(group)==1 and local in plan.follow
               and any((local,) in route[1:] for route in routes))
-    if (local not in next_sites and not flexible or local not in allowed or local==current or local in stored):
+    pack=bool(group_prefix(plan,group,later,options) and set(plan.order)<=set(facts)|set(group)
+              and any(facts.get(opposite(k)) is True and k not in facts for k in plan.follow))
+    if (local not in next_sites and not (flexible or pack) or local not in allowed or local==current or local in stored):
         local=None
     # B must be actual future work from this same proposal, not merely a
     # nearby pose. An unreleased second view of some other object is not B.
@@ -306,7 +308,7 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
     can_forward=not options.get("disable_forward")
     if local and not options.get("disable_material"):
         out.append(Prefix("P",(local,),later))
-        if can_forward and not options.get("disable_second_leg") and (not later or flexible):
+        if can_forward and not options.get("disable_second_leg") and (not later or flexible or pack):
             for target in sorted(forward):
                 out.append(Prefix("P+G",(local,target),later))
     for target in sorted(forward):
@@ -358,6 +360,7 @@ class Calendar:
         self.extrapolated=set()
         self.retained={}
         self.losses={}
+        self.unobserved=set()
         self.risk_cache={}
         self.surfaces={}
         self.return_penalties={}
@@ -405,6 +408,8 @@ class Calendar:
             # assumption or a statistical upper confidence bound.
             self.losses[key]=(sum(v["status"]!="complete" for v in past)/len(past)
                               if past else None)
+            if self.losses[key] is None:
+                self.unobserved.add(key)
         return self.reads[key]
 
     def tail(self,pose,sources,remaining):
@@ -413,7 +418,8 @@ class Calendar:
             t=0.
             for part in remaining:
                 for site in part:
-                    if site in sources and (pose==site or len(part)==1):
+                    if site in sources and (pose==site or len(part)==1 or
+                            self.options.get("retained_group") and site==part[0] and pose==part[1]):
                         continue
                     t+=self.move(pose,site)+self.shot
                     pose=site
@@ -428,7 +434,11 @@ class Calendar:
                 self.service(group)
                 k=role(self.plan,self.schema,group),len(group)
                 loss=self.losses[k]
-                if loss is not None:
+                if loss is None and self.options.get("support_groups") and len(group)>1:
+                    # If the policy changes a multi-view tail, no positive
+                    # timing credit on a branch with unknown delivery risk.
+                    total+=1.
+                elif loss is not None:
                     total+=loss
             self.risk_cache[remaining]=min(1.,total)
         return self.risk_cache[remaining]
@@ -534,12 +544,23 @@ class Calendar:
             elif i>0 and len(route)>1 and route[1][0] in sources:
                 t+=self.shot
                 sources=sources|{site}
+        packed=bool(self.options.get("retained_group") and len(route)==2
+                    and len(route[1])>1 and route[1][0] in sources and route[1][1]==pose)
         if sources:
             sources=frozenset(k for k in sources if k==pose and len(route)>1 and (
-                  route[1][0]==k or self.retained.get((route[1],k),False))
-                  or k!=pose and len(route)>1 and route[1]==(k,))
+                  route[1][0]==k or self.retained.get((route[1],k),False) or packed)
+                  or k!=pose and len(route)>1 and (route[1]==(k,) or packed and route[1][0]==k))
         spare=self.transferable(pose,sources,route[1:],links) if links else 0.
-        return t,self.tail(pose,sources,route[1:]),spare
+        price=self.tail(pose,sources,route[1:])
+        if (program.mode=="W" and self.options.get("retained_group") and self.plan.combine_follow
+                and self.plan.follow_implicit and len(route)==2 and len(route[1])>1
+                and set(route[1])<=set(self.plan.follow)):
+            # The waiting reference is allowed the cheapest remaining
+            # physical ordering too, for each actual release, not a
+            # forced trip back to the start of the row.
+            from itertools import permutations
+            price=min(price,min(self.tail(pose,sources,(seq,)) for seq in permutations(route[1])))
+        return t,price,spare
 
     def price(self,program,route,sample,*,repairable=True,examine=None):
         H=self.frame.seconds
@@ -740,11 +761,97 @@ def use_observations(calendar,field,width):
             (field,width) in map(tuple,calendar.costs.prior.get("observed_shapes",())))
 
 
+def unsupported_follow(plan,routes,schema,costs,opt):
+    """A proposed D packet needs its own historical attachment contract.
+
+    Do not borrow counts for the same word from a different sensor, or
+    for a single image when the job combines two. Single-site original
+    work and a synchronous execution of the GPT plan remain available.
+    """
+    if not plan.combine_follow or not opt.get("support_groups"):
+        return ()
+    sizes=sorted({len(group) for route in routes for group in route
+                  if len(group)>1 and set(group)<=set(plan.follow)})
+    if not sizes or not plan.gated or not getattr(schema,"second",None):
+        return tuple(sizes)
+    shapes=costs.prior.get("camera_shapes",{})
+    from .scalar_read import shape
+    if (not opt.get("scalar_camera") or not opt.get("typed_camera")
+            or shapes.get(schema.second)!=shape(schema,schema.second)):
+        return tuple(sizes)
+    block={}
+    for n in sizes:
+        matching=[v for v in costs.prior["two_views"] if v["n"]==n and
+                  v["field"]==schema.second and v.get("shape")==shapes[schema.second]]
+        if (len({v["block"] for v in matching})<opt["min_rows"]
+                or any(v["status"]!="complete" or post_write(v) is None
+                       or not 0<v["duration"]<=opt["service_bound"] for v in matching)):
+            continue
+        # Timing support alone cannot validate a changed batch. Require
+        # agreement of the identical images in both actual read modes.
+        trusted={v["block"] for v in costs.prior.get("detail_pairs",())
+                 if v["shape"]==shapes[schema.second] and v["agree"] and len(v["each"])==n}
+        block[n]=all(v["block"] in trusted for v in matching)
+    return tuple(n for n in sizes if not block.get(n))
+
+
+def group_prefix(plan,group,later,options):
+    return bool(options.get("retained_group") and options.get("typed_camera")
+                and options.get("independent_follow") is True
+                and later and plan.delay and plan.advance and plan.finish
+                and not options.get("disable_defer") and plan.combine_follow and plan.follow_implicit
+                and not plan.named and not plan.collective and not plan.batch
+                and len(group)==1 and group[0]==plan.order[-1] and not plan.priority
+                and not plan.immediate_follow)
+
+
+def known_collection(plan,group,later,facts,frame,schema,costs,options,allowed,until):
+    """One conditional order after the last pending primary.
+
+    The optional site is never treated as a required destination. All
+    alternatives use the same order of today's confirmed sites, whether
+    the unknown is admitted or not. Minimize worst additional motion
+    over the two possible starting poses. This is a proposal only.
+    """
+    if (not options.get("price_collection") or not group_prefix(plan,group,later,options)
+            or frame.at!=group[0] or not frame.pending or not costs.shots
+            or options.get("disable_experience") or not options.get("schedule_released")
+            or set(plan.order)-set(facts)!=set(group) or set(facts)-set(plan.order)):
+        return plan
+    from itertools import permutations
+    local=opposite(group[0])
+    known=tuple(k for k in plan.follow if facts.get(opposite(k)) is True and k not in facts)
+    if (not 2<=len(known)<=3 or not set(known)<=set(allowed)
+            or any(type(v) is not bool for v in facts.values())):
+        return plan
+    cal=Calendar(plan,schema,frame,costs,options,0.)
+    origins=(frame.at,local) if local in allowed else (frame.at,)
+    candidates={}
+    for seq in permutations(known):
+        if perf_counter()>=until:
+            return plan
+        suffix=sum(cal.move(x,y) for x,y in zip(seq,seq[1:]))+cal.move(seq[-1],"H")
+        candidates[seq]=tuple(cal.move(pose,seq[0])+suffix for pose in origins)
+    lower=tuple(min(t[i] for t in candidates.values()) for i in range(len(origins)))
+    def regret(seq):
+        return max(a-b for a,b in zip(candidates[seq],lower))
+    best=min(candidates,key=regret)
+    if regret(known)-regret(best)<=options["margin"]:
+        return plan
+    tail=tuple(k for k in plan.follow if k not in known)
+    return replace(plan,follow=best+tail)
+
+
 def local_order(plan,group,program,options):
     """With the entire first batch pending, an adjacent optional check
     can lead the follow-up acquisition order if it becomes required.
     Preserve the original grouping, coverage and reporting obligations.
     """
+    if (program.mode in ("P","P+G") and group_prefix(plan,group,program.later,options)
+            and program.visits and program.visits[0]==opposite(group[0])
+            and program.visits[0] in plan.follow):
+        site=program.visits[0]
+        return replace(plan,follow=(site,)+tuple(k for k in plan.follow if k!=site))
     if (program.mode.startswith("P") and program.later and len(group)==1 and plan.delay
             and options.get("reopen_local") and not options.get("disable_defer")
             and not plan.named and not plan.collective and not plan.batch and not plan.combine_follow
@@ -828,6 +935,11 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             valid[program]=paths
     if not valid:
         return finish("no-joint-continuation")
+    if set(plan.order)<=set(facts)|set(group) and set(group)<=set(plan.order):
+        missing=unsupported_follow(plan,(r[1:] for r in tours),schema,costs,options)
+        if missing:
+            result.update(unpriced_follow=missing)
+            return finish("unmeasured-follow-contract")
     if options.get("disable_experience"):
         # Ablation only. Use the published stable enumeration order, with
         # exactly the same generated and certified interventions.
@@ -898,7 +1010,8 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
         result["scores"][program.label]=score
         if score.get("accepted"):
             accepted.append(program)
-    result.update(common_bounds=sorted(calendar.extrapolated),shot=calendar.shot,
+    result.update(common_bounds=sorted(calendar.extrapolated),unobserved_risk=sorted(calendar.unobserved),
+                  shot=calendar.shot,
                   later_outage_stress=max(calendar.risk_cache.values(),default=0.))
     if calendar.return_penalties:
         result.update(home_stress_s=calendar.return_penalties)

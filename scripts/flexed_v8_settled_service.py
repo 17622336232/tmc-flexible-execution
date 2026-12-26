@@ -26,6 +26,10 @@ def protocol(n):
             return joint
         if n in field.GROUPS:
             return field
+        if n in range(88,92):
+            from scripts import flexed_v8_choice_protocol as extension
+            if extension.authorized():
+                return extension
     raise ValueError("No registered overload protocol")
 
 

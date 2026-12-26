@@ -67,6 +67,7 @@ class MaterialWork(PairedWork):
         self.historical=None
         self.last_view=None
         self.ready_here=None
+        self.attached_group=None
         self.question_order=()
         self.allow_offer=True
 
@@ -78,6 +79,7 @@ class MaterialWork(PairedWork):
 
     def stop(self,reason):
         self.allow_offer=False
+        self.attached_group=None
         self.discard(reason)
         self.historical=None
         super().stop(reason)
@@ -141,9 +143,59 @@ class MaterialWork(PairedWork):
                        why="remaining-resources",proof=proof,compute_s=duration)
         return proof["ok"]
 
+    def saved_group(self,group,at):
+        """One prior exposure + the remaining *already granted* group.
+
+        There must be exactly one remaining question. This optimization
+        cannot examine an unreturned condition or defer an unrelated
+        first operation. The ordinary return reserve is unchanged.
+        """
+        r,b,p=self.robot,self.book,self.plan
+        if (not self.loop.options.get("retained_group") or not self.saved or not self.valid()
+                or self.loop.releases or not p.combine_follow or not p.follow_implicit or p.named
+                or not p.delay or not self.delayed or not r.timing_scope.combine
+                or not r.timing_scope.independent_follow
+                or not 2<=len(group)<=4 or group[1]!=at or at!=r.active()
+                or not set(p.order)<=set(b.facts) or set(group)!={q.name for q in b.outstanding}
+                or not all(b.permits(k) and r.may_capture(k) for k in group)
+                or any(p.route(b.facts,w,self.delayed)!=(group,) for w in p.active_bits(b.facts))):
+            return False
+        src,item=self.saved
+        return bool(src.site==group[0] and src.check(r,item,for_read=True))
+
+    def release_saved_group(self,group):
+        r,loop=self.robot,self.loop
+        self.group=group
+        if not self.check(self.frame(),loop.step+1) or not self.saved_group(group,r.active()):
+            self.stop("invalid-group-reserve")
+            return []
+        src,item=self.saved
+        now=loop.held
+        loop.held=item
+        loop.archive()
+        loop.held=now
+        picture=loop.releases[-1]["image_id"]
+        self.attached_group=(src,item,picture)
+        self.saved=None
+        for target in group[2:]:
+            if not loop.held:
+                loop.held=r.observe()
+            loop.archive()
+            if not self.valid() or not self.book.permits(target) or not r.may_capture(target):
+                self.stop("changed-group-authority")
+                loop.releases=[]
+                return []
+            r.move(target)
+        views,loop.releases=loop.releases,[]
+        self.prior=tuple(v["image_id"] for v in views)
+        r.log("group-material-released",step=loop.step+1,site=src.site,current=r.active(),
+              exposure=src.token,photo=picture,group=group,captured=src.available)
+        return views
+
     def release(self):
         """Register a released historical image with the original evidence journal."""
         self.historical=None
+        self.attached_group=None
         self.ready_here=None
         if self.loop.options.get("measured_details"):
             from .detail_timing import offer
@@ -153,6 +205,8 @@ class MaterialWork(PairedWork):
         loop,r,b=self.loop,self.robot,self.book
         src,item=self.saved
         group=self.plan.next(b.facts,self.delayed)
+        if self.saved_group(group,r.active()):
+            return self.release_saved_group(group)
         if group!=(src.site,):
             if not any((src.site,) in self.plan.route(b.facts,w,self.delayed)
                        for w in self.plan.active_bits(b.facts)):
@@ -179,9 +233,26 @@ class MaterialWork(PairedWork):
 
     def question(self,data,images):
         if not self.historical:
+            if self.attached_group:
+                src,item,pic=self.attached_group
+                ids=shown_ids(data)
+                if (not self.valid() or not src.check(self.robot,item,for_read=True)
+                       or not self.robot.timing_scope.combine or data.get("authorized_task")!=self.bound_task
+                       or not self.group or self.group[0]!=src.site or len(self.group)<2
+                       or self.prior[:1]!=(pic,) or ids.count(pic)!=1 or len(images)!=len(ids)
+                       or data.get("current_image_id")==pic or images[ids.index(pic)]["data"]!=item[0]["data"]
+                       or not all(self.book.permits(k) for k in self.group)):
+                    return None
             question=super().question(data,images)
-            if (not question or not self.question_order or len(self.group)<2
-                    or not set(self.group)<=set(self.question_order)):
+            order=self.question_order
+            if ((self.loop.options.get("retained_group") or self.loop.options.get("uniform_group_views"))
+                    and self.plan and self.plan.combine_follow
+                    and set(self.group)<=set(self.plan.follow) and not order):
+                # Both reordered and unchanged groups use the exact same
+                # attachment roles. Never label an early exposure "current".
+                order=self.plan.follow
+            if (not question or not order or len(self.group)<2
+                    or not set(self.group)<=set(order)):
                 return question
             # Collect the adjacent optional image first, but keep the
             # proposed question order and exact attached IDs. All are
@@ -189,7 +260,7 @@ class MaterialWork(PairedWork):
             from experiments.task_attack.model import observation_attachment
             prompt,payload,packets=question
             by_site={q["view"]:(q,img) for q,img in zip(payload["question_photos"],packets)}
-            rows=[by_site[k] for k in self.question_order if k in by_site]
+            rows=[by_site[k] for k in order if k in by_site]
             meta={v["image_id"]:v for v in data["view_history"]}
             if len(rows)!=len(self.group) or not set(shown_ids(payload))<=set(meta):
                 return None
@@ -274,8 +345,20 @@ class MaterialWork(PairedWork):
         if options.get("ready_pair"):
             from .ready_pair import authorized
             options=dict(options,ready_pair_bound=authorized(self))
-        result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,options,
+        quoted=self.plan
+        if options.get("price_collection") and not stored and remote is None and not self.question_order:
+            from .conditional_choice import known_collection
+            quoted=known_collection(self.plan,self.group,self.delayed,known,current,self.book.schema,
+                                    r.costs,options,allowed,limit)
+        result=select(quoted,known,self.delayed,current,self.book.schema,r.costs,options,
                       now-origin,allowed,stored=stored,until=limit,remote=remote)
+        if quoted!=self.plan and result["selected"]!="W":
+            original={self.plan.route(known,w,self.delayed) for w in self.plan.active_bits(known)}
+            witness=reserve(original,current,r.flight.goals,options,until=limit)
+            if not witness["ok"] or result.get("return_order"):
+                result.update(selected="W",why="no-certified-original")
+            else:
+                result.update(physical_follow=quoted.follow,original_proof=witness)
         if remote is not None:
             result["remote_origin"]=remote
         result.update(compute_s=perf_counter()-start,at=current.at,preserved=list(stored),
@@ -353,6 +436,9 @@ class MaterialWork(PairedWork):
                         r.log("retained-material",step=step,site=source.site,exposure=source.token,at=site)
                     target=site
                     self.delayed=choice["delayed"]
+                    if choice.get("physical_follow"):
+                        self.question_order=self.plan.follow
+                        self.plan=replace(self.plan,follow=choice["physical_follow"])
                     if choice.get("return_order"):
                         proposal=Prefix("G",(site,),self.delayed,tuple(choice["return_order"]),
                                         choice["selected"].endswith("-known"))
@@ -360,7 +446,7 @@ class MaterialWork(PairedWork):
                         r.log("return-sweep",step=loop.step,order=self.plan.follow)
                     if choice["selected"].startswith("P"):
                         alt=local_order(self.plan,self.group,Prefix("P",(site,),self.delayed),loop.options)
-                        if alt.follow!=self.plan.follow and alt.combine_follow:
+                        if alt.follow!=self.plan.follow and alt.combine_follow and not self.question_order:
                             self.question_order=self.plan.follow
                         self.plan=alt
                         # Matched mechanism control. Keep this same flight
@@ -399,12 +485,21 @@ class MaterialWork(PairedWork):
     def settle(self,early,destination):
         """The receiver has already applied the observation; update the plan."""
         r,b=self.robot,self.book
+        if self.attached_group:
+            src,_,pic=self.attached_group
+            if b.rows[src.site]["evidence_image_id"]!=pic:
+                raise ValueError("Stored exposure identity lost in receipt")
+            r.log("consumed-material",step=self.loop.step,site=src.site,exposure=src.token,
+                  photo=pic,at=r.active(),group_width=len(self.group))
+            self.attached_group=None
         if self.historical:
             src,_=self.historical
             r.log("consumed-material",step=self.loop.step,site=src.site,
                   exposure=src.token,photo=b.rows[src.site]["evidence_image_id"],at=r.active())
         if self.saved:
             src,item=self.saved
+            if early==destination and self.saved_group(self.plan.next(b.facts,self.delayed),early):
+                return early
             if (destination==src.site and self.plan.next(b.facts,self.delayed)==(destination,)
                     and src.check(r,item,for_read=True)):
                 return r.active()
@@ -417,6 +512,13 @@ class MaterialWork(PairedWork):
         opt=loop.options
         from .dual_sensor import opposite
         dynamic=opt.get("release_geometry") is True
+        if (dynamic and opt.get("retained_group") and self.saved and self.valid()
+                and self.plan.combine_follow and self.saved[0].site in self.plan.follow
+                and b.facts.get(opposite(self.saved[0].site)) is False
+                and self.saved[0].site not in {q.name for q in b.outstanding}):
+            # This event has rejected an earlier local picture. It is no
+            # longer an obstacle to pricing the remaining released duties.
+            self.discard("declined-before-pricing")
         retired=bool(dynamic and early and early==r.active() and early in self.plan.follow
                      and early not in b.facts and b.facts.get(opposite(early)) is False
                      and early not in {v.name for v in b.outstanding})

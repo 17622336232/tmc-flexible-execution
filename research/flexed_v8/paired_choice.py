@@ -415,6 +415,10 @@ def first_batch(plan,frame,schema,costs,options,scope,*,delayed=False):
     the incumbent on an ambiguous answer, changed follow-up job or short
     support. No request is issued in this comparison.
     """
+    if (options.get("phase_pricing") and plan.batch and options.get("two_way_width")
+            and options.get("program_calendar")):
+        from .panel_timing import separate
+        return separate(plan,frame,schema,costs,options,scope)
     if options.get("phase_pricing") and not plan.batch:
         from .panel_timing import assess
         return assess(plan,frame,schema,costs,options,scope,delayed=delayed)

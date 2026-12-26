@@ -34,7 +34,7 @@ class PairedWork:
 
     def valid(self):
         r=self.robot
-        if self.loop.options.get("ready_pair") and (
+        if (self.loop.options.get("ready_pair") or self.loop.options.get("retained_group")) and (
                 not self.bound_scope or self.bound_scope!=r.timing_scope or
                 not self.bound_scope.applies(self.bound_task,r)):
             return False
@@ -82,11 +82,14 @@ class PairedWork:
                 if (not self.valid() or self.book.facts or live.at!=self.plan.order[0] or
                         not check.get("ok") or check["seconds"]>live.seconds or
                         check["motion"]>live.motion or check["sends"]>live.sends or
+                        quote.get("set_deferred") and not (self.plan.delay and r.timing_scope.defer) or
                         quote.get("selected")=="together" and not r.timing_scope.combine):
                     quote.update(changed=False,selected=quote["preferred"],why="changed-before-collection")
                 else:
                     self.plan=replace(self.plan,batch=quote["selected"]=="together",
                                       follow=quote.get("return_order",self.plan.follow))
+                    if quote.get("set_deferred"):
+                        self.delayed=True
             r.log("selection",step=loop.step+1,stage="grouping",**quote)
         group=self.plan.next(self.book.facts,self.delayed)
         if (not group or r.active()!=group[0] or not self.check(self.frame(),loop.step+1)
@@ -148,6 +151,14 @@ class PairedWork:
                 if perf_counter()-t>=loop.options["compute_ms"]*.001:
                     bound=None
                 self.plan,self.delayed=bound if bound else (None,False)
+                if self.plan and (loop.options.get("retain_explicit") or loop.options.get("retained_group")):
+                    from dataclasses import replace
+                    # The new policy may fill an unspecified physical order,
+                    # never alter an issued after_survey list. Omission alone
+                    # is not an independent authority to reorder a user task.
+                    self.plan=replace(self.plan,advisory_follow=False,
+                         follow_implicit=bool(self.plan.follow_implicit and r.timing_scope
+                                              and r.timing_scope.independent_follow))
                 status=("confirmed" if bound else "omitted" if self.allow_offer else
                         "declined" if isinstance(reply,dict) and reply.get("work") is None else "inconsistent")
                 meta=({"deferred_at_entry":self.delayed} if loop.options.get("width_preference") else {})
@@ -160,7 +171,7 @@ class PairedWork:
                 self.plan=compile_plan(r,reply,data.get("authorized_task"))
             else:
                 self.plan=authorize(r,reply)
-            if self.plan and loop.options.get("ready_pair"):
+            if self.plan and (loop.options.get("ready_pair") or loop.options.get("retained_group")):
                 self.bound_task=data.get("authorized_task")
                 self.bound_scope=r.timing_scope
             r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
@@ -340,6 +351,10 @@ class PairedWork:
             self.reprice_released(early,data.get("authorized_task"))
         nxt=self.plan.next(b.facts,self.delayed)
         dest=nxt[0] if nxt else "H"
+        if early and hasattr(self,"saved_group") and self.saved_group(nxt,early):
+            # The first field is already photographed. Stay at the
+            # second position and bind that exact historical ID on release.
+            dest=early
         if hasattr(self,"settle"):
             early=self.settle(early,dest)
         if early and dest!=early:

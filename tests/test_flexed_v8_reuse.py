@@ -131,6 +131,12 @@ class Reuse(TestCase):
     def test_distinct_source_for_each_experiment(self):
         self.assertEqual(admission(80).study(80)["id"],"row-cross80")
         self.assertEqual(admission(83).study(83)["id"],"row-cross83")
-        for n in (73,88,True,81.,None):
+        from unittest.mock import patch
+        with patch("scripts.flexed_v8_choice_protocol.authorized",return_value=False):
+            with self.assertRaises(ValueError):
+                admission(88)
+        with patch("scripts.flexed_v8_choice_protocol.authorized",return_value=True):
+            self.assertEqual(admission(88).study(88)["id"],"row-cross88")
+        for n in (73,92,True,81.,None):
             with self.assertRaises(ValueError):
                 admission(n)

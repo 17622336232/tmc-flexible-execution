@@ -84,6 +84,118 @@ def valid_shape(r,n,bound):
                 0<=s<t<=bound for t,s in zip(r["duration"],r["write_s"])))
 
 
+def batch_overlap_bound(plan,schema,costs,opt,scope):
+    """Upper cost of all physical work before the first full-row receipt.
+
+    The entire mandatory survey is in flight. No S remains and there is
+    no confirmed D yet. Enumerate prefixes with the most permissive
+    capture set, including locally observable but not yet readable views.
+    A motion shorter than the bound simply leaves the slot waiting.
+    """
+    if (not plan.advance or not scope.parallel or plan.collective or
+            plan.gated and not getattr(schema,"precollect",False)):
+        return 0.
+    from .conditional_choice import candidates
+    from .paired_choice import steps
+    tours={plan.route({},w,False) for w in plan.active_bits({})}
+    proposals=candidates(plan,plan.order,{},tours,set(plan.follow),plan.order[-1],False,(),opt)
+    longest=0.
+    for proposal in proposals:
+        origin=plan.order[-1]
+        span=0.
+        for dest in proposal.visits:
+            hops=steps(costs.goals,origin,dest)
+            span+=(hops*opt["move_bound"]+opt["photo_bound"]+
+                   (hops+2)*opt["check_bound"]+opt["compute_ms"]*.001)
+            origin=dest
+        longest=max(longest,span)
+    return longest
+
+
+def separate(plan,frame,schema,costs,opt,scope):
+    """Test splitting a GPT-proposed batch using the *same* instrument.
+
+    Charge singles without any prospective overlap. Where a batch could
+    move after submission, give it the entire *usable* window. Keep
+    follow-up coverage, group membership and final primary pose equal.
+    This estimate never turns a failed batch into a saving.
+    """
+    start=perf_counter()
+    slack=opt["compute_ms"]*.001
+    end=start+slack
+    result=dict(preferred="together",selected="together",changed=False,estimator="reverse-phase")
+    def done(why):
+        result.update(why=why,compute_s=perf_counter()-start)
+        if perf_counter()>=end:
+            result.update(why="calculation-limit",selected="together",changed=False,set_deferred=False)
+        return result
+    separate_plan=replace(plan,batch=False)
+    if (not plan.batch or not costs.shots or not checks(separate_plan,schema,opt,scope,frame,delayed=True)
+            or not opt.get("require_write") or opt.get("disable_experience") or opt.get("disable_grouping")):
+        return done("unchanged-primary-order")
+    field=group_kind(plan,schema)
+    series=costs.prior.get("stage_series",())
+    pairs,detail=historical_pairs(series,field,opt["min_rows"],uniform=True)
+    result.update(detail)
+    if not pairs:
+        return done(detail["reject"])
+    # Every signed result uses the exact same physical and reporting
+    # obligations after the mandatory sweep. No early read is necessary.
+    comparisons=[common_phase(separate_plan,plan,w,None) for w in plan.active_bits({})]
+    current=replace(frame,seconds=frame.seconds-slack)
+    edges={}
+    for i,label in enumerate(("reference","proof")):
+        proof=reserve({pair[i] for pair in comparisons},current,costs.goals,opt,legs=edges,until=end)
+        result[label]=proof
+        if not proof["ok"]:
+            return done("joint-limit")
+    cover=batch_overlap_bound(plan,schema,costs,opt,scope)
+    result.update(max_batch_overlap_s=cover,qualification="complete-matched-roles-only")
+    sample=[]
+    def optimistic(y):
+        return max(y["write_s"][0],y["duration"][0]-cover)
+    prices=[[],[]]
+    # Retain the slowest per-layout singleton time and most favorable
+    # full-width latency even on layouts without a matched pair.
+    for panel in series:
+        if panel["field"]!=field:
+            continue
+        for i,kind in enumerate(("each","together")):
+            values=[]
+            for item in panel[kind]:
+                if not typed(item):
+                    continue
+                if not valid_shape(item,4 if not i else 1,opt["service_bound"]):
+                    return done("incomplete-role-timing")
+                values.append(optimistic(item) if i else sum(item["duration"]))
+            if values:
+                prices[i].append(min(values) if i else max(values))
+    if min(map(len,prices))<opt["min_rows"]:
+        return done("insufficient-role-timing")
+    for i,(k,x,y,w) in enumerate(pairs):
+        if perf_counter()>=end:
+            return done("calculation-limit")
+        if releases(plan,schema,x["values"])!=releases(plan,schema,y["values"]):
+            return done("different-release")
+        ref=optimistic(y)
+        cand=sum(x["duration"])
+        sample.append(Sample(str(i),k,max(cand,y["duration"][0]),(ref,cand),weight=w))
+    groups=windows(sample,n=opt["resamples"],minimum=opt["min_rows"])
+    if not groups:
+        return done("no-support")
+    # A pessimistic transfer check. As the service sets are not paired,
+    # they may veto a split but cannot provide its main evidence.
+    groups["all-layouts"]=[Sample("broad","broad",0.,(min(prices[1]),max(prices[0])))]
+    def price(mode,row):
+        t=row.outcome[int(mode=="each")]
+        return Price(t,t)
+    choice=choose("together",["each"],groups,price,margin=opt["margin"],overhead=slack)
+    go=choice["selected"]=="each"
+    result.update(selected=choice["selected"],scores=choice["scores"],changed=go,
+                  set_deferred=go and not plan.collective,credited_full_batch_window=False)
+    return done(choice["why"])
+
+
 def pipeline_lower_bound(single,parallel):
     """Even an ideal stream of four needs four uploads and the last reply.
 

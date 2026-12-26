@@ -1,0 +1,10 @@
+source,reader,field,width,attachment,layouts,attempts,acknowledged,missing,median_s
+fixed,scalar,asset_id,1,historical,4,8,8,0,5.97846
+fixed,scalar,asset_id,2,historical,4,4,4,0,6.64794
+natural,controller,asset_id,1,current,15,27,27,0,4.18321
+natural,controller,extinguisher_present,1,current,2,2,2,0,4.80541
+natural,controller,fixture,1,current,6,9,6,3,4.57104
+natural,instrument,asset_id,1,current,31,118,115,3,4.45525
+natural,instrument,asset_id,1,historical,1,1,1,0,5.89447
+natural,instrument,extinguisher_present,1,current,4,10,10,0,4.32958
+natural,instrument,fixture,1,current,13,38,36,2,4.93985

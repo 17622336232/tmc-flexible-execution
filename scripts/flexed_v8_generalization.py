@@ -66,6 +66,9 @@ def paired(n):
 
 
 def config(n):
+    if n in range(88,92):
+        from scripts.flexed_v8_choice_protocol import study
+        return study(n)
     if 81<=n<=87:
         from scripts.flexed_v8_field_protocol import study
         return study(n)

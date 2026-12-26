@@ -254,7 +254,9 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "program_calendar","arrival_exchange","panel_outcomes","panel_only",
                         "scalar_camera","scalar_shapes","measured_details","independent_follow","finite_search",
                         "strict_search_history","confirm_status","staged_quotes","ready_pair","width_preference",
-                        "release_geometry","movement_only","disable_material","disable_forward"}:
+                        "release_geometry","movement_only","disable_material","disable_forward","two_way_width",
+                        "retained_group","price_collection","retain_explicit","uniform_group_views",
+                        "support_groups"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
         if extras.get("independent_follow"):

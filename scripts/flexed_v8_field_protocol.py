@@ -53,15 +53,22 @@ def study(n):
 
 
 def controls(cfg):
-    from scripts.flexed_v8_material_protocol import controls as material
-    from scripts.flexed_v8_timing_protocol import controls as issued
+    if "choice_bank_sha256" in cfg:
+        from scripts.flexed_v8_choice_protocol import controls as selected
+        return selected(cfg)
     if cfg!=study(int(cfg["id"][-2:])):
         raise ValueError("Changed task, authority or policy")
     index=GROUPS.index(int(cfg["id"][-2:]))
+    return common_controls(cfg,old(SOURCES[index]))
+
+
+def common_controls(cfg,source):
+    from scripts.flexed_v8_material_protocol import controls as material
+    from scripts.flexed_v8_timing_protocol import controls as issued
     # Use the previous policy switches. Rebind the sensor and the
     # instruction hash from the CURRENT task, including any new target.
     c=issued(cfg)
-    previous=material(old(SOURCES[index]))
+    previous=material(source)
     c["policy"]=previous["policy"]
     if cfg["local_photography"]:
         from research.flexed_v8.conditional_material import LocalCamera
@@ -73,6 +80,9 @@ def controls(cfg):
 
 
 def inputs(cfg,registration=None):
+    if "choice_bank_sha256" in cfg:
+        from scripts.flexed_v8_choice_protocol import inputs as selected
+        return selected(cfg,registration)
     if cfg!=study(int(cfg["id"][-2:])):
         raise ValueError("Different version")
     expected={BANK:FROZEN,SIGNS:SIG_HASH,SUBMISSIONS:SUB_HASH,LAST:LAST_HASH,
@@ -86,6 +96,9 @@ def inputs(cfg,registration=None):
 
 
 def calibrate(cfg,history,registration):
+    if "choice_bank_sha256" in cfg:
+        from scripts.flexed_v8_choice_protocol import calibrate as selected
+        return selected(cfg,history,registration)
     from research.flexed_v8.phase_history import calibrated
     inputs(cfg,registration)
     c=controls(cfg)
@@ -116,8 +129,12 @@ def reconcile_prior():
 
 
 def positions(base=BASE):
-    for n in GROUPS:
-        cfg=study(n)
+    yield from read_positions(GROUPS,study,base)
+
+
+def read_positions(layouts,make,base):
+    for n in layouts:
+        cfg=make(n)
         directory=base/cfg["id"]
         manifest=directory/"registration.json"
         for m in cfg["order"]:
@@ -144,24 +161,29 @@ def positions(base=BASE):
 
 
 def admission(previous,rows,requested=None,*,worker=False):
-    if previous!=PREVIOUS or [(n,m) for n,m,s,k in rows]!=[(n,m) for n in GROUPS for m in study(n)["order"]]:
+    return ordered_admission(previous,rows,requested,worker,PREVIOUS,LIMIT,GROUPS,study)
+
+
+def ordered_admission(previous,rows,requested,worker,expected,limit,layouts,make):
+    if (type(previous) is not int or previous!=expected or
+            [(n,m) for n,m,s,k in rows]!=[(n,m) for n in layouts for m in make(n)["order"]]):
         raise ValueError("Missing starting spend or incomplete cohort")
     if any(type(k)!=int or not 0<=k<=ARM_CAP or s not in ("active","new","sealed")
            or s=="new" and k for n,m,s,k in rows):
         raise ValueError("Impossible count")
     used=previous+sum(k for n,m,s,k in rows)
     remaining=[r for r in rows if r[2]!="sealed"]
-    if (used>LIMIT or remaining and (remaining!=rows[-len(remaining):]
+    if (used>limit or remaining and (remaining!=rows[-len(remaining):]
                                   or any(r[2]!="new" for r in remaining[1:]))):
         raise ValueError("Unsettled non-prefix")
     head=remaining[0] if remaining else None
     due=sum(ARM_CAP-k for n,m,s,k in remaining if n==head[0])
     if requested is not None and (not head or head[:2]!=requested or head[3]
-          or head[2]!=("active" if worker else "new") or used+due>LIMIT):
+          or head[2]!=("active" if worker else "new") or used+due>limit):
         raise RuntimeError("Wrong, spent, duplicate, or insufficiently funded arm")
-    return dict(previous=previous,used=used,available=LIMIT-used,required=due,
+    return dict(previous=previous,used=used,available=limit-used,required=due,
                 sealed=len(rows)-len(remaining),upcoming=head,
-                admitted=bool(head and head[2]=="new" and used+due<=LIMIT))
+                admitted=bool(head and head[2]=="new" and used+due<=limit))
 
 
 def registered():
@@ -175,6 +197,9 @@ def registered():
 
 
 def allow(cfg,method,*,worker=False):
+    if "choice_bank_sha256" in cfg:
+        from scripts.flexed_v8_choice_protocol import allow as selected
+        return selected(cfg,method,worker=worker)
     n=int(cfg["id"][-2:])
     if cfg!=study(n):
         raise ValueError("Unexpected comparison")
