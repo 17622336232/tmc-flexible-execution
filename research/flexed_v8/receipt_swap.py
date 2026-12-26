@@ -301,7 +301,8 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
             or not plan.finish or not plan.delay or plan.named
             or plan.combine_follow and not (flexible and plan.follow_implicit and opt.get("typed_camera"))
             or frame.pending or opt.get("disable_defer") or opt.get("disable_experience")
-            or opt.get("disable_forward") and not flexible or not costs.shots
+            or (opt.get("disable_forward") and not flexible
+                and not opt.get("independent_serial_order")) or not costs.shots
             or frame.at not in facts and not local and not dropped or retired and not dropped
             or (held or arrived) and not local
             or frame.at not in costs.goals or "H" not in costs.goals

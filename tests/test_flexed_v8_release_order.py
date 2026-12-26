@@ -34,6 +34,16 @@ class ReleaseOrder(TestCase):
         args.update(kw)
         return order_released(**args)
 
+    def test_independent_order_without_overlapped_travel(self):
+        opt=dict(self.opt,disable_forward=True,independent_serial_order=True)
+        result=self.quote(opt=opt)
+        self.assertEqual(result["order"],self.ready[::-1])
+        self.assertEqual(result["selected"],"reorder")
+        self.assertEqual(result["debited_s"],0.)
+        self.assertEqual(self.quote(opt=dict(opt,disable_defer=True))["selected"],"hold-order")
+        self.assertEqual(self.quote(opt=dict(opt,schedule_released=False))["selected"],"hold-order")
+        self.assertEqual(self.quote(opt=opt,ready=())["selected"],"hold-order")
+
     def test_only_a_real_receipt_and_unordered_permission(self):
         out=self.quote()
         self.assertEqual(out["selected"],"reorder")

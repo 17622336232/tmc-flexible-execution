@@ -1,0 +1,9 @@
+field,layout,each_s,split_s,joint_s,all_match,joint_over_split_s,joint_over_each_s
+blocked,82,10.85063,8.518941,8.652517,True,-0.133576,2.198113
+cracked,85,14.159393,10.692839,7.802111,True,2.890728,6.357281
+blocked,66,14.992195,9.656372,8.268318,True,1.388053,6.723876
+cracked,78,20.353088,13.633848,7.312169,True,6.321679,13.040919
+blocked,64,,8.094388,,False,,
+cracked,69,,9.405702,,False,,
+blocked,55,,11.996587,13.66495,False,,
+cracked,63,19.705292,,7.360618,False,,
