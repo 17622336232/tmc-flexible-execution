@@ -1,0 +1,3 @@
+op,pairs,verified,fewer_branches,fewer_questions,changed_motion,changed_PG,old_paths,new_paths,old_s,new_s,old_cpu_ms,new_cpu_ms,process_delta_ms,overrun
+all_max,256,256,256,0,0,0,123.125,83.125,53.953923,53.951792,18.338438,15.993784,-1.481566,0
+all_min,256,256,256,0,0,0,123.125,83.125,53.954399,53.952288,18.839456,16.462817,-1.428895,0

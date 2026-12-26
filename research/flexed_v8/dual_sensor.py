@@ -187,6 +187,10 @@ class PairLedger(Ledger):
         return not issued
 
     def accept(self,reply,shown,received):
+        if getattr(self,"strict_claims",False) or getattr(self,"filter_proof",None):
+            from .filter_proof import clean_claims
+            if not clean_claims(self,reply):
+                return []
         accepted=[]
         for row in claims(reply):
             values=self.schema.fields(row,self.sites)
@@ -195,6 +199,11 @@ class PairLedger(Ledger):
             if not meta or len(values)!=1:
                 continue
             k,v=values[0]
+            # The marker supplied by the model is not a second authority.
+            # The optional verifier is shared by all supported readers.
+            proof=getattr(self,"filter_proof",None)
+            if proof is not None and not proof.agrees(self.schema,k,v):
+                continue
             start=meta.get("camera_begin")
             end=meta.get("received")
             if (meta.get("epoch")!=self.epoch or meta.get("key")!=k or not meta.get("sha256")

@@ -1,0 +1,5 @@
+cpu_per_check_ms,window_ms,calls,moves,cancelled,elapsed,hidden_cpu_ms,cpu_ms,complete
+0.0,1.0,6,4,0,70.162928,0.0,0.0,True
+0.0,100.0,6,4,0,69.766928,0.0,0.0,True
+20.0,1.0,6,0,4,70.561928,5.0,400.0,True
+20.0,100.0,6,4,0,70.146928,100.0,400.0,True

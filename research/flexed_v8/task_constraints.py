@@ -578,6 +578,20 @@ def bind_relation(robot,reply,task,*,typed=False,width_preference=False):
     proposed=partial_plan(robot,attempt,task,continuation=bool(book.rows),anchor=root)
     if not proposed:
         return None
+    if typed and getattr(robot,"observation_reduction",False):
+        from .observed_work import condition
+        from .filter_proof import verify
+        observed=condition(proposed,book,verify(task,robot.timing_scope))
+        if (getattr(observed,"excluded",()) and proposed.batch
+                and not getattr(robot,"control_group_width",False)):
+            # This would change the shape of a delegated multi-image call.
+            # The ordinary reader has no prospective price for that change.
+            robot.log("unpriced-reduction",old_width=len(proposed.next(book.facts)),
+                      new_width=len(observed.next(book.facts)))
+        else:
+            proposed=observed
+        if not proposed:
+            return None
     # Only the typed work contract describes after_survey as a preference.
     # The task issuer must independently verify that the *user* did not
     # order those checks. A partial capability, cancellation or a later
@@ -596,5 +610,8 @@ def bind_relation(robot,reply,task,*,typed=False,width_preference=False):
     for delayed in ((True,False) if grouped_tail else alternatives):
         group=proposed.next(book.facts,delayed)
         if group and group[0]==start and all(book.permits(k) for k in group):
+            if getattr(proposed,"excluded",()):
+                robot.log("excluded-by-receipt",witnesses=proposed.excluded,
+                          remaining=tuple(v.name for v in book.outstanding))
             return proposed,delayed
     return None

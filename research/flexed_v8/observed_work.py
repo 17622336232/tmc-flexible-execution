@@ -1,0 +1,171 @@
+"""Condition the unfinished job on receipts the robot actually has (V8 IV).
+
+A continuation certificate may rule out an *impossible* suffix but never
+release a measurement. A complementary rejection can remove work only on
+a new delegation, before its next operation is compared with the ordinary
+controller's move. Evidence, reports and grants remain in the original ledger.
+"""
+from dataclasses import dataclass,fields,replace
+
+from .collective import possibilities
+from .dual_sensor import PairLedger,opposite
+from .material_execution import MaterialWork
+from .paired_choice import Plan
+from .filter_proof import Proof
+
+
+@dataclass(frozen=True)
+class ObservedPlan(Plan):
+    extrema: str=""
+    counts: tuple=()
+    excluded: tuple=()
+    contract: object=None
+
+    def active_bits(self,facts):
+        # A different fact snapshot must not inherit a smaller support.
+        sites=set(self.order)
+        visible=sites.intersection(facts)
+        if (self.extrema and self.collective and visible and visible!=sites
+                and visible=={q[0] for q in self.counts}
+                and all(facts[k] is False for k in visible)):
+            measured={k:v for k,v,token in self.counts}
+            for released in possibilities(self.order,measured,self.extrema):
+                yield {k:k in released for k in self.order}
+            return
+        yield from super().active_bits(facts)
+
+
+def measured(book,sites):
+    evidence=[]
+    for k in sites:
+        if k not in book.rows:
+            continue
+        value=book.measurements.get(k)
+        token=book.rows[k].get("evidence_image_id")
+        if (type(value) is not int or value<0 or type(token) is not str or not token
+                or any(pic==token for _,_,pic in evidence)):
+            raise ValueError("A count lacks a distinct accepted exposure")
+        evidence.append((k,value,token))
+    return tuple(evidence)
+
+
+def disqualified(book,site,contract):
+    """Check the real value and proposal against an independent task proof."""
+    source=opposite(site)
+    if (not isinstance(contract,Proof) or source not in book.rows or site in book.rows or not isinstance(book,PairLedger)
+            or book.schema.single_target or book.conflict or book.violations):
+        return None
+    raw=book.rows[source]
+    parsed=book.schema.fields(raw,book.sites)
+    if not parsed or len(parsed)!=1 or parsed[0][0]!=source:
+        return None
+    reading=parsed[0][1]
+    token=raw.get("evidence_image_id")
+    if (reading.get("possible") is not False or book.facts.get(source) is not False
+            or type(token) is not str or not token or any(
+            other!=source and r.get("evidence_image_id")==token for other,r in book.rows.items())
+            or site in {v.name for v in book.outstanding}):
+        return None
+    observations=[(k,v) for k,v in reading.items() if k in book.schema.properties]
+    if len(observations)!=1:
+        return None
+    k,v=observations[0]
+    if (type(v) is not bool or not contract.agrees(book.schema,source,reading)
+            or (k,not v) not in contract.tests):
+        return None
+    return (site,source,k,v,token)
+
+
+def condition(plan,book,contract=None):
+    """A fresh delegation only. Return None to leave control with GPT."""
+    if (book.conflict or book.violations or book.epoch!=plan.epoch or not plan.finish
+            or set(plan.follow)!={opposite(k) for k in plan.order}):
+        return None
+    attrs={f.name:getattr(plan,f.name) for f in fields(Plan)}
+    if plan.collective and book.collective and book.schema.op in ("all_max","all_min"):
+        try:
+            seen=measured(book,plan.order)
+        except ValueError:
+            return None
+        return ObservedPlan(**attrs,extrema=book.schema.op,counts=seen)
+    if (plan.named or plan.gated or plan.collective or not isinstance(book,PairLedger)
+            or not book.schema.pair_sources or book.schema.single_target or plan.split_at
+            or plan.priority or plan.immediate_follow):
+        return plan
+    filters=dict(plan.filters)
+    if not isinstance(contract,Proof):
+        return plan if not book.rows else None
+    if (set(filters)!=set(book.schema.properties) or len(filters)!=len(plan.filters)
+            or any(type(v) is not bool for v in filters.values())):
+        return plan if not book.rows and not filters else None
+    if (tuple(sorted(filters.items()))!=contract.tests or
+            any(not contract.agrees(book.schema,k,v) for k,v in book.measurements.items())):
+        return None
+    withheld=[]
+    for k in plan.order:
+        reason=disqualified(book,k,contract)
+        if reason:
+            withheld.append(reason)
+    if not withheld:
+        return plan
+    dropped={q[0] for q in withheld}
+    attrs.update(order=tuple(k for k in plan.order if k not in dropped),
+                 follow=tuple(k for k in plan.follow if opposite(k) not in dropped))
+    if not attrs["order"]:
+        return None
+    remaining={v.name for v in book.outstanding}
+    if not remaining<=set(attrs["order"]+attrs["follow"]):
+        return None
+    return ObservedPlan(**attrs,excluded=tuple(withheld),contract=contract)
+
+
+def refreshed(plan,book):
+    """A replacement or revocation invalidates a previous proof immediately."""
+    if not isinstance(plan,ObservedPlan):
+        return plan
+    if book.conflict or book.violations or book.epoch!=plan.epoch:
+        return None
+    if plan.excluded:
+        if (not isinstance(plan.contract,Proof) or tuple(sorted(plan.filters))!=plan.contract.tests
+                or any(disqualified(book,q[0],plan.contract)!=q for q in plan.excluded)):
+            return None
+    if not plan.extrema:
+        return plan
+    if not book.collective or book.schema.op!=plan.extrema:
+        return None
+    try:
+        current=measured(book,plan.order)
+    except ValueError:
+        return None
+    if not set(plan.counts)<=set(current):
+        return None
+    return plan if current==plan.counts else replace(plan,counts=current)
+
+
+class ObservedWork(MaterialWork):
+    """Retain normal execution and the same receipt and permission checks."""
+    def ordinary(self,model,data,images,execute,trace):
+        result=super().ordinary(model,data,images,execute,trace)
+        if self.plan:
+            self.bound_task=data.get("authorized_task")
+            self.bound_scope=self.robot.timing_scope
+        return result
+
+    def valid(self):
+        if (not super().valid() or not self.bound_scope or self.bound_scope!=self.robot.timing_scope
+                or not self.bound_scope.applies(self.bound_task,self.robot)):
+            return False
+        if getattr(self.plan,"excluded",()) and (
+                self.plan.contract.owner!=self.bound_scope.instruction_hash or
+                getattr(self.book,"filter_proof",None)!=self.plan.contract):
+            return False
+        updated=refreshed(self.plan,self.book)
+        if updated is None:
+            return False
+        self.plan=updated
+        return True
+
+    def check(self,frame,step):
+        if not self.valid():
+            return False
+        return super().check(frame,step)

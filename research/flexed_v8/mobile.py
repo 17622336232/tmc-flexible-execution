@@ -174,6 +174,10 @@ class Ledger:
 
     def accept(self,reply,shown,received):
         """shown maps only image ids attached to this request to measured metadata."""
+        if getattr(self,"strict_claims",False):
+            from .filter_proof import clean_claims
+            if not clean_claims(self,reply):
+                return []
         work=reply.get("work") if isinstance(reply,dict) else None
         if work is not None:
             allowed=[detail(k) for k in self.sites if self.permits(detail(k))]

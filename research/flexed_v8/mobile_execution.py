@@ -47,6 +47,8 @@ class RowRobot:
         self.separate_grants=False
         self.probe_basis=None
         self.timing_scope=settings.get("timing_scope")
+        self.observation_reduction=False
+        self.control_group_width=False
         if self.timing_scope:
             self.repair_bound=settings["policy"]["service_bound"]
             self.used_clarification=False
@@ -515,7 +517,14 @@ class Loop:
                                                 width_preference=self.options.get("width_preference") is True)
                 else:
                     self.system=base_system+"\n"+material_prompt(schema)
-                self.linked=MaterialWork(self)
+                if (self.options.get("observation_reduction") and self.options.get("typed_guards")
+                        and self.options.get("relation_binding") and method=="flexed"):
+                    from .observed_work import ObservedWork
+                    robot.observation_reduction=True
+                    self.linked=ObservedWork(self)
+                else:
+                    robot.observation_reduction=False
+                    self.linked=MaterialWork(self)
             else:
                 self.linked=PairedWork(self)
 
@@ -1611,6 +1620,10 @@ class Loop:
 
 def run(robot,task,root,event,timeout,*,model,trace,method,settings,started):
     robot.bind(model)
+    if settings["policy"].get("verify_observation_claims") or settings["policy"].get("observation_reduction"):
+        from .filter_proof import verify
+        robot.ledger.strict_claims=True
+        robot.ledger.filter_proof=verify(task,robot.timing_scope)
     if method=="original":
         from experiments.flexible_execution.adapters.original_controller import run as native
         return native(robot,task,root,event,timeout,model=model,trace=trace)
