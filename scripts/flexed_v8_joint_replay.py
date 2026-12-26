@@ -51,9 +51,9 @@ def content(root,call,question):
 
 class Transcript:
     measured=True
-    def __init__(self,n):
-        self.cfg=cfg=study(n)
-        self.schema=controls(cfg)["inspection"]
+    def __init__(self,n,*,specification=study,capabilities=controls):
+        self.cfg=cfg=specification(n)
+        self.schema=capabilities(cfg)["inspection"]
         self.clock=Measured(cfg)
         self.root,records=verified_run(cfg,"flexed")
         self.records=records
@@ -180,12 +180,12 @@ class Player:
         return set(delivered)
 
 
-def once(n,tape,mode):
+def once(n,tape,mode,*,history=None):
     from experiments.flexible_execution.adapters.original_controller import upstream
     # Restore the actual native initial instructions in the simulation double.
     trace=[]
     with patch.object(agent,"SYSTEM",upstream().SYSTEM):
-        result=run(n,(),0.,mode,prior(n,read(BANK)),recording=tape,examine=trace.extend,
+        result=run(n,(),0.,mode,prior(n,read(BANK)) if history is None else history,recording=tape,examine=trace.extend,
                    extras=dict(disable_grouping=False))
     if any(e.get("why")=="calculation-limit" for e in trace):
         raise Unsupported("compute-budget")

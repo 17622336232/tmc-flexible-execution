@@ -28,6 +28,10 @@ def group_audit(cfg,folder,base):
     robot=folder/"private/robot"
     events=lines(robot/"scheduler.jsonl")
     jobs=lines(robot/"model_calls.jsonl")
+    if cfg.get("receipt_guard"):
+        from scripts.flexed_v8_confirm_audit import context
+        jobs,additional=context(cfg,robot,jobs,events)
+        checks.update(additional)
     receipts={r["call"]:r for r in events if r.get("event")=="receipt"}
     grade=read(folder/"grade.json")
     e=grade["evidence"]
@@ -115,11 +119,11 @@ def audit(groups):
     return output
 
 
-def verify(path,groups):
-    rows=public(path,groups,VARIANT)
+def verify(path,groups,variant=VARIANT,names=NAMES):
+    rows=public(path,groups,variant)
     for r in rows:
         num=lambda k:int(r[k])
-        if (r["task"]!=NAMES[int(r["group"][-2:])]
+        if (r["task"]!=names[int(r["group"][-2:])]
                 or num("combined_jobs")!=sum(int(w)>1 for w in r["question_widths"].split())
                 or not 0<=num("combined_rows_accepted")<=num("combined_fields")
                 or not 0<=num("combined_evidence")<=num("combined_fields")

@@ -17,6 +17,8 @@ from scripts.flexed_v8_cohort_report import save_table
 
 
 def role(i,job):
+    if job["input"].get("instrument"):
+        return "confirmation-"+job["instructions_sha256"][:16]+"-"+str(len(job["image_sha256"]))
     return ("entry" if i==0 else "sensor" if job["input"].get("question_photos") else
             "controller")+"-"+str(len(job["image_sha256"]))
 
@@ -61,13 +63,13 @@ def bank():
     return clocks,summary
 
 
-def terms(n,method,clocks):
-    ep=BASE/trial(n)["id"]/method
+def terms(n,method,clocks,*,contract=trial):
+    ep=BASE/contract(n)["id"]/method
     grade=read(ep/"grade.json")
     jobs,physical,unclosed=clock_data(ep)
     raw=lines(ep/"private/robot/model_calls.jsonl")
     if not grade["strict"]:
-        return trial(n)["deadline"],{},set()
+        return contract(n)["deadline"],{},set()
     if unclosed or len(jobs)!=len(raw) or not jobs:
         raise ValueError("Not a closed trace")
     fixed=grade["elapsed_s"]-grade["wait_s"]
@@ -82,7 +84,7 @@ def terms(n,method,clocks):
             if not -.00001<=left<=d+.00001:
                 raise ValueError("Unexplained service interval")
             clocks_by_role[name][k]+=max(0.,left)
-    if fixed+sum(max(a) for a in clocks_by_role.values())>=trial(n)["deadline"]:
+    if fixed+sum(max(a) for a in clocks_by_role.values())>=contract(n)["deadline"]:
         raise ValueError("Deadline prevents additive decomposition")
     return fixed,dict(clocks_by_role),gaps
 
@@ -119,8 +121,8 @@ def pooled(traces):
     return a,slots,set().union(*(t[2] for t in traces))
 
 
-def compare(groups,clocks):
-    data={(n,m):terms(n,m,clocks) for n in groups for m in ARM}
+def compare(groups,clocks,*,contract=trial):
+    data={(n,m):terms(n,m,clocks,contract=contract) for n in groups for m in ARM}
     for ref in ARM[:-1]:
         for n in groups:
             yield dict(group=n,reference=ref,**contrast(data[n,ref],data[n,"flexed"]))

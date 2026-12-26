@@ -55,7 +55,11 @@ def verified_run(cfg,method):
             raise ValueError("Changed log or image")
     p=ep/"private/robot"
     calls=lines(p/"model_calls.jsonl")
-    for q in calls:
+    checks=calls
+    if cfg.get("receipt_guard"):
+        from scripts.flexed_v8_confirm_audit import context
+        checks,_=context(cfg,p,calls,lines(p/"scheduler.jsonl"))
+    for q in checks:
         if not authorized_call(cfg,method,q):
             raise ValueError("Incompatible deployment")
     return p,calls

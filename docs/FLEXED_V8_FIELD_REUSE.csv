@@ -1,0 +1,5 @@
+group,method,request,width,prior,equal_later,later_admitted,later_failed,service_s
+row-cross75,srdrone,6,1,5,True,False,False,7.058457
+row-cross76,srdrone,8,1,5,True,True,False,4.577684
+row-cross76,srdrone,9,1,5,True,True,False,4.768855
+row-cross82,srdrone,9,1,5,True,True,False,6.369933

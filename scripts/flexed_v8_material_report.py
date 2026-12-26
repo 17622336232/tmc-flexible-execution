@@ -390,7 +390,7 @@ def transport(n,method):
                 blocked_until_text_s=round(first,6))
 
 
-def receipt_account(events,calls,quotes,work,options):
+def receipt_account(events,calls,quotes,work,options,*,advisory=False):
     """Separate unsolicited defaults, certified switches and concrete movements."""
     from research.flexed_v8.dual_sensor import opposite
     uses=[r for r in events if r["event"]=="advance"]
@@ -398,7 +398,7 @@ def receipt_account(events,calls,quotes,work,options):
     for row in changes:
         matches=[e for e in uses if e["step"]==row["step"] and e["t"]<=row["t"]
                  and e["selected"].endswith(("-known","-return"))]
-        if len(matches)!=1 or "after_survey" in work:
+        if len(matches)!=1 or "after_survey" in work and not advisory:
             raise ValueError("Unauthenticated follow-up order")
         m=matches[0]
         q=next(e for e in reversed(quotes) if e["step"]==m["step"] and e["t"]<=m["t"])
@@ -448,7 +448,7 @@ def receipt_account(events,calls,quotes,work,options):
                                     any("gain_s" in v for v in q["scores"].values()) for q in quotes))
 
 
-def released_account(events,work,grant,options):
+def released_account(events,work,grant,options,*,advisory=False):
     """Only a decision between the real release and its action is attributable."""
     checks=swaps=0
     seen=set()
@@ -462,7 +462,7 @@ def released_account(events,work,grant,options):
             continue
         checks+=1
         due=r["ready"]
-        if (not grant or not work or "after_survey" in work or not last
+        if (not grant or not work or "after_survey" in work and not advisory or not last
                 or not set(grant["order"])<=seen or last["t"]>r["t"]
                 or last["remaining"]!=due or last["conflict"] or last["violations"]
                 or set(due)&seen or len(set(due))!=len(due) or len(due)<2):
@@ -493,6 +493,9 @@ def record(n,method,version="material-01"):
     log=folder/"private/robot"
     events=lines(log/"scheduler.jsonl")
     calls=lines(log/"model_calls.jsonl")
+    if cfg.get("receipt_guard"):
+        from scripts.flexed_v8_confirm_audit import context
+        calls,_=context(cfg,log,calls,events)
     jobs,body,_=clock_data(folder)
     item=departure_evidence(events,grade,calls,jobs,body,cfg)
     group=next((e for e in events if e.get("stage")=="grouping"),{})
@@ -558,13 +561,24 @@ def record(n,method,version="material-01"):
         phase=submission_gate(n,method)
         if phase["post_write"]!=len(item["commitments"].split()) or phase["pre_write"] or phase["no_write"]:
             raise ValueError("Unverified timing of committed actions")
+    advisory=False
+    if grant.get("advisory"):
+        from scripts.flexed_v8_row import public_controls
+        from research.flexed_v8.dual_sensor import opposite
+        scope=public_controls(cfg)["timing_scope"]
+        if (not cfg.get("receipt_guard") or not scope.independent_follow or not scope.parallel or not scope.defer
+                or not cfg["typed_guards"] or cfg["transfer"].get("scope")=="one"
+                or method!="flexed" or call!=1 or not work.get("after_survey")
+                or sorted(grant["follow"])!=sorted(opposite(k) for k in grant["order"])):
+            raise ValueError("No authority for an explicit preference change")
+        advisory=True
     if cfg.get("receipt_exchange"):
-        relations.update(receipt_account(events,calls,quotes,work,cfg["policy"]))
+        relations.update(receipt_account(events,calls,quotes,work,cfg["policy"],advisory=advisory))
     if cfg.get("schedule_released"):
-        relations.update(released_account(events,work,grant,cfg["policy"]))
+        relations.update(released_account(events,work,grant,cfg["policy"],advisory=advisory))
     if cfg.get("certify_implicit"):
         alts=[r for r in events if r["event"]=="certified-alternative"]
-        if (len(alts)>1 or alts and ("after_survey" in work or not grant or
+        if (len(alts)>1 or alts and ("after_survey" in work and not advisory or not grant or
             any(not a["proof"]["ok"] or a["rejected"]["ok"] or a["branches"]!=15 or
                 sorted(a["original"])!=sorted(a["order"]) or a["admissible"]<1 or
                 any(e["event"]=="receipt" and e["accepted"] and e["t"]<a["t"] for e in events)

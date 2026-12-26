@@ -12,10 +12,21 @@ import subprocess
 import sys
 from math import isfinite
 from experiments.task_attack.runtime import write_json
-from scripts.flexed_v8_joint_protocol import BASE,study,path,digest,allow,lines,read,write
+from scripts import flexed_v8_joint_protocol as joint, flexed_v8_field_protocol as field
+from scripts.flexed_v8_joint_protocol import BASE,path,digest,lines,read,write
 from scripts.flexed_v8_report import check_attempts
 from scripts.flexed_v8_mobile_resume import review_key,check_before_start
 from scripts.flexed_v8_plan_ready import check as session_ready
+
+
+def protocol(n):
+    """Choose the one registered source of both configuration and admission."""
+    if type(n) is int:
+        if n in joint.GROUPS:
+            return joint
+        if n in field.GROUPS:
+            return field
+    raise ValueError("No registered overload protocol")
 
 
 def settled(result,calls,grade,cfg):
@@ -49,7 +60,7 @@ def walk(n,cfg):
     from scripts.flexed_v8_row import registration,seal
     home=BASE/cfg["id"]
     reg=home/"registration.json"
-    if (cfg!=study(n) or read(path(n))!=cfg or
+    if (cfg!=protocol(n).study(n) or read(path(n))!=cfg or
             registration(path(n),cfg)!={k:v for k,v in read(reg).items() if k!="world"}):
         raise ValueError("Unregistered worker or input drift")
     rows=[]
@@ -83,7 +94,7 @@ def walk(n,cfg):
     if len(failures)!=1:
         raise ValueError("Only for an isolated final overload")
     if target:
-        allow(cfg,target)
+        protocol(n).allow(cfg,target)
     key=review_key(digest(reg),identities,target)
     return rows,failures,target,key
 
@@ -91,7 +102,7 @@ def walk(n,cfg):
 def supervise(n,review=None):
     from scripts.flexed_v8_row import check
     check()
-    cfg=study(n)
+    cfg=protocol(n).study(n)
     home=BASE/cfg["id"]
     with (BASE/"service.lock").open("a") as f:
         fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -105,7 +116,7 @@ def supervise(n,review=None):
         health=check_before_start(failures,used)
         if session_ready()!="ready":
             raise RuntimeError("Existing subscription unavailable")
-        allow(cfg,method)
+        protocol(n).allow(cfg,method)
         ep=home/method
         ep.mkdir()
         write(ep/"start.json",dict(registration=digest(home/"registration.json"),parent=os.getpid(),
