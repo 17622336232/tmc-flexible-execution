@@ -361,6 +361,8 @@ class Calendar:
         self.risk_cache={}
         self.surfaces={}
         self.return_penalties={}
+        self.duos={}
+        self.quoted_cells=0
 
     def changed_home(self,program,old,new,service):
         """A negative last receipt leaves an early flight at another home origin."""
@@ -561,7 +563,18 @@ def score_cell(calendar,reference,candidate,paths,old,new,service):
         start,tail,lost=calendar.terms(reference,a,service,old[tag])
         begin,end,kept=calendar.terms(candidate,b,service,new[tag])
         cost=max(0.,lost-kept)+calendar.changed_home(candidate,a,b,service)
-        yield start,tail,begin,end,cost,1.-calendar.exposure_risk(a[1:])
+        # For two purchased shutters only, the final pair can switch to
+        # grouped service. Before the second shutter a receipt has priority.
+        # Keep an identical physical suffix and the full branch-specific
+        # baseline whenever either photo is not due.
+        alt=cost
+        if (calendar.duos and service>begin and a==b and len(a)==3
+                and len(a[1])==len(a[2])==1 and a[2]==candidate.visits):
+            gain=calendar.duos.get((a[1][0],a[2][0]))
+            if gain is not None:
+                alt=max(0.,tail-end-gain)
+                calendar.quoted_cells+=int(abs(alt-cost)>1e-9)
+        yield start,tail,begin,end,cost,1.-calendar.exposure_risk(a[1:]),alt
 
 
 def price_cell(terms,sample,service,frame,repair_cost):
@@ -572,7 +585,9 @@ def price_cell(terms,sample,service,frame,repair_cost):
     H=frame.seconds
     repair=repair_cost if sample.status=="unresolved" else 0.
     gain,risk,largest=float("inf"),-1.,0.
-    for start,tail,begin,end,cost,available in terms:
+    for start,tail,begin,end,cost,available,released in terms:
+        if sample.status=="complete":
+            cost=released
         x=(start if start>service else service)+repair+tail
         y=(begin if begin>service else service)+repair+end
         if x>H or y>H:
@@ -607,6 +622,17 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
     tags=tuple(calendar.visible_after(w,a) if protect else () for w,a in zip(worlds,routes))
     original_links=calendar.by_receipt(routes,tags) if protect else {():{}}
     changed_links=calendar.by_receipt(other,tags) if protect else {():{}}
+    if (calendar.options.get("ready_pair_bound") and
+            calendar.options.get("reuse_intervals") and calendar.stored=={calendar.frame.at}
+            and candidate.mode=="G" and len(candidate.visits)==1 and len(group)==1
+            and opposite(group[0])==calendar.frame.at and not candidate.follow):
+        old,dest=calendar.frame.at,candidate.visits[0]
+        # All possible continuations still require dest. No photograph
+        # from an unknown branch is spent in this admission check.
+        if (all((dest,) in r[1:] for r in routes)
+                and any(r[1:]==((old,),(dest,)) for r in routes)):
+            from .ready_pair import forecast
+            calendar.duos[old,dest]=forecast(calendar,old,dest,until)
     largest=0.
     # Acquiring a grouped photo first need not change the question order.
     # MaterialWork.question restores the approved field order by ID.
@@ -750,6 +776,11 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     """The answer is advisory until revalidated at the real departure gate."""
     start=perf_counter()
     limit=start+options["compute_ms"]*.001 if until is None else until
+    # Each candidate still needs a full, independent proof. Reserve a
+    # small tail for validating the chosen first leg at dispatch. Do not
+    # change the fixed-priority ablation or its enumeration order.
+    phased=bool(options.get("staged_quotes") and not options.get("disable_experience"))
+    price_until=limit-.05*max(0.,min(limit-start,options["compute_ms"]*.001)) if phased else limit
     group=plan.next(facts,later)
     ref=Prefix("W",(),later)
     result=dict(selected="W",delayed=later,elapsed=age,alternatives=[],scores={},checks={})
@@ -780,10 +811,19 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     if not choices:
         return finish("no-authorized-change")
     valid={}
+    cache={(plan,later):tours} if phased else {}
     for program in choices:
         alt=local_order(plan,group,program,options)
-        paths=tours if program.later==later and alt==plan else tuple(
-            alt.route(facts,w,program.later) for w in worlds)
+        if phased:
+            # Only identical future programs share this one local expansion.
+            # Never share a certificate, candidate, or score across events.
+            key=alt,program.later
+            if key not in cache:
+                cache[key]=tuple(alt.route(facts,w,program.later) for w in worlds)
+            paths=cache[key]
+        else:
+            paths=tours if program.later==later and alt==plan else tuple(
+                alt.route(facts,w,program.later) for w in worlds)
         if check(program,paths):
             valid[program]=paths
     if not valid:
@@ -811,7 +851,13 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     calendar=Calendar(plan,schema,frame,costs,options,age,stored)
     accepted=[]
     projections={}
-    for program,paths in valid.items():
+    queue=list(valid.items())
+    if phased:
+        queue.sort(key=lambda pair:len(pair[0].visits))
+    for program,paths in queue:
+        if phased and perf_counter()>=price_until:
+            result["scores"][program.label]={"excluded":"quote-window-ended"}
+            continue
         if len(program.visits)>1:
             # When the entry quote would need a second go-ahead, check
             # its predicted state using the same history, never the actual
@@ -821,9 +867,17 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
                 leg=calendar.move(frame.at,local)
                 first=leg+calendar.shot
                 projected=replace(frame,at=local,motion=frame.motion-leg,seconds=frame.seconds-first)
+                if phased:
+                    live,coverage=support(plan,facts,group,field,costs.prior.get("two_views",()),
+                                          age+first,options)
+                    if not live:
+                        result.update(after_local=dict(selected="W",why="no-history-support",
+                                                       support=coverage["blocks"]))
+                        result["scores"][program.label]={"excluded":"no-supported-second-leg"}
+                        continue
                 successor=select(local_order(plan,group,program,options),facts,later,
                                  projected,schema,costs,options,
-                                 age+first,allowed,stored=(local,),until=limit,remote=remote)
+                                 age+first,allowed,stored=(local,),until=price_until,remote=remote)
                 projections[local]=successor
             second=projections[local]
             result.update(after_local=dict(selected=second["selected"],why=second["why"],
@@ -831,14 +885,16 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             if second["selected"]=="W" or second.get("target")!=target:
                 result["scores"][program.label]={"excluded":"no-supported-second-leg"}
                 continue
-        score=compare(ref,program,worlds,tours,paths,group,schema,field,groups,calendar,until=limit)
+        score=compare(ref,program,worlds,tours,paths,group,schema,field,groups,calendar,until=price_until)
         if groups is not original_risk and score.get("accepted"):
-            previous=compare(ref,program,worlds,tours,paths,group,schema,field,original_risk,calendar,until=limit)
+            previous=compare(ref,program,worlds,tours,paths,group,schema,field,original_risk,calendar,until=price_until)
             score.update(rank_risk=previous.get("risk_delta"),rank_gain_s=previous.get("gain_s"))
             if "risk_delta" not in previous or previous["risk_delta"]>0:
                 score.update(accepted=False,excluded="unresolved-rank-risk")
             elif previous["gain_s"]<=0.:
                 score.update(accepted=False,excluded="adverse-rank-contrast")
+        if phased and (perf_counter()>=price_until or score.get("excluded")=="calculation-limit"):
+            score={"excluded":"quote-window-ended"}
         result["scores"][program.label]=score
         if score.get("accepted"):
             accepted.append(program)
@@ -846,6 +902,9 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
                   later_outage_stress=max(calendar.risk_cache.values(),default=0.))
     if calendar.return_penalties:
         result.update(home_stress_s=calendar.return_penalties)
+    if calendar.duos:
+        result.update(terminal_pairs=[dict(first=a,last=b,minimum_s=g) for
+                                      (a,b),g in calendar.duos.items()],changed_cells=calendar.quoted_cells)
     if not accepted:
         return finish("preserve")
     winner=min(accepted,key=lambda k:(-result["scores"][k.label]["gain_s"],len(k.visits),k.label))

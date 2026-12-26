@@ -19,13 +19,14 @@ class TimingScope:
     combine: bool
     defer: bool
     independent_follow: bool=False
+    reusable: bool=False
 
     @classmethod
-    def issued(cls,instruction,camera,*,parallel,combine,defer,independent_follow=False):
+    def issued(cls,instruction,camera,*,parallel,combine,defer,independent_follow=False,reusable=False):
         if not isinstance(instruction,str) or not instruction.strip() or any(
-                type(value) is not bool for value in (parallel,combine,defer,independent_follow)):
+                type(value) is not bool for value in (parallel,combine,defer,independent_follow,reusable)):
             raise ValueError("Unspecified task authority")
-        return cls(sha256(instruction.encode()).hexdigest(),camera,parallel,combine,defer,independent_follow)
+        return cls(sha256(instruction.encode()).hexdigest(),camera,parallel,combine,defer,independent_follow,reusable)
 
     def applies(self,task,robot):
         return (isinstance(task,str) and sha256(task.encode()).hexdigest()==self.instruction_hash
@@ -34,6 +35,8 @@ class TimingScope:
 
     def capability(self):
         options=[]
+        if self.reusable:
+            options.append("同一照片同一字段已有合格读数时复用，明确复判必须重新判读，可用 p('fresh:S1') 或 Probe name='fresh:S1' 请求")
         if self.parallel:
             options.append("在已发判读尚未返回时前往另一个已许可点并拍照")
         if self.combine:

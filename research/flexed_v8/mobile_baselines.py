@@ -91,6 +91,9 @@ class MobileSkills(Skills):
         return self.robot.active()
 
     def step(self,op,args):
+        if getattr(self.robot,"owed_rechecks",{}) and op!="p":
+            self.last_error="Pending independent measurement"
+            return False,True
         if op=="iv" and args==["found"] and getattr(self.contract.schema,"single_target",False):
             t=monotonic()
             hit=self.contract.schema.match(self.contract) is not None
@@ -185,17 +188,54 @@ class MobileSkills(Skills):
         # The shared receiver has already bound these to the supplied RGBs.
         self.records=dict(self.contract.rows)
 
-    def probe(self,arg):
+    def probe(self,arg,*,require_new=False):
+        explicit=arg.startswith("fresh:")
+        if explicit:
+            arg=arg[6:]
+            require_new=True
         keys=requested_views(arg)
         data,images=self.payload(keys)
-        answer=self.request(READ_ROW,data,images)
-        if getattr(self.robot,"timing_scope",None):
-            from .task_constraints import repair
-            answer=repair(self.robot,self.model,(data,images),answer,self.request)
+        r=self.robot
+        if require_new or getattr(r,"owed_rechecks",{}):
+            scope=getattr(r,"timing_scope",None)
+            if not scope or not scope.applies(self.task,r) or scope!=r.original_measurement_scope:
+                raise SkillError("Cannot verify independent check")
+            jobs={q["view"]:q["image_id"] for q in data["question_photos"]}
+            if r.owed_rechecks and (not require_new or jobs!=r.owed_rechecks):
+                raise SkillError("Cannot substitute an old verdict for an independent check")
+            r.owed_rechecks=jobs
+            r.renewed={}
+            for k in jobs:
+                r.received_evidence.pop(k,None)
+            r.log("fresh-observation",sites=keys,images=list(jobs.values()),after=self.model.calls)
+            data=dict(data,records=[e for e in data["records"] if e["object_id"] not in jobs],
+                      recent_actions=[],last_tool_feedback="")
+        prior=()
+        if getattr(self.robot,"single_measurement",False):
+            from .reuse import match
+            prior=match(self.robot,data,images,number=self.model.calls,require_new=require_new)
+        if prior:
+            self.robot.log("reuse-accepted",sites=keys,calls=[q.call for q in prior],
+                           images=[q.image for q in prior],exposures=[q.token for q in prior],
+                           scope=r.timing_scope.instruction_hash,after=self.model.calls)
+            answer=None
+        else:
+            answer=self.request(READ_ROW,data,images)
+            if getattr(self.robot,"timing_scope",None):
+                from .task_constraints import repair
+                answer=repair(self.robot,self.model,(data,images),answer,self.request)
         self.accept(answer,data)
         self.reads.append((arg,sorted(self.records)))
-        if getattr(self.robot,"dual_reader",False) and self.robot.packet_ok!=(self.model.calls,True):
+        if not prior and getattr(self.robot,"dual_reader",False) and self.robot.packet_ok!=(self.model.calls,True):
             raise SkillError("Some observations unresolved. Prior valid records have been retained.")
+        if require_new:
+            if (set(r.renewed)!=set(r.owed_rechecks) or r.ledger.conflict or r.ledger.violations or not r.fresh() or
+                    any(r.ledger.rows.get(k,{}).get("evidence_image_id")!=pic
+                        for k,pic in r.owed_rechecks.items())):
+                raise SkillError("Independent measurement unresolved")
+            r.log("fresh-accepted",sites=keys,images=list(r.owed_rechecks.values()),after=self.model.calls)
+            r.owed_rechecks={}
+            r.renewed={}
         if (getattr(self.contract.schema,"single_target",False)
                 and not getattr(self.contract.schema,"pair_sources",False)):
             if self.contract.schema.match(self.contract) in keys:

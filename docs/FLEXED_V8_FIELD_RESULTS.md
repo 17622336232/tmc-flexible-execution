@@ -38,6 +38,8 @@
 
 [独立验收反例](FLEXED_V8_FIELD_COUNTEREXAMPLES.csv)在副本中撤去已接收证据 51 次、注入相反读数 51 次、把正式许可推迟到实际发送之后 8 次。全部被拒，原件与原分数均未改变。另在两轮中查出 4 次[同图同字段再次判读](FLEXED_V8_FIELD_REUSE.csv)，合计 22.775 秒，全部来自 SRDrone 重规划。必须保留已经拒绝的旧读数，只有旧读数已被授予使用资格才可讨论复用。
 
+两处比 SRDrone 更快的任务中，第 82 组受对方恢复开销影响。第 84 组 FlexED 从第二处开始并当场找到目标，SRDrone 先去第一处。在已有读数上保留相同首站再去掉提前飞，反而快 0.60 秒。两处优势都不能单独归给等待时的行动。[按实际触发次数重新计算](FLEXED_V8_WIDTH_FINDINGS.md)进一步分离首批合读与后续调度。
+
 ## 复核
 
 [逐趟表](FLEXED_V8_FIELD_METRICS.csv)、[均值](FLEXED_V8_FIELD_SUMMARY.csv)、[活动时间线](FLEXED_V8_FIELD_INTERVALS.csv)和[等待与运动分解](FLEXED_V8_FIELD_PARTITION.csv)可脱离原始图片核算。第一轮和第二轮使用不同开发布局和版本。前者的七类晚期失败及控制器恢复见[第一轮记录](FLEXED_V8_JOINT_RESULTS.md)，不应将两轮当作同条件重复独立测试。

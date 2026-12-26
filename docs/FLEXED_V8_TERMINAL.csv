@@ -1,0 +1,6 @@
+history,arm,omitted_panels,supported,elapsed_s,with_cpu_s,avg_wait_s,avg_calls,initial_four,checked,pricing_available,repriced,accepted,expired,versus,changed_advances,incremental_s,saved_vs_previous_s,faster,slower,max_loss_s
+favorable,previous,0,256,65.19447,65.216989,31.910827,7.0,0,0,0,0,0,0,previous,0,0.0,0.0,0,0,0.0
+favorable,release-only,0,256,64.714849,64.737485,31.431207,6.90625,0,72,0,0,24,0,previous,0,0.479621,0.479621,24,0,0.0
+favorable,joint,0,256,64.389366,64.412183,31.105724,6.859375,0,72,72,72,36,0,release-only,24,0.325483,0.805104,47,1,0.356715
+past-survey,previous,1,512,51.358578,51.375112,18.095752,4.375,448,0,0,0,0,0,previous,0,0.0,0.0,0,0,0.0
+past-survey,joint,1,512,51.358578,51.375245,18.095752,4.375,448,16,16,0,0,0,previous,0,0.0,0.0,0,0,0.0

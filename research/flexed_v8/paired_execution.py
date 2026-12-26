@@ -24,6 +24,8 @@ class PairedWork:
         self.prior=()
         self.delayed=False
         self.priced=False
+        self.bound_scope=None
+        self.bound_task=None
 
     def stop(self,reason):
         self.robot.log("pair-handback",step=self.loop.step,reason=reason)
@@ -32,6 +34,10 @@ class PairedWork:
 
     def valid(self):
         r=self.robot
+        if self.loop.options.get("ready_pair") and (
+                not self.bound_scope or self.bound_scope!=r.timing_scope or
+                not self.bound_scope.applies(self.bound_task,r)):
+            return False
         return (self.plan and self.plan.epoch==r.epoch==self.book.epoch and r.fresh()
                 and not self.book.conflict and not self.book.violations
                 and r.scene["catalog"]["scene_conditions"].get("dynamic") is False)
@@ -151,6 +157,9 @@ class PairedWork:
                 self.plan=compile_plan(r,reply,data.get("authorized_task"))
             else:
                 self.plan=authorize(r,reply)
+            if self.plan and loop.options.get("ready_pair"):
+                self.bound_task=data.get("authorized_task")
+                self.bound_scope=r.timing_scope
             r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
                   order=self.plan.order if self.plan else (),follow=self.plan.follow if self.plan else (),
                   advisory=bool(self.plan and self.plan.advisory_follow),

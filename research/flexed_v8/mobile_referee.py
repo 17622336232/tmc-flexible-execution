@@ -312,6 +312,15 @@ def score(folder,cfg):
                         start=camera[src][1],finish=camera[src][2],exposure=src)
     services=[]
     support={}
+    from .reuse_referee import valid as valid_reuse, EVENTS
+    if cfg.get("same_exposure_lookup") or any(r["event"] in EVENTS for r in timeline):
+        try:
+            refs=lines(robot/"baseline.jsonl")
+            verified=valid_reuse(cfg,run,timeline,requests,bound,refs,admitted_time,parse,sites)
+        except (KeyError,AttributeError,ValueError,IndexError,TypeError,OverflowError):
+            verified=False
+        if not verified:
+            errors.append("unverified-measurement-reuse")
     # The two publicly unrestricted views are open at the start. All
     # other protocols retain the release barrier for the actual reply.
     affirmative=({k:origin["t"] for k in sites} if paired else {})

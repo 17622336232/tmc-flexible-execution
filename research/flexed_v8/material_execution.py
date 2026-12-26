@@ -66,6 +66,7 @@ class MaterialWork(PairedWork):
         self.saved=None
         self.historical=None
         self.last_view=None
+        self.ready_here=None
         self.question_order=()
         self.allow_offer=True
 
@@ -143,6 +144,7 @@ class MaterialWork(PairedWork):
     def release(self):
         """Register a released historical image with the original evidence journal."""
         self.historical=None
+        self.ready_here=None
         if self.loop.options.get("measured_details"):
             from .detail_timing import offer
             offer(self)
@@ -200,6 +202,44 @@ class MaterialWork(PairedWork):
         r,b=self.robot,self.book
         ids=shown_ids(data)
         key=self.prior[0]
+        # A receipt can arrive in flight, before the current exposure.
+        # Reprice here, after both IDs exist, without taking another photo.
+        if self.loop.options.get("ready_pair") and not self.ready_here:
+            from .ready_pair import candidate
+            if (not self.valid() or self.bound_task!=data.get("authorized_task") or
+                    not self.bound_scope.applies(data.get("authorized_task"),r)):
+                return None
+            pair=candidate(self)
+        else:
+            pair=None
+        if pair:
+            # Keep both real IDs and the actual current pose. The shared
+            # sensor projection verifies the bytes and both authorizations.
+            from .scalar_read import enabled
+            alt,here,quote=pair
+            pending=alt.next(b.facts,self.delayed)
+            now=data.get("current_image_id")
+            if (not self.valid() or pending!=(src.site,here.site) or not self.loop.held
+                    or not src.check(r,item,for_read=True)
+                    or not here.check(r,self.loop.held,for_read=True)
+                    or not r.timing_scope or not r.timing_scope.combine
+                    or not r.timing_scope.applies(data.get("authorized_task"),r)
+                    or not enabled(r,b.schema.second) or r.active()!=here.site
+                    or len(ids)!=len(images) or ids.count(key)!=1 or ids.count(now)!=1 or key==now
+                    or images[ids.index(key)]["data"]!=item[0]["data"]
+                    or images[ids.index(now)]["data"]!=self.loop.held[0]["data"]):
+                return None
+            # Construct on a temporary view. A rejected packet may not
+            # change the plan or leave an apparent change in the journal.
+            from copy import copy
+            draft=copy(self)
+            draft.plan,draft.group=alt,pending
+            job=PairedWork.question(draft,data,images)
+            if job is None or not self.valid():
+                return None
+            self.plan,self.group,self.ready_here=alt,pending,here
+            r.log("selection",stage="detail-grouping",step=self.loop.step,changed=True,**quote)
+            return job
         if (not self.valid() or not src.check(r,item,for_read=True)
                 or not r.timing_scope.applies(data.get("authorized_task"),r)
                 or len(images)!=len(ids) or ids.count(key)!=1 or key==data.get("current_image_id")
@@ -230,7 +270,11 @@ class MaterialWork(PairedWork):
         allowed=tuple(k for k in r.flight.goals if k!="H" and r.may_capture(k))
         limit=start+loop.options["compute_ms"]*.001
         remote=frame.at if self.historical else None
-        result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,loop.options,
+        options=loop.options
+        if options.get("ready_pair"):
+            from .ready_pair import authorized
+            options=dict(options,ready_pair_bound=authorized(self))
+        result=select(self.plan,known,self.delayed,current,self.book.schema,r.costs,options,
                       now-origin,allowed,stored=stored,until=limit,remote=remote)
         if remote is not None:
             result["remote_origin"]=remote
@@ -248,7 +292,7 @@ class MaterialWork(PairedWork):
         loop,r=self.loop,self.robot
         if self.saved:
             return ask(),None
-        if self.historical:
+        if self.historical and not self.ready_here:
             # The current view is not the historical question. Never
             # abandon a current picture that still has work to support.
             src,item=self.historical
@@ -270,7 +314,8 @@ class MaterialWork(PairedWork):
                 task=Pending(loop,future)
                 pivoted=False
                 stored=()
-                while signal.is_set() and not task.done() and self.valid() and self.book.facts==known:
+                while (not self.ready_here and signal.is_set() and not task.done()
+                       and self.valid() and self.book.facts==known):
                     choice,expires=self.quote(known,frame,signal,stored)
                     site=choice.get("target")
                     if choice["selected"]!="W":

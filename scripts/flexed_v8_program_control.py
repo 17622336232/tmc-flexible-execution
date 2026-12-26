@@ -37,8 +37,8 @@ METHODS=("srdrone","typefly","unchanged","supported-pair")
 ORDER_ARMS=("advisory-legacy","advisory-matched")
 
 
-def entry(n,method):
-    cfg=study(n)
+def entry(n,method,*,protocol=study):
+    cfg=protocol(n)
     path=BASE/cfg["id"]
     root=path/method
     reg=path/"registration.json"
@@ -127,10 +127,12 @@ def script(engine,skills,program,env):
     return skills.submitted,min(6.,length)-lead
 
 
-def paper(n,method,bits,profile,program,engine,h,bank,*,install=None,instrument=Instrument):
-    cfg=study(n)
-    setup=controls(cfg)
-    setup["policy"].update(scalar_camera=True,scalar_shapes=matched(bank,setup["policy"]["min_rows"]))
+def paper(n,method,bits,profile,program,engine,h,bank,*,install=None,instrument=Instrument,
+          protocol=study,rules=controls):
+    cfg=protocol(n)
+    setup=rules(cfg)
+    if bank is not None:
+        setup["policy"].update(scalar_camera=True,scalar_shapes=matched(bank,setup["policy"]["min_rows"]))
     with TemporaryDirectory() as tmp,ExitStack() as stack:
         path=Path(tmp)
         env=BodyClock(path,cfg["transfer"]["scene"])

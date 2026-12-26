@@ -53,6 +53,11 @@ class RowRobot:
         self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
         self.typed_camera=settings["policy"].get("typed_camera",False)
         self.confirm_status=settings["policy"].get("confirm_status",False)
+        self.single_measurement=settings["policy"].get("single_measurement") is True
+        self.original_measurement_scope=self.timing_scope
+        self.owed_rechecks={}
+        self.renewed={}
+        self.received_evidence={}
         self.pending_confirmation=self.confirming=None
         self.scalar_camera=settings["policy"].get("scalar_camera",False)
         self.scalar_shapes=settings["policy"].get("scalar_shapes")
@@ -162,6 +167,7 @@ class RowRobot:
         if not self.fresh() or (self.active().startswith("D") and not self.may_capture(self.active())):
             raise RuntimeError("No permission for this exposure")
         name=self.flight.photograph()
+        self.received_evidence.pop(self.active(),None)
         raw=self.flight.frames[name]
         data=(self.flight.root/(name+".jpg")).read_bytes()
         if sha256(data).hexdigest()!=raw["sha256"]:
@@ -176,6 +182,13 @@ class RowRobot:
         """Bind actual returned records to the exact photos shown. Never alter GPT output."""
         request=model.request
         def witnessed(instructions,data,images=(),*args,**kwargs):
+            if self.owed_rechecks:
+                # During explicit remeasurement there is no valid basis
+                # for a downstream claim or an unrelated controller turn.
+                issued=data.get("question_photos",())
+                if (not issued or any(self.owed_rechecks.get(q.get("view"))!=q.get("image_id")
+                                      for q in issued)):
+                    raise RuntimeError("Independent check has not finished")
             shown={}
             ids=shown_ids(data)
             if len(ids)==len(images):
@@ -312,6 +325,12 @@ class RowRobot:
                 # An incomplete envelope never grants program continuation.
                 observation={"records":result.get("records")} if isinstance(result,dict) else {}
             added=self.ledger.accept(observation,shown,now) if accept else []
+            for k in added:
+                if k in self.owed_rechecks and self.ledger.rows[k].get("evidence_image_id")==self.owed_rechecks[k]:
+                    self.renewed[k]=model.calls
+            if self.single_measurement and added:
+                from .reuse import remember
+                remember(self,model.calls,now,result,added,shown)
             if self.update_work and not group and not stage and now<self._end and self.fresh():
                 if self.read_access:
                     from .commission import update
