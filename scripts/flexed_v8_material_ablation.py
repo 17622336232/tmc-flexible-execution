@@ -245,7 +245,8 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "exchange_at_receipt","transfer_setup","schedule_historical","return_sweep","reopen_local","serve_known",
                         "balance_layouts","schedule_released","certify_implicit","forecast_released",
                         "disable_grouping","typed_camera","phase_pricing","stage_cost","frame_rejoin","phase_history",
-                        "program_calendar","arrival_exchange","panel_outcomes","panel_only"}:
+                        "program_calendar","arrival_exchange","panel_outcomes","panel_only",
+                        "scalar_camera","scalar_shapes","measured_details"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
     with TemporaryDirectory() as tmp,ExitStack() as stack:

@@ -1,0 +1,10 @@
+group,field,width,closed,full_pair,same_answers,single_answers,single_correct,single_extra,single_rejected,single_failed,single_seconds,joint_answers,joint_correct,joint_extra,joint_rejected,joint_failed,joint_seconds,raw_gain_s,stream_floor_s,barrier_gain_s
+75,blocked,4,5,True,True,4,4,0,0,0,20.349526,4,4,0,0,0,6.387683,13.961843,8.102242,1.714559
+76,box_count,4,5,True,True,4,4,0,0,0,19.984088,4,4,0,0,0,6.923165,13.060923,9.412493,2.489328
+74,asset_id,2,3,True,True,2,2,0,0,0,10.619917,2,2,0,0,0,6.173662,4.446255,6.183745,0.010083
+72,asset_id,2,3,True,True,2,2,0,0,0,10.347356,2,2,0,0,0,8.477024,1.870332,7.297993,-1.179031
+68,asset_id,2,3,True,True,2,2,0,0,0,12.228607,2,2,0,0,0,5.092423,7.136184,8.829222,3.736799
+65,asset_id,2,3,True,True,2,2,0,0,0,14.133266,2,2,0,0,0,7.122225,7.011041,7.481104,0.358879
+68,box_count,4,5,True,True,4,4,0,0,0,27.645222,4,4,0,0,0,8.213345,19.431877,14.119883,5.906538
+62,box_count,4,5,True,True,4,4,0,0,0,22.079465,4,4,0,0,0,6.662904,15.416561,11.128308,4.465404
+59,box_count,4,5,True,True,4,4,0,0,0,21.902345,4,4,0,0,0,21.478123,0.424222,9.110521,-12.367602

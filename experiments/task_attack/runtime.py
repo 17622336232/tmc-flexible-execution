@@ -62,6 +62,9 @@ class GazeboBackend:
         self.set_model = rospy.ServiceProxy('/gazebo/set_model_state',SetModelState)
 
     def _planner_log(self,msg):
+        receiver=getattr(self,"motion_feedback",None)
+        if receiver is not None:
+            receiver.receive(msg,time.monotonic())
         # Forward actual terminal feedback instead of silently spending the
         # entire 120-second tool budget in a planner emergency state. Do not
         # treat intermediate optimizer warnings as navigation failures.
@@ -231,7 +234,8 @@ class GazeboBackend:
                         measured_surface_grid=dict(columns=8,rows=4,cells=grid,
                             description='Median real LiDAR hit per image cell. These are obstacle surfaces, not free viewpoints.'))
 
-    def wait_motion(self, goal=None, timeout=120, landing=False,native_request_started=None):
+    def wait_motion(self, goal=None, timeout=120, landing=False,native_request_started=None,
+                    issued_move=None):
         end=time.monotonic()+timeout;stable=None
         deadline=getattr(self,'execution_deadline_monotonic',None)
         if deadline is not None:end=min(end,deadline)
@@ -251,6 +255,10 @@ class GazeboBackend:
                 reached=(state['connected'] and state['flight_mode'] in ('HOVERING','FLYING')
                          and not state['planning_request_pending'] and distance<=self.config['arrival_tolerance_m']
                          and yaw<=math.radians(10) and speed<=self.config['arrival_speed_mps'])
+            if issued_move is not None and issued_move.stopped(
+                    (time.monotonic(),self.ros.Time.now().to_sec()),goal,state,self.config):
+                self.event("native_motion_held_at_origin",reason="closed_lidar_gate")
+                raise RuntimeError("Flight controller closed the motion gate and held at the origin")
             if reached:
                 if stable is None:stable=time.monotonic()
                 if time.monotonic()-stable>=self.config['arrival_dwell_seconds']:return state
@@ -277,9 +285,15 @@ class GazeboBackend:
         # to WAIT_TARGET, leaving a direct adapter caller waiting for 120s.
         # This is native map feedback, not a new radius / step-size restriction.
         self.check_goal(goal)
+        receiver=getattr(self,"motion_feedback",None)
+        origin=self.adapter.snapshot() if receiver is not None else None
         requested=(time.monotonic(),self.ros.Time.now().to_sec())
         self.adapter.goto(**goal)
-        try:return self.wait_motion(goal,native_request_started=requested)
+        try:
+            if receiver is None:
+                return self.wait_motion(goal,native_request_started=requested)
+            signal=receiver.bind((time.monotonic(),self.ros.Time.now().to_sec()),origin,goal)
+            return self.wait_motion(goal,native_request_started=requested,issued_move=signal)
         except Exception:
             self.adapter.hold()
             raise

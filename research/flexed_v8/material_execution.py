@@ -143,6 +143,9 @@ class MaterialWork(PairedWork):
     def release(self):
         """Register a released historical image with the original evidence journal."""
         self.historical=None
+        if self.loop.options.get("measured_details"):
+            from .detail_timing import offer
+            offer(self)
         if not self.saved or not self.plan:
             return super().release()
         loop,r,b=self.loop,self.robot,self.book

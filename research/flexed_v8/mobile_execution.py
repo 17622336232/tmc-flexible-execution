@@ -52,6 +52,8 @@ class RowRobot:
             self.used_clarification=False
         self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
         self.typed_camera=settings["policy"].get("typed_camera",False)
+        self.scalar_camera=settings["policy"].get("scalar_camera",False)
+        self.scalar_shapes=settings["policy"].get("scalar_shapes")
         self.packet_ok=None
         self.separate_outstanding=settings['policy'].get('separate_outstanding',False)
         book=Ledger
@@ -65,6 +67,11 @@ class RowRobot:
         self.update_work=settings['policy'].get('reconcile_updates',False) and not self.dual_reader
         self.many_order=bool(settings["policy"].get("many_order") and settings["policy"].get("released_order"))
         self.dispatch_clock=settings['policy'].get('dispatch_clock',False)
+        if self.scalar_camera:
+            from .scalar_history import calibration
+            if "scalar_bank" not in history:
+                raise ValueError("A different instrument requires a separate history")
+            history=calibration(history,history["scalar_bank"],self.inspection,settings["policy"])
         self.costs=Costs(flight.goals,history)
         self.motion_limit=settings["motion_budget"]
         self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,
@@ -189,11 +196,29 @@ class RowRobot:
             if self.typed_camera and self.dual_reader and data.get("question_photos"):
                 from .measurement import simplify_camera
                 data=simplify_camera(self,data,shown)
-            result=request(instructions,data,images,*args,**kwargs)
+            # Preserve the unabridged, permission-checked input locally. A
+            # typed camera never changes a control, planning or critic call.
+            from .scalar_read import applies,envelope,validated
+            narrow=applies(self,data)
+            if narrow:
+                prompt,wire,photos,proof=envelope(self,data,shown,images)
+                # The transport, including failures, owns the reservation
+                # number. The simulator reserves before delivering a reply.
+                try:
+                    result=request(prompt,wire,photos,*args,**kwargs)
+                finally:
+                    self.log("camera-contract",call=model.calls,bound_at=t,**proof)
+            else:
+                result=request(instructions,data,images,*args,**kwargs)
             now=monotonic()
             clock=getattr(model,"last_experiment_clock",None)
             finished=(clock[2] if clock and clock[0]==model.calls and t<=clock[1]<clock[2]<=now else now)
             self.return_boundary=(model.calls,finished)
+            if narrow and validated(self.inspection,data["question_photos"],result) is None:
+                self.log("invalid-camera-contract",call=model.calls)
+                # Preserve the invalid-envelope status. A contradictory
+                # answer cannot be converted to a repairable omission.
+                result={"records":[],"invalid_camera_contract":True}
             # A dedicated read cannot command the controller. Retain its raw
             # receipt and let only the earlier explicit grant supply an action.
             stage=self.stage_plan is not None and bool(data.get("question_photos"))

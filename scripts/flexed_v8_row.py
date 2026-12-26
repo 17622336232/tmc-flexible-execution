@@ -37,6 +37,10 @@ class Flight:
 
     def __init__(self, backend, root, count, deadline, *, poses=None):
         self.platform=backend
+        # All clients get the same simulation-only terminal signal.
+        # Ordinary dwell, arrival and the 120 s fallback are unchanged.
+        from research.flexed_v8.motion_feedback import HoldReceiver
+        backend.motion_feedback=HoldReceiver()
         self.root=root
         self.root.mkdir(parents=True,exist_ok=True)
         self.epoch=backend.evidence_scene_epoch()
