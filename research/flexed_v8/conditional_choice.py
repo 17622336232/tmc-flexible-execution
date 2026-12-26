@@ -434,7 +434,9 @@ class Calendar:
                 self.service(group)
                 k=role(self.plan,self.schema,group),len(group)
                 loss=self.losses[k]
-                if loss is None and self.options.get("support_groups") and len(group)>1:
+                if (self.options.get("support_groups") and len(group)>1
+                        and (loss is None or k in self.extrapolated or unsupported_follow(
+                            self.plan,[(group,)],self.schema,self.costs,self.options))):
                     # If the policy changes a multi-view tail, no positive
                     # timing credit on a branch with unknown delivery risk.
                     total+=1.
@@ -626,7 +628,8 @@ def price_cell(terms,sample,service,frame,repair_cost):
     return gain,risk,largest
 
 
-def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,calendar,*,until):
+def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,calendar,*,until,
+            by_count=False):
     """Eq. 5–6. Pair on each still possible future before reducing the set.
 
     The min/max below is over uncertain *environments*, never a choice
@@ -673,17 +676,19 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
         if perf_counter()>=until:
             return {"excluded":"calculation-limit"}
         signs=project(plan,schema,group,field,s)
-        if signs not in compatible:
-            compatible[signs]=set((a,b,tag) for w,a,b,tag in zip(worlds,routes,other,tags)
-                      if signs is None or sorted(w[k] for k in group)==sorted(signs))
-        paths=compatible[signs]
+        response=(signs,s.context) if by_count else signs
+        if response not in compatible:
+            compatible[response]=set((a,b,tag) for w,a,b,tag in zip(worlds,routes,other,tags)
+                      if (signs is None or sorted(w[k] for k in group)==sorted(signs)) and
+                         (not by_count or not s.context or sum(w[k] for k in plan.order)==s.context[0]))
+        paths=compatible[response]
         if not paths:
             return {"excluded":"incompatible-returns"}
         if use_cells:
             # bisect_left assigns exact arrival to the no-photo side
             # and exact shutter completion to the no-next-leg side.
             service=max(0.,s.duration-calendar.age)
-            key=signs,bisect_left(cuts,service)
+            key=response,bisect_left(cuts,service)
             if key not in cache:
                 cache[key]=tuple(score_cell(calendar,reference,candidate,paths,original_links,changed_links,service))
             gain,risk,debit=price_cell(cache[key],s,service,calendar.frame,calendar.options["service_bound"])
@@ -708,7 +713,7 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
                                              calendar.options["service_bound"])[0]
                 distributions[s.key]=(gain,sum(vectors.values())/len(vectors))
                 gain=vectors[signs]
-            if s.status=="unresolved":
+            if s.status=="unresolved" or by_count and not s.context:
                 gain,risk=min(gain,0.),max(risk,0.)
             largest=max(largest,debit)
             data[s.key]=gain,risk
@@ -935,6 +940,17 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             valid[program]=paths
     if not valid:
         return finish("no-joint-continuation")
+    if options.get("always_required"):
+        # Development control. Same reserve and live departure checks.
+        # Prefer any universally necessary next move without consulting
+        # its predicted value. No optional or speculative D is granted.
+        for first,paths in valid.items():
+            if (first.mode=="G" and not first.follow and not first.released_first
+                    and len(first.visits)==1 and first.visits[0] in plan.order
+                    and paths==tours and all(route[1:2]==(first.visits,) for route in tours)):
+                result.update(selected=first.label,target=first.visits[0],visits=first.visits,
+                      delayed=first.later,proof=result["checks"][first.label],return_order=first.follow)
+                return finish("always-required")
     if set(plan.order)<=set(facts)|set(group) and set(group)<=set(plan.order):
         missing=unsupported_follow(plan,(r[1:] for r in tours),schema,costs,options)
         if missing:
@@ -997,7 +1013,17 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             if second["selected"]=="W" or second.get("target")!=target:
                 result["scores"][program.label]={"excluded":"no-supported-second-leg"}
                 continue
-        score=compare(ref,program,worlds,tours,paths,group,schema,field,groups,calendar,until=price_until)
+        price_groups=groups
+        if options.get("prefix_history"):
+            from .prefix_history import applicable,conditional
+            if applicable(plan,group,facts,program,tours,paths,options):
+                joint,audit=conditional(plan,facts,schema,costs.prior.get("stage_series",()),
+                                      age,options,price_until,written=diagnostic["age_from"]=="local-write")
+                result.update(prefix_estimate=audit)
+                if joint:
+                    price_groups=joint
+        score=compare(ref,program,worlds,tours,paths,group,schema,field,price_groups,calendar,until=price_until,
+                      by_count=price_groups is not groups)
         if groups is not original_risk and score.get("accepted"):
             previous=compare(ref,program,worlds,tours,paths,group,schema,field,original_risk,calendar,until=price_until)
             score.update(rank_risk=previous.get("risk_delta"),rank_gain_s=previous.get("gain_s"))

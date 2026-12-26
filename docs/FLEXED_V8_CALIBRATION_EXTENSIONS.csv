@@ -1,0 +1,12 @@
+scene,kind,source,target,trips,layouts,indirect,median_s,high_s
+campus,move,D3,S4,4,4,0,5.1139321,5.11475459
+campus,move,S1,D1,4,4,0,3.65999418,3.8086821
+campus,move,S1,D2,4,4,0,4.21177154,4.21316428
+campus,move,S1,S3,4,4,0,6.26705468,6.41583773
+campus,move,S2,D2,4,4,0,3.71082451,3.71289807
+campus,move,S2,S1,4,4,0,4.11015673,4.11119818
+campus,move,S3,D3,4,4,0,3.61025627,3.81060338
+equipment,move,D1,S2,4,4,0,3.8101562,3.9110057
+equipment,move,S1,D1,4,4,0,2.8079781,2.80836321
+warehouse,move,D3,S4,4,4,0,4.01034626,4.01287066
+warehouse,move,S3,D3,4,4,0,3.0086483,3.01034111

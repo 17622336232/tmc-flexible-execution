@@ -69,6 +69,22 @@ def instrument(schedule):
 
 def verify(log,cam):
     record=observed(log,cam)
+    if [q[0] for q in cam.asked[:4]]!=["S1","S2","S3","S4"]:
+        raise ValueError("Unexpected observable order")
+    decisions=[]
+    for step in range(2,6):
+        events=[]
+        origin=cam.starts[step]
+        for v in log:
+            if (v.get("step")!=step or v["t"]>=cam.ends[step]
+                    or v["event"] not in ("advance","advance-photo") and
+                       not (v["event"]=="selection" and v.get("stage") in ("pending","after-shutter"))):
+                continue
+            if v["t"]<origin:
+                raise ValueError("Action predates the primary request")
+            events.append((v["event"],v.get("at",v.get("origin")),v.get("site",v.get("target")),
+                          v.get("selected"),round(v["t"]-origin,6)))
+        decisions.append(tuple(events))
     bound=[v for v in log if v["event"]=="group-material-released"]
     remote=[v for v in log if v["event"]=="consumed-material" and v.get("group_width")]
     if (len(bound)!=len(remote) or len(remote)>1 or cam.widths[:4]!=[1]*4 or
@@ -98,7 +114,7 @@ def verify(log,cam):
                 raise ValueError("Second leg claimed an unconfirmed follow-up")
     before=tuple((e["site"],e["selected"]) for e in log if e["event"]=="advance"
                  and e["step"]==5 and e["t"]<cam.ends[5])
-    return dict(chain=int(len(before)==2),prefix=before,remote=len(remote),
+    return dict(chain=int(len(before)==2),prefix=before,decisions=tuple(decisions),remote=len(remote),
                 included=sum(e["group_width"] for e in remote),
                 used=record["timely"],discarded=record["wasted"],evidence=record["ordered_questions"])
 
@@ -129,8 +145,17 @@ def one(n,mask,when,arm,bank,motion,*,constructed,inspect=None,custom=None,price
     def check(log,cam):
         witness.update(verify(log,cam))
         selections=[e for e in log if e["event"]=="selection"]
+        initial={}
+        for e in selections:
+            if e.get("stage")=="pending" and e.get("prefix_estimate"):
+                initial.setdefault(e["step"],e)
         witness.update(unsupported=sum(e.get("why")=="unmeasured-follow-contract" for e in selections),
             unobserved=sum(bool(e.get("unobserved_risk")) for e in selections),
+            joint_prefix=sum(e.get("prefix_estimate",{}).get("status")=="joint-by-layout"
+                             and e["selected"].startswith("G") for e in selections),
+            match_status=[v["prefix_estimate"]["status"] for v in initial.values()],
+            match_blocks=[v["prefix_estimate"]["matched"] for v in initial.values()
+                          if "matched" in v["prefix_estimate"]],
             witness_calls=len(selections),stopped=sum(e.get("why")=="calculation-limit" for e in selections))
         if inspect:
             inspect(log,cam)
@@ -143,7 +168,8 @@ def one(n,mask,when,arm,bank,motion,*,constructed,inspect=None,custom=None,price
     return dict(witness,elapsed=result["elapsed"],wait=result["wait"],calls=result["calls"],
                 shots=result["shots"],travel=result["travel"],expired=result["expired"],
                 cpu_ms=result["cpu_ms"],p=result["P"],g=result["G"],
-                fallback=counter.stats["fallbacks"],sparse=counter.stats["sparse"])
+                fallback=counter.stats["fallbacks"],sparse=counter.stats["sparse"],
+                routed=counter.stats["routed"],denied=counter.stats["map_denials"])
 
 
 def designs():

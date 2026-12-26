@@ -1,0 +1,49 @@
+comparison,stage,elapsed_s,method,issued_and_alive,not_completed,no_base,no_alternative,supported,supported_layouts,supported_unresolved,residual_mae_s,below_p10,above_p90,completion_brier,release_brier,breakdown
+matched,first,0.0,base,18,2,0,7,11,3,2,1.085557,0,0.388889,0.111111,0.19767,insufficient-surviving-series=7 joint-by-layout=11
+matched,first,0.0,matched,18,2,0,7,11,3,2,1.113049,0.111111,0.444444,0.111111,0.194016,insufficient-surviving-series=7 joint-by-layout=11
+matched,first,1.0,base,18,2,0,7,11,3,2,1.085557,0,0.388889,0.111111,0.19767,insufficient-surviving-series=7 joint-by-layout=11
+matched,first,1.0,matched,18,2,0,7,11,3,2,1.113049,0.111111,0.444444,0.111111,0.194016,insufficient-surviving-series=7 joint-by-layout=11
+matched,first,3.0,base,18,2,0,9,9,3,2,0.511863,0,0.055556,0.111111,0.455138,insufficient-surviving-series=9 joint-by-layout=9
+matched,first,3.0,matched,18,2,0,9,9,3,2,0.609948,0.333333,0.222222,0.111111,0.468868,insufficient-surviving-series=9 joint-by-layout=9
+matched,first,5.0,base,5,1,1,5,0,0,0,,,,,,insufficient-surviving-series=5
+matched,first,5.0,matched,5,1,1,5,0,0,0,,,,,,insufficient-surviving-series=5
+matched,second,0.0,base,16,1,0,9,7,3,0,1.832969,0,0.666667,0.000425,0.082108,insufficient-surviving-series=6 joint-by-layout=7 uncertain-recovery=3
+matched,second,0.0,matched,16,1,0,9,7,3,0,1.921638,0,0.777778,0.0,0.071921,insufficient-surviving-series=6 joint-by-layout=7 uncertain-recovery=3
+matched,second,1.0,base,16,1,0,9,7,3,0,1.832969,0,0.666667,0.000425,0.082108,insufficient-surviving-series=6 joint-by-layout=7 uncertain-recovery=3
+matched,second,1.0,matched,16,1,0,9,7,3,0,1.921638,0,0.777778,0.0,0.071921,insufficient-surviving-series=6 joint-by-layout=7 uncertain-recovery=3
+matched,second,3.0,base,16,1,0,10,6,3,0,1.468569,0,0.333333,0.000788,0.107307,insufficient-surviving-series=7 joint-by-layout=6 uncertain-recovery=3
+matched,second,3.0,matched,16,1,0,10,6,3,0,1.641186,0,0.722222,0.0,0.148251,insufficient-surviving-series=7 joint-by-layout=6 uncertain-recovery=3
+matched,second,5.0,base,11,1,0,11,0,0,0,,,,,,insufficient-surviving-series=11
+matched,second,5.0,matched,11,1,0,11,0,0,0,,,,,,insufficient-surviving-series=11
+matched,both,0.0,base,34,3,0,16,18,6,2,1.459263,0,0.527778,0.055768,0.139889,insufficient-surviving-series=13 joint-by-layout=18 uncertain-recovery=3
+matched,both,0.0,matched,34,3,0,16,18,6,2,1.517343,0.055556,0.611111,0.055556,0.132968,insufficient-surviving-series=13 joint-by-layout=18 uncertain-recovery=3
+matched,both,1.0,base,34,3,0,16,18,6,2,1.459263,0,0.527778,0.055768,0.139889,insufficient-surviving-series=13 joint-by-layout=18 uncertain-recovery=3
+matched,both,1.0,matched,34,3,0,16,18,6,2,1.517343,0.055556,0.611111,0.055556,0.132968,insufficient-surviving-series=13 joint-by-layout=18 uncertain-recovery=3
+matched,both,3.0,base,34,3,0,19,15,6,2,0.990216,0,0.194444,0.05595,0.281223,insufficient-surviving-series=16 joint-by-layout=15 uncertain-recovery=3
+matched,both,3.0,matched,34,3,0,19,15,6,2,1.125567,0.166667,0.472222,0.055556,0.308559,insufficient-surviving-series=16 joint-by-layout=15 uncertain-recovery=3
+matched,both,5.0,base,16,2,1,16,0,0,0,,,,,,insufficient-surviving-series=16
+matched,both,5.0,matched,16,2,1,16,0,0,0,,,,,,insufficient-surviving-series=16
+recent,first,0.0,base,18,2,0,0,18,4,2,1.257421,0,0.458333,0.083333,0.187197,
+recent,first,0.0,recent,18,2,0,0,18,4,2,1.163221,0.083333,0.416667,0.083333,0.187197,
+recent,first,1.0,base,18,2,0,0,18,4,2,1.257421,0,0.458333,0.083333,0.187197,
+recent,first,1.0,recent,18,2,0,0,18,4,2,1.163221,0.083333,0.416667,0.083333,0.187197,
+recent,first,3.0,base,18,2,0,2,16,4,2,0.918023,0.0625,0.354167,0.083333,0.33686,
+recent,first,3.0,recent,18,2,0,2,16,4,2,0.981807,0.083333,0.354167,0.083333,0.211675,
+recent,first,5.0,base,5,1,1,4,1,1,0,0.362699,0,0,0.0,0.0,
+recent,first,5.0,recent,5,1,1,4,1,1,0,0.442589,0,0,0.0,0.0,
+recent,second,0.0,base,16,1,0,0,16,4,1,2.649696,0,0.708333,0.058355,0.117206,
+recent,second,0.0,recent,16,1,0,0,16,4,1,2.01239,0,0.5,0.058355,0.117206,
+recent,second,1.0,base,16,1,0,0,16,4,1,2.649696,0,0.708333,0.058355,0.117206,
+recent,second,1.0,recent,16,1,0,0,16,4,1,2.01239,0,0.5,0.058355,0.117206,
+recent,second,3.0,base,16,1,0,0,16,4,1,2.249665,0,0.479167,0.057012,0.153814,
+recent,second,3.0,recent,16,1,0,0,16,4,1,1.852059,0,0.416667,0.056876,0.103667,
+recent,second,5.0,base,11,1,0,7,4,2,0,2.806122,0,0.5,0.009193,0.0,
+recent,second,5.0,recent,11,1,0,7,4,2,0,2.54889,0,0.25,0.000523,0.146557,
+recent,both,0.0,base,34,3,0,0,34,8,3,1.953558,0,0.583333,0.070844,0.152202,
+recent,both,0.0,recent,34,3,0,0,34,8,3,1.587805,0.041667,0.458333,0.070844,0.152202,
+recent,both,1.0,base,34,3,0,0,34,8,3,1.953558,0,0.583333,0.070844,0.152202,
+recent,both,1.0,recent,34,3,0,0,34,8,3,1.587805,0.041667,0.458333,0.070844,0.152202,
+recent,both,3.0,base,34,3,0,2,32,8,3,1.583844,0.03125,0.416667,0.070173,0.245337,
+recent,both,3.0,recent,34,3,0,2,32,8,3,1.416933,0.041667,0.385417,0.070105,0.157671,
+recent,both,5.0,base,16,2,1,11,5,3,0,1.991648,0,0.333333,0.006129,0.0,
+recent,both,5.0,recent,16,2,1,11,5,3,0,1.846789,0,0.166667,0.000348,0.097705,

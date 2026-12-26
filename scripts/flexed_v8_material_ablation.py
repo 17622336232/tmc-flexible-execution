@@ -256,7 +256,7 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "strict_search_history","confirm_status","staged_quotes","ready_pair","width_preference",
                         "release_geometry","movement_only","disable_material","disable_forward","two_way_width",
                         "retained_group","price_collection","retain_explicit","uniform_group_views",
-                        "support_groups"}:
+                        "support_groups","prefix_history","always_required"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
         if extras.get("independent_follow"):

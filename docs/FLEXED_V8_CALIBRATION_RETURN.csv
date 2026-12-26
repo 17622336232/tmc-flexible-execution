@@ -1,0 +1,5 @@
+mode,source,target,kept,sensitivity,full_s,omitted_s,max_pair_change_s
+backfill,D3,H,4,3,10.32606517,10.22820012,0.09786505
+fresh,D3,H,4,3,10.32606517,10.22820012,0.09786505
+slow,D3,H,4,3,10.62655173,10.42393021,0.20262152
+first,D3,H,1,1,10.22820012,10.22820012,0.0
