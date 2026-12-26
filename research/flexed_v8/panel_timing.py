@@ -112,6 +112,13 @@ def batch_overlap_bound(plan,schema,costs,opt,scope):
     return longest
 
 
+def conditional_credit(delta,loss):
+    """A shared failure caps BOTH programs. Never discount adverse time."""
+    if not 0.<=loss<=1.:
+        raise ValueError("Invalid shared continuation loss")
+    return min(delta,delta*(1.-loss))
+
+
 def separate(plan,frame,schema,costs,opt,scope):
     """Test splitting a GPT-proposed batch using the *same* instrument.
 
@@ -141,7 +148,15 @@ def separate(plan,frame,schema,costs,opt,scope):
         return done(detail["reject"])
     # Every signed result uses the exact same physical and reporting
     # obligations after the mandatory sweep. No early read is necessary.
-    comparisons=[common_phase(separate_plan,plan,w,None) for w in plan.active_bits({})]
+    cal=Calendar(plan,schema,frame,costs,dict(opt,strict_tail_support=True,support_groups=True),0.)
+    comparisons=[]
+    exposure={}
+    for w in plan.active_bits({}):
+        pair=common_phase(separate_plan,plan,w,None)
+        count=sum(w[k] for k in plan.order)
+        exposure[count]=max(exposure.get(count,0.),cal.exposure_risk(pair[0][1:]))
+        comparisons.append(pair)
+    result["shared_tail_risk"]=exposure
     current=replace(frame,seconds=frame.seconds-slack)
     edges={}
     for i,label in enumerate(("reference","proof")):
@@ -155,6 +170,7 @@ def separate(plan,frame,schema,costs,opt,scope):
     def optimistic(y):
         return max(y["write_s"][0],y["duration"][0]-cover)
     prices=[[],[]]
+    represented=set()
     # Retain the slowest per-layout singleton time and most favorable
     # full-width latency even on layouts without a matched pair.
     for panel in series:
@@ -167,6 +183,7 @@ def separate(plan,frame,schema,costs,opt,scope):
                     continue
                 if not valid_shape(item,4 if not i else 1,opt["service_bound"]):
                     return done("incomplete-role-timing")
+                represented.add(releases(plan,schema,item["values"]))
                 values.append(optimistic(item) if i else sum(item["duration"]))
             if values:
                 prices[i].append(min(values) if i else max(values))
@@ -175,17 +192,21 @@ def separate(plan,frame,schema,costs,opt,scope):
     for i,(k,x,y,w) in enumerate(pairs):
         if perf_counter()>=end:
             return done("calculation-limit")
-        if releases(plan,schema,x["values"])!=releases(plan,schema,y["values"]):
+        count=releases(plan,schema,x["values"])
+        if count!=releases(plan,schema,y["values"]) or count not in exposure:
             return done("different-release")
         ref=optimistic(y)
         cand=sum(x["duration"])
-        sample.append(Sample(str(i),k,max(cand,y["duration"][0]),(ref,cand),weight=w))
+        gain=conditional_credit(ref-cand,exposure[count])
+        sample.append(Sample(str(i),k,max(cand,y["duration"][0]),(ref,ref-gain),weight=w))
     groups=windows(sample,n=opt["resamples"],minimum=opt["min_rows"])
     if not groups:
         return done("no-support")
     # A pessimistic transfer check. As the service sets are not paired,
     # they may veto a split but cannot provide its main evidence.
-    groups["all-layouts"]=[Sample("broad","broad",0.,(min(prices[1]),max(prices[0])))]
+    ref=min(prices[1])
+    gain=conditional_credit(ref-max(prices[0]),max(exposure.get(k,1.) for k in represented))
+    groups["all-layouts"]=[Sample("broad","broad",0.,(ref,ref-gain))]
     def price(mode,row):
         t=row.outcome[int(mode=="each")]
         return Price(t,t)
@@ -272,7 +293,44 @@ def difference(x,y,legs,extra,loss):
     direct=sum(x["duration"])+extra-group
     stream=service_span(x,legs)-group
     delta=min(direct,stream)
-    return min(delta,delta*(1.-loss)),stream
+    return conditional_credit(delta,loss),stream
+
+
+def same_release_stress(sides,plan,schema,legs,adjustments):
+    """Postulate the same number of follow-ups on both sides of each pair.
+
+    Match both empirical count distributions, giving each layout one
+    vote per reader. Cross only the *times* within the same release count.
+    Take the worse of the two mixtures. A missing counterpart is not a
+    negative answer. Even an unobserved count retains its feasibility
+    proof, and a timed-out reference can provide no gain.
+    """
+    from collections import defaultdict
+    def unpack(blocks):
+        data=defaultdict(list)
+        for block,samples in blocks.items():
+            for item in samples:
+                count=None if item is None else releases(plan,schema,item["values"])
+                data[count].append((item,1./(len(samples)*len(blocks))))
+        return data
+    a,b=map(unpack,sides)
+    if not a or not b or set(a)-{None}!=set(b) or None in b or not set(b)<=set(adjustments):
+        return [],dict(reject="unmatched-release-count")
+    ga=gb=0.
+    by_count={}
+    for k in sorted(b):
+        extra,loss=adjustments[k]
+        ma=sum(w for x,w in a[k])
+        mb=sum(w for y,w in b[k])
+        value=sum(wa*wb*difference(x,y,legs,extra,loss)[0]
+                  for x,wa in a[k] for y,wb in b[k])/(ma*mb)
+        ga+=ma*value
+        gb+=mb*value
+        by_count[k]=dict(each_mass=ma,joint_mass=mb,loss=loss,gain_s=value)
+    low=min(ga,gb)
+    return [Sample("aligned","aligned",0.,(low,))],dict(
+        common_release=by_count,timeout_mass=sum(w for _,w in a.get(None,())),
+        marginals_s=(ga,gb),aligned_s=low)
 
 
 def transport_window(history,field,plan,schema,legs,adjustments,opt):
@@ -322,6 +380,20 @@ def transport_window(history,field,plan,schema,legs,adjustments,opt):
                 d+=sum(difference(x,y,legs,extra,loss)[0] for x in seq if x is not None)/len(seq)
             values.append(Sample("broad-%s-%d"%(block,i),block,sum(y["duration"]),
                                  (d/len(singles),),weight=1./len(group)))
+    if opt.get("count_matched_tail"):
+        detail["cross_count_stress_s"]=sum(r.weight*r.outcome[0] for r in values)/len(groups)
+        aligned,evidence=same_release_stress(sides,plan,schema,legs,adjustments)
+        if not aligned:
+            # If only one reader has seen some release counts, this
+            # diagnostic is unavailable. It never erases primary errors.
+            if opt.get("worst_tail_fallback") and evidence["reject"]=="unmatched-release-count":
+                # Preserve the earlier, more adverse comparison across
+                # *all* possible counts. Require a priced paired primary
+                # experiment before invoking either sensitivity. This
+                # option cannot override the failure or missing-role veto.
+                return values,dict(detail,wide_fallback=evidence["reject"])
+            return [],dict(detail,**evidence)
+        return aligned,dict(detail,**evidence)
     return values,detail
 
 
@@ -420,7 +492,9 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     worlds=list(plan.active_bits({}))
     work=replace(frame,seconds=frame.seconds-opt["compute_ms"]*.001)
     edges={}
-    cal=Calendar(plan,schema,frame,costs,opt,0.)
+    pricing=(dict(opt,strict_tail_support=True,support_groups=True)
+             if opt.get("count_matched_tail") else opt)
+    cal=Calendar(plan,schema,frame,costs,pricing,0.)
     sweep,change=order_for_both(plan,cal,worlds,work,edges,limit)
     alt=replace(sweep,batch=True)
     if change:

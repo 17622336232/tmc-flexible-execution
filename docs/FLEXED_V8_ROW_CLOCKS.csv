@@ -1,0 +1,15 @@
+task,layout,origin,scope,local,chosen,distinct,seconds,versus_wait,versus_last,versus_previous,versus_adjacent,adopted_before_return,calls,all_expirations
+83,83,srdrone,as-returned,D4,D4,1,44.73151,-0.700715,0.000111,1.6e-05,-1.90239,0,2,0
+83,83,srdrone,timing-only,D4,D4,16,52.67315,1.667691,0.000115,-4.2e-05,0.151189,0.5,4,0
+83,83,flexed,as-returned,D4,D4,1,47.342796,-0.700687,-4e-06,0.000261,-1.903174,0,2,0
+83,83,flexed,timing-only,D4,D4,16,55.284337,1.667031,0.000134,4e-06,0.151126,0.5,4,0
+85,85,srdrone,as-returned,wait,D3,1,54.819195,3.91052,4.05797,3.910461,8e-05,0,3,0
+85,85,srdrone,timing-only,wait,D3,4,55.85313,2.250231,1.428295,2.250172,5e-06,0.25,3,0
+86,79,srdrone,as-returned,D4,D4,1,52.626233,3.900673,-8.2e-05,3e-06,1.897433,1,4,0
+86,79,srdrone,timing-only,D4,D4,4,47.091018,1.35019,-4.3e-05,8.2e-05,-0.951662,0.25,2.5,0
+86,79,typefly,as-returned,D4,D4,1,54.58062,3.901034,9.9e-05,6.3e-05,1.897751,1,4,0
+86,79,typefly,timing-only,D4,D4,4,49.045384,1.350028,-0.000117,1.7e-05,-0.951601,0.25,2.5,0
+86,86,srdrone,as-returned,D4,D4,1,46.488762,0.332573,-0.000186,-3.8e-05,-1.901503,0,2,0
+86,86,srdrone,timing-only,D4,D4,4,49.158495,1.35007,-9.3e-05,-3.9e-05,-0.951649,0.25,2.5,0
+86,86,typefly,as-returned,D4,D4,1,44.479347,0.332723,-3.3e-05,-9e-06,-1.901337,0,2,0
+86,86,typefly,timing-only,D4,D4,4,47.149098,1.350149,-4e-06,2e-06,-0.95158,0.25,2.5,0

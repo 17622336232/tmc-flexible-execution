@@ -28,6 +28,14 @@ class Prefix:
         return self.mode+("-defer" if self.later else "")+("-known" if self.released_first else "-return" if self.follow else "")
 
 
+@dataclass(frozen=True)
+class SurveyVisit(Prefix):
+    """Distinct proof and price per optional source on a pending survey."""
+    @property
+    def label(self):
+        return super().label+"-"+self.visits[0]
+
+
 def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=False,
             until=float("inf"),legs=None,restore_at=None,approach_first=False):
     """Prove one causal program, independent of how rare a continuation is.
@@ -322,6 +330,18 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
         if can_forward and not options.get("disable_second_leg") and (not later or flexible or pack):
             for target in sorted(forward):
                 out.append(Prefix("P+G",(local,target),later))
+    if (options.get("row_material") and not options.get("disable_material")
+            and plan.batch and group==plan.order and len(group)>1 and not facts and not stored
+            and current==group[-1] and plan.follow_open and not plan.named and not plan.collective
+            and plan.delay and not options.get("disable_defer") and not plan.combine_follow
+            and not plan.priority and not plan.immediate_follow):
+        # Every related S photograph must already have been issued. Permission
+        # to take an additional picture is evaluated by the live camera.
+        # Each candidate has one pose and the same signed obligations.
+        for k in reversed(group[:-1]):
+            dest=opposite(k)
+            if dest in next_sites and dest in plan.follow and dest in allowed:
+                out.append(SurveyVisit("P",(dest,),later))
     for target in sorted(forward):
         if not can_forward:
             continue
@@ -446,7 +466,11 @@ class Calendar:
                 self.service(group)
                 k=role(self.plan,self.schema,group),len(group)
                 loss=self.losses[k]
-                if (self.options.get("support_groups") and len(group)>1
+                if (self.options.get("strict_tail_support") and (loss is None or k in self.extrapolated)):
+                    # An unsupported shared continuation cannot contribute
+                    # positive wall-time credit in a width comparison.
+                    total+=1.
+                elif (self.options.get("support_groups") and len(group)>1
                         and (loss is None or k in self.extrapolated or unsupported_follow(
                             self.plan,[(group,)],self.schema,self.costs,self.options))):
                     # If the policy changes a multi-view tail, no positive

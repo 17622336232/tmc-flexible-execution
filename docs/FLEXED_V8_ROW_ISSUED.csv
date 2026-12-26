@@ -1,0 +1,13 @@
+task,layout,source,status,seconds,write_s,mask
+82,75,,absent,,,
+82,82,srdrone,unresolved,8.802887,1.810521,
+83,76,srdrone,unresolved,8.412338,1.280945,
+83,76,flexed,handoff,9.968866,1.331325,
+83,83,srdrone,complete,7.397718,1.257711,0000
+83,83,flexed,complete,10.008884,1.565258,0000
+85,78,srdrone,unresolved,8.59458,1.378913,
+85,85,srdrone,complete,14.002057,1.383985,1000
+86,79,srdrone,complete,7.766948,1.31672,0011
+86,79,typefly,complete,9.721301,1.226612,0011
+86,86,srdrone,complete,9.834402,1.616411,0000
+86,86,typefly,complete,7.825037,1.544263,0000
