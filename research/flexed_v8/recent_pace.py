@@ -70,3 +70,46 @@ def changed(data,scale,cutoff):
         else:
             result.append(replace(v,duration=v.duration*scale))
     return result
+
+
+def receipt(signal,clock,now,step,packet):
+    """Consume a *completed* service stamp, not the later arrival at a pose."""
+    submitted=getattr(signal,"written_at",None)
+    sent=getattr(signal,"sent_at",None)
+    if (packet!=(step,True) or not clock or len(clock)!=3 or clock[0]!=step
+            or not all(type(x) in (float,int) and isfinite(x)
+                       for x in (submitted,sent,clock[1],clock[2],now))
+            or sent!=clock[1] or not 0.<=sent<=submitted<clock[2]<=now):
+        return None
+    return clock[2]-submitted
+
+
+def eligible(work):
+    """Do not pool named searches, terminal checks or different instruments."""
+    from .scalar_read import enabled
+    opt=work.loop.options
+    if (not opt.get("local_series") or not opt.get("require_write") or not opt.get("typed_camera")
+            or not work.plan or work.plan.named or work.plan.collective or work.plan.batch
+            or work.historical or len(work.group)!=1 or not work.valid()):
+        return False
+    site=work.group[0]
+    r=work.robot
+    return bool(site in work.plan.order and site.startswith("S") and r.timing_scope
+                and r.timing_scope.applies(work.bound_task,r)
+                and not (getattr(r,"scalar_camera",False) and enabled(r,work.book.schema.name(site))))
+
+
+def proposal(work,signal,history,settings):
+    """Use one age origin per request. No foreign instrument fallback after a shift."""
+    if not eligible(work) or getattr(signal,"written_at",None) is None:
+        return settings
+    rows=post_series(history,work.book.schema)
+    if len({r.block for r in rows if r.status=="complete"})<settings["min_rows"]:
+        return settings
+    cutoff=settings["local_deadline_s"]-(signal.written_at-signal.sent_at)
+    if not isfinite(cutoff) or cutoff<=0.:
+        return settings
+    previous=tuple(work.completed_primary.values())
+    adjust=pace(rows,previous,settings["min_rows"]) if settings.get("recent_pace") else 1.
+    return dict(settings,current_samples=changed(rows,adjust,cutoff),time_factor=adjust,
+                prior_primary=len(previous),local_cutoff=cutoff)

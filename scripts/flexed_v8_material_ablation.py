@@ -74,6 +74,7 @@ class Delivery:
     """Only an arrival signal can end this slot. Answers are not presampled."""
     def __init__(self,model,ask):
         self.model,self.ask=model,ask
+        self.started=model.env.now
         model.calls+=1
         signal=model.dispatch_signal
         if not hasattr(signal,"on_reservation"):
@@ -109,6 +110,9 @@ class Delivery:
         self.model.env.now=max(self.model.env.now,self.end)
         if getattr(self,"failed",False):
             raise TimeoutError("No local image write")
+        if getattr(self.model.dispatch_signal,"collect_time",False):
+            # Publish an observed timestamp only after this request ends.
+            self.model.last_experiment_clock=(self.model.calls,self.started,self.end)
         return self.ask()
 
 
@@ -256,8 +260,11 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "strict_search_history","confirm_status","staged_quotes","ready_pair","width_preference",
                         "release_geometry","movement_only","disable_material","disable_forward","two_way_width",
                         "retained_group","price_collection","retain_explicit","uniform_group_views",
-                        "support_groups","prefix_history","always_required"}:
+                        "support_groups","prefix_history","always_required",
+                        "local_series","recent_pace","local_deadline_s","local_reduction"}:
             raise ValueError("Unknown cost control")
+        if extras.get("local_series") and extras.get("local_deadline_s")!=cfg["per_request"]:
+            raise ValueError("Unbound local service deadline")
         setup["policy"].update(extras)
         if extras.get("independent_follow"):
             from dataclasses import replace

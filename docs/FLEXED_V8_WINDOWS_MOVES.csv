@@ -1,0 +1,17 @@
+scene,kind,source,target,trips,layouts,indirect,median_s,high_s
+campus,move,D1,S2,4,4,0,5.11459164,5.11603429
+campus,move,D1,S3,4,4,4,9.22687754,9.32135215
+campus,move,D2,S3,4,4,0,5.11679519,5.21166015
+campus,move,D2,S4,4,4,4,9.32236166,9.52623063
+campus,move,S2,D1,4,4,0,5.16477078,5.21961064
+campus,move,S3,D2,8,4,0,5.18724138,5.21646351
+equipment,move,D1,S3,4,4,0,5.61543224,5.61705927
+equipment,move,D2,S4,4,4,0,5.61471359,5.61595422
+equipment,move,D3,S4,4,4,0,3.91110554,3.91224481
+equipment,move,S2,D1,4,4,0,3.810272,3.91171914
+equipment,move,S3,D2,4,4,0,3.90899773,3.91040152
+equipment,move,S3,D3,4,4,0,2.80927134,2.81099336
+warehouse,move,D1,S3,4,4,0,5.61552265,5.71481211
+warehouse,move,D2,S4,4,4,0,5.66694805,5.71754187
+warehouse,move,S2,D1,4,4,0,4.01084549,4.01194658
+warehouse,move,S3,D2,4,4,0,4.01187034,4.01253847

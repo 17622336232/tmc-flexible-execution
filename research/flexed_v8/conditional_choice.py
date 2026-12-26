@@ -158,6 +158,17 @@ def balance_layouts(samples):
 def support(plan,facts,group,field,history,age,opt):
     """Joint outcomes and actual elapsed survival at the observable search stage."""
     rank=1+sum(k.startswith("S") for k in facts) if field=="identity_match" else 0
+    if opt.get("current_samples") is not None:
+        from .recent_pace import quantile
+        samples=opt["current_samples"]
+        live,unknown=survival(samples,age)
+        count=len({v.block for v in live if v.status=="complete"})
+        groups=windows(live,n=opt["resamples"],minimum=opt["min_rows"]) if (
+                        not unknown and count>=opt["min_rows"]) else {}
+        return groups,dict(field=field,rank=rank,support=len(live),blocks=count,
+                    age_from="local-write",censored=len(unknown),pivot=quantile(samples,.5),
+                    time_factor=opt["time_factor"],prior_primary=opt["prior_primary"],
+                    cutoff=opt["local_cutoff"])
     # Conditional on an observed local write, connection failures are
     # impossible for this live question. Keep them in all future costs
     # and in the end-to-end score. Never subtract a population average
@@ -366,6 +377,7 @@ class Calendar:
         self.return_penalties={}
         self.duos={}
         self.quoted_cells=0
+        self.exact_signals={}
 
     def changed_home(self,program,old,new,service):
         """A negative last receipt leaves an early flight at another home origin."""
@@ -671,11 +683,21 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
     from bisect import bisect_left
     cache={}
     use_cells=calendar.options.get("reuse_intervals",False)
+    fast=bool(use_cells and calendar.options.get("local_reduction") and len(group)==1)
+    if fast:
+        from .paired_cells import dominated,weighted
+        upper=max(v.duration-calendar.age for v in groups["empirical"])
     cuts=sorted(calendar.knots(reference)+calendar.knots(candidate)) if use_cells else []
     for s in groups["empirical"]:
         if perf_counter()>=until:
             return {"excluded":"calculation-limit"}
-        signs=project(plan,schema,group,field,s)
+        if fast and len(s.outcome)==1 and type(s.outcome[0]) in (float,int,str,bool):
+            key=group,field,s.status,type(s.outcome[0]),s.outcome[0]
+            if key not in calendar.exact_signals:
+                calendar.exact_signals[key]=project(plan,schema,group,field,s)
+            signs=calendar.exact_signals[key]
+        else:
+            signs=project(plan,schema,group,field,s)
         response=(signs,s.context) if by_count else signs
         if response not in compatible:
             compatible[response]=set((a,b,tag) for w,a,b,tag in zip(worlds,routes,other,tags)
@@ -691,6 +713,8 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
             key=response,bisect_left(cuts,service)
             if key not in cache:
                 cache[key]=tuple(score_cell(calendar,reference,candidate,paths,original_links,changed_links,service))
+                if fast:
+                    cache[key]=dominated(cache[key],calendar.frame.seconds,upper,calendar.options["service_bound"])
             gain,risk,debit=price_cell(cache[key],s,service,calendar.frame,calendar.options["service_bound"])
             if observed and signs is not None and len(paths)>1:
                 # Keep the measured service AND entire returned vector.
@@ -744,14 +768,17 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
             gain=min(gain,0.)
             risk=max(risk,0.)
         data[s.key]=gain,risk
-    gains,risks={},{}
-    for k,history in groups.items():
-        weight=sum(s.weight for s in history)
-        gains[k]=sum(data[s.key][0]*s.weight for s in history)/weight
-        if distributions:
-            gains["permuted-"+k]=sum(distributions.get(s.key,(None,data[s.key][0]))[1]*s.weight
-                                      for s in history)/weight
-        risks[k]=sum(data[s.key][1]*s.weight for s in history)/weight
+    if fast and not distributions:
+        gains,risks=weighted(groups,data)
+    else:
+        gains,risks={},{}
+        for k,history in groups.items():
+            weight=sum(s.weight for s in history)
+            gains[k]=sum(data[s.key][0]*s.weight for s in history)/weight
+            if distributions:
+                gains["permuted-"+k]=sum(distributions.get(s.key,(None,data[s.key][0]))[1]*s.weight
+                                          for s in history)/weight
+            risks[k]=sum(data[s.key][1]*s.weight for s in history)/weight
     # The prefix involving two separate launches must also pay for a
     # second dispatch check after the first shutter closes.
     net=min(gains.values())-max(1,len(candidate.visits))*calendar.options["compute_ms"]*.001

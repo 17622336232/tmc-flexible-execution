@@ -1,0 +1,8 @@
+group,valid_start,delegated,fallback,read,follow,typed_fields_complete,same_start,proposed,explicit,service_s,old_service_s,predicate
+81,True,True,False,together,each,True,True,4,True,11.2289,14.2887,True
+82,True,True,False,each,each,True,True,1,True,11.5409,8.8863,True
+83,True,True,False,each,each,True,True,1,True,13.3838,10.369,True
+84,True,True,False,each,each,True,True,1,True,10.0672,8.6141,True
+85,True,True,False,each,each,True,True,1,True,10.4048,10.3228,True
+86,True,True,False,each,each,False,True,1,True,10.198,8.6075,False
+87,True,True,False,together,each,True,True,4,True,11.4855,8.7835,True

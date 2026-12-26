@@ -70,6 +70,7 @@ class MaterialWork(PairedWork):
         self.attached_group=None
         self.question_order=()
         self.allow_offer=True
+        self.completed_primary={}
 
     def discard(self,why):
         if self.saved:
@@ -342,6 +343,11 @@ class MaterialWork(PairedWork):
         limit=start+loop.options["compute_ms"]*.001
         remote=frame.at if self.historical else None
         options=loop.options
+        if options.get("local_series"):
+            from .recent_pace import proposal
+            options=proposal(self,signal,r.costs.prior.get("stage_series",()),options)
+            if "current_samples" in options:
+                origin=signal.written_at
         if options.get("ready_pair"):
             from .ready_pair import authorized
             options=dict(options,ready_pair_bound=authorized(self))
@@ -387,6 +393,8 @@ class MaterialWork(PairedWork):
         signal=WrittenDispatch() if loop.options.get("require_write") else Dispatch()
         # The service simulator needs only the issued width, never a hidden answer.
         signal.width=len(self.group)
+        signal.sites=tuple(self.group)
+        signal.collect_time=bool(loop.options.get("local_series"))
         model.dispatch_signal=signal
         target=None
         try:
@@ -478,7 +486,19 @@ class MaterialWork(PairedWork):
                     # Reprice from the new pose and the already paid shutter.
                     stored=(site,)
                     pivoted=False
-                return future.result(),target
+                reply=future.result()
+                if signal.collect_time:
+                    from .recent_pace import eligible,receipt
+                    elapsed=receipt(signal,getattr(model,"last_experiment_clock",None),
+                                    monotonic(),step,r.packet_ok)
+                    if (elapsed is not None and eligible(self) and not r.pending_confirmation
+                            and isinstance(reply,dict) and set(reply)=={"records"}
+                            and len(reply["records"])==1 and self.group[0] in self.book.rows
+                            and reply["records"][0]==self.book.rows[self.group[0]]
+                            and step not in self.completed_primary):
+                        self.completed_primary[step]=elapsed
+                        r.log("completed-primary-service",step=step,site=self.group[0],residual=elapsed)
+                return reply,target
         finally:
             model.dispatch_signal=None
 

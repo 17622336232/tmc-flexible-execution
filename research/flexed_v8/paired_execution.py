@@ -34,7 +34,8 @@ class PairedWork:
 
     def valid(self):
         r=self.robot
-        if (self.loop.options.get("ready_pair") or self.loop.options.get("retained_group")) and (
+        if (self.loop.options.get("ready_pair") or self.loop.options.get("retained_group")
+                or self.loop.options.get("local_series")) and (
                 not self.bound_scope or self.bound_scope!=r.timing_scope or
                 not self.bound_scope.applies(self.bound_task,r)):
             return False
@@ -171,7 +172,8 @@ class PairedWork:
                 self.plan=compile_plan(r,reply,data.get("authorized_task"))
             else:
                 self.plan=authorize(r,reply)
-            if self.plan and (loop.options.get("ready_pair") or loop.options.get("retained_group")):
+            if self.plan and (loop.options.get("ready_pair") or loop.options.get("retained_group")
+                              or loop.options.get("local_series")):
                 self.bound_task=data.get("authorized_task")
                 self.bound_scope=r.timing_scope
             r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
