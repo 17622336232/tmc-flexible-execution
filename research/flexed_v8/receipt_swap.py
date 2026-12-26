@@ -290,7 +290,7 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         if result["selected"]=="hold-order" and "before" in result:
             result["order"]=result["before"]
         return result
-    if (not opt.get("schedule_released") or not plan.follow_implicit or not plan.advance
+    if (not opt.get("schedule_released") or not plan.follow_open or not plan.advance
             or not plan.finish or not plan.delay or plan.named or plan.combine_follow
             or frame.pending or opt.get("disable_defer") or opt.get("disable_experience")
             or opt.get("disable_forward") or not costs.shots or frame.at not in facts and not local
@@ -402,7 +402,7 @@ def alternate_reserve(plan,frame,goals,opt,*,until):
     """
     from itertools import permutations
     from .dual_sensor import opposite
-    if (frame.pending or not plan.order or frame.at!=plan.order[0] or not plan.follow_implicit
+    if (frame.pending or not plan.order or frame.at!=plan.order[0] or not plan.follow_open
             or not plan.collective or not plan.delay or not plan.finish or plan.named
             or plan.priority or plan.immediate_follow or plan.combine_follow
             or not 2<=len(plan.follow)<=4 or len(set(plan.follow))!=len(plan.follow)

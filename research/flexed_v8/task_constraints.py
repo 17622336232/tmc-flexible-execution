@@ -4,7 +4,7 @@ An immutable public capability and an exact user instruction bind a delegated
 job. A schedule suggestion cannot amend them. Old cancellations, new exceptions
 and incomplete offers never imply a grant. No renderer or evaluator imports.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from hashlib import sha256
 
 from .dual_sensor import opposite
@@ -17,13 +17,14 @@ class TimingScope:
     parallel: bool
     combine: bool
     defer: bool
+    independent_follow: bool=False
 
     @classmethod
-    def issued(cls,instruction,camera,*,parallel,combine,defer):
+    def issued(cls,instruction,camera,*,parallel,combine,defer,independent_follow=False):
         if not isinstance(instruction,str) or not instruction.strip() or any(
-                type(value) is not bool for value in (parallel,combine,defer)):
+                type(value) is not bool for value in (parallel,combine,defer,independent_follow)):
             raise ValueError("Unspecified task authority")
-        return cls(sha256(instruction.encode()).hexdigest(),camera,parallel,combine,defer)
+        return cls(sha256(instruction.encode()).hexdigest(),camera,parallel,combine,defer,independent_follow)
 
     def applies(self,task,robot):
         return (isinstance(task,str) and sha256(task.encode()).hexdigest()==self.instruction_hash
@@ -547,6 +548,13 @@ def bind_relation(robot,reply,task,*,typed=False):
     proposed=partial_plan(robot,attempt,task,continuation=bool(book.rows),anchor=root)
     if not proposed:
         return None
+    # Only the typed work contract describes after_survey as a preference.
+    # The task issuer must independently verify that the *user* did not
+    # order those checks. A partial capability, cancellation or a later
+    # binding cannot silently override a prior commitment.
+    if (typed and not book.rows and not named and not proposed.follow_implicit
+            and proposed.delay and proposed.advance and robot.timing_scope.independent_follow):
+        proposed=replace(proposed,advisory_follow=True)
     for delayed in ((False,True) if proposed.delay and not proposed.named else (False,)):
         group=proposed.next(book.facts,delayed)
         if group and group[0]==start and all(book.permits(k) for k in group):

@@ -45,6 +45,23 @@ def prior(n,bank):
                 stage_series=bank["series"],stage_bank=bank)
 
 
+def verified_exposures(env,delivered,asked):
+    """Join report to the actual shutter through the issued image identifier."""
+    final={}
+    for k,image in delivered.items():
+        if (k,image) not in asked:
+            raise ValueError("Unasked source in report")
+        meta=read(env.root/(image+".json"))
+        name=meta["exposure"]
+        src=env.frames.get(name)
+        if (not src or src["key"]!=k or src["epoch"]!=env.epoch or
+                any(src[z]!=meta[z] for z in ("epoch","key","received","sha256")) or
+                sha256((env.root/(name+".jpg")).read_bytes()).hexdigest()!=src["sha256"]):
+            raise ValueError("Wrong exposure or untraceable photo in report")
+        final[k]=name
+    return final
+
+
 class StageCamera(Answers):
     def __init__(self,body,camera,bits,periods):
         super().__init__(body,camera,tuple(bits),periods[0])
@@ -112,6 +129,7 @@ class StageCamera(Answers):
 
     def required(self,delivered,records):
         # Only the post-run verifier can see both the whole answer mask and the report.
+        self.final_exposures=verified_exposures(self.env,delivered,self.asked)
         spec=self.schema
         present=set(delivered)
         if getattr(spec,"single_target",False):

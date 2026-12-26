@@ -72,6 +72,9 @@ class RowRobot:
             if "scalar_bank" not in history:
                 raise ValueError("A different instrument requires a separate history")
             history=calibration(history,history["scalar_bank"],self.inspection,settings["policy"])
+        if settings["policy"].get("strict_search_history"):
+            from .finite_search import calibrated
+            history=calibrated(history,self.inspection,history["identity_bank"])
         self.costs=Costs(flight.goals,history)
         self.motion_limit=settings["motion_budget"]
         self.scene={"catalog":{"scene_conditions":dict(capability=CARD,service_poses=flight.goals,

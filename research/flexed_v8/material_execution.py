@@ -368,7 +368,7 @@ class MaterialWork(PairedWork):
                      and early not in b.facts and b.permits(early))
         if (not opt.get("schedule_released") or loop.method!="flexed" or early and not arrival or self.saved
                 or self.historical or loop.held and not arrival or self.question_order or not self.valid()
-                or not self.plan.follow_implicit or not r.timing_scope or not r.timing_scope.defer
+                or not self.plan.follow_open or not r.timing_scope or not r.timing_scope.defer
                 or not r.timing_scope.parallel or not r.timing_scope.applies(task,r)
                 or not set(self.plan.order)<=set(b.facts) or len(b.outstanding)<2):
             return

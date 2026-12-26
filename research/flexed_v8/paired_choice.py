@@ -32,6 +32,12 @@ class Plan:
     follow_implicit: bool=False
     width_implicit: bool=False
     immediate_follow: str=""
+    advisory_follow: bool=False
+
+    @property
+    def follow_open(self):
+        """Preserve the suggested order as incumbent, never as a new user ban."""
+        return self.follow_implicit or self.advisory_follow and self.delay and self.advance and not self.named
 
     def __post_init__(self):
         if self.immediate_follow and (self.immediate_follow not in self.follow or self.named or self.batch
@@ -463,7 +469,7 @@ def first_batch(plan,frame,schema,costs,options,scope):
     # For a missing order preference the same return-sweep option
     # belongs to the grouped policy. Certify one fixed sequence now.
     reverse=None
-    if (written and options.get("return_sweep") and plan.follow_implicit and alt.batch
+    if (written and options.get("return_sweep") and plan.follow_open and alt.batch
             and plan.delay and not plan.combine_follow and not options.get("disable_defer")):
         tail=tuple(opposite(k) for k in reversed(plan.order))
         if tail!=plan.follow and set(tail)==set(plan.follow):

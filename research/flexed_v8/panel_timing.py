@@ -260,7 +260,7 @@ def order_for_both(plan,cal,worlds,work,edges,until):
     set. The optional order only takes effect if grouping also wins.
     """
     opt=cal.options
-    if (not plan.follow_implicit or not plan.delay or opt.get("disable_defer")
+    if (not plan.follow_open or not plan.delay or opt.get("disable_defer")
             or not opt.get("return_sweep") or not opt.get("frame_rejoin")):
         return plan,{}
     opposite_order=tuple(opposite(k) for k in reversed(plan.order))

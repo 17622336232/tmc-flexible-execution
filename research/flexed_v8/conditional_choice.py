@@ -315,7 +315,7 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
         out.append(Prefix("G",(target,),later))
         # A known return visit can be made the next check irrespective of
         # the last primary verdict. Do not reserve an unconfirmed answer.
-        if (options.get("serve_known") and plan.follow_implicit and plan.delay and later
+        if (options.get("serve_known") and plan.follow_open and plan.delay and later
                 and not plan.named and not plan.collective and not plan.combine_follow
                 and not options.get("disable_defer") and not stored and target in plan.follow
                 and group[0] in plan.order and set(plan.order)<=set(facts)|set(group)
@@ -331,7 +331,7 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
             # forward pass to the same order on the way home. Compare a
             # second *conditional* program, not an oracle route picked
             # after learning which stations will need extra evidence.
-            if (options.get("return_sweep") and plan.follow_implicit
+            if (options.get("return_sweep") and plan.follow_open
                     and target in plan.order and target not in facts):
                 back=tuple(opposite(k) for k in reversed(plan.order))
                 if back!=plan.follow and set(back)==set(plan.follow):
@@ -732,7 +732,7 @@ def local_order(plan,group,program,options):
             expected=tuple(opposite(k) for k in reversed(plan.order))
             enabled=options.get("return_sweep")
         if (program.mode!="G" or not program.later or not plan.delay or plan.named
-                or not plan.follow_implicit or not enabled or options.get("disable_defer")
+                or not plan.follow_open or not enabled or options.get("disable_defer")
                 or plan.collective or plan.combine_follow
                 or sorted(program.follow)!=sorted(plan.follow)
                 or program.follow!=expected):
@@ -802,6 +802,12 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     groups,correction=update_joint(groups,plan,schema,group,facts,field,
                                    costs.prior.get("two_views",()),options)
     result.update(correction)
+    original_risk=groups
+    if options.get("finite_search") and plan.named:
+        from .finite_search import estimate
+        groups,fit=estimate(groups,plan,schema,field,group,facts,age,
+                            costs.prior.get("two_views",()),options,diagnostic)
+        result.update(fit)
     calendar=Calendar(plan,schema,frame,costs,options,age,stored)
     accepted=[]
     projections={}
@@ -826,6 +832,13 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
                 result["scores"][program.label]={"excluded":"no-supported-second-leg"}
                 continue
         score=compare(ref,program,worlds,tours,paths,group,schema,field,groups,calendar,until=limit)
+        if groups is not original_risk and score.get("accepted"):
+            previous=compare(ref,program,worlds,tours,paths,group,schema,field,original_risk,calendar,until=limit)
+            score.update(rank_risk=previous.get("risk_delta"),rank_gain_s=previous.get("gain_s"))
+            if "risk_delta" not in previous or previous["risk_delta"]>0:
+                score.update(accepted=False,excluded="unresolved-rank-risk")
+            elif previous["gain_s"]<=0.:
+                score.update(accepted=False,excluded="adverse-rank-contrast")
         result["scores"][program.label]=score
         if score.get("accepted"):
             accepted.append(program)

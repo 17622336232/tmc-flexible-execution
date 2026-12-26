@@ -1,0 +1,6 @@
+role,rank,attempts,valid,layouts,positive,negative,positive_blocks,negative_blocks,failed,no_write
+fixture,0,12,10,7,7,3,5,2,2,1
+identity,1,14,13,7,4,9,2,5,1,1
+identity,2,9,8,5,4,4,3,2,1,1
+identity,3,4,4,2,0,4,0,2,0,0
+identity,4,4,4,2,4,0,2,0,0,0

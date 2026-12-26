@@ -153,6 +153,7 @@ class PairedWork:
                 self.plan=authorize(r,reply)
             r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
                   order=self.plan.order if self.plan else (),follow=self.plan.follow if self.plan else (),
+                  advisory=bool(self.plan and self.plan.advisory_follow),
                   batch=self.plan.batch if self.plan else None)
         if not isinstance(reply,dict) or not isinstance(reply.get("action"),dict):
             return reply,None

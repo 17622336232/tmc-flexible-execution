@@ -246,9 +246,18 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "balance_layouts","schedule_released","certify_implicit","forecast_released",
                         "disable_grouping","typed_camera","phase_pricing","stage_cost","frame_rejoin","phase_history",
                         "program_calendar","arrival_exchange","panel_outcomes","panel_only",
-                        "scalar_camera","scalar_shapes","measured_details"}:
+                        "scalar_camera","scalar_shapes","measured_details","independent_follow","finite_search",
+                        "strict_search_history"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
+        if extras.get("independent_follow"):
+            from dataclasses import replace
+            # Only the already inspected set of task instructions has a
+            # known absence of a user-specified secondary order.
+            from scripts.flexed_v8_joint_protocol import study,GROUPS as checked
+            if n not in checked or cfg!=study(n):
+                raise ValueError("No certified secondary-order scope")
+            setup["timing_scope"]=replace(setup["timing_scope"],independent_follow=True)
     with TemporaryDirectory() as tmp,ExitStack() as stack:
         root=Path(tmp)
         body=BodyClock(root,cfg["transfer"]["scene"])
