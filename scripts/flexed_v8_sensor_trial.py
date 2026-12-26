@@ -73,6 +73,10 @@ def available(n,section):
             key=q["view"]
             if key in out or key[0]!=section:
                 continue
+            written=c.get("connection_phase_seconds",{}).get("submitted")
+            if (type(written) not in (float,int) or c.get("error")
+                    or not 0<=written<=c["return_monotonic_seconds"]-sent):
+                raise ValueError("No evidence of a submitted and returned historical read")
             image=q["image_id"]
             if (ids.count(image)!=1 or q["object_id"]!=key or q["field"]!=sensor.name(key)
                     or "S"+key[1:] not in sites):
