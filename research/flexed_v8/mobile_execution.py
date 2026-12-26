@@ -51,6 +51,7 @@ class RowRobot:
             self.repair_bound=settings["policy"]["service_bound"]
             self.used_clarification=False
         self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
+        self.typed_camera=settings["policy"].get("typed_camera",False)
         self.packet_ok=None
         self.separate_outstanding=settings['policy'].get('separate_outstanding',False)
         book=Ledger
@@ -185,6 +186,9 @@ class RowRobot:
             t=monotonic()
             if self.inspection:
                 instructions,data=self.inspection.adapt_request(instructions,data,self.inspection.offer() in instructions)
+            if self.typed_camera and self.dual_reader and data.get("question_photos"):
+                from .measurement import simplify_camera
+                data=simplify_camera(self,data,shown)
             result=request(instructions,data,images,*args,**kwargs)
             now=monotonic()
             clock=getattr(model,"last_experiment_clock",None)

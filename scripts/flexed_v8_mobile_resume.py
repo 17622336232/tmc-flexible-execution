@@ -352,6 +352,9 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False,reviewed_un
                 raise RuntimeError("One isolated HTTP 503 needs its own exact receipt review")
         elif reviewed_unavailable:
             raise ValueError("Unexpected HTTP 503 review")
+        if "stage_bank_sha256" in cfg:
+            from scripts.flexed_v8_joint_protocol import allow
+            allow(cfg,new)
         health=check_before_start(positions,used)
         ep=directory/new
         ep.mkdir()

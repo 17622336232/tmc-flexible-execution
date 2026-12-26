@@ -69,10 +69,18 @@ class PairedWork:
             from .paired_choice import first_batch
             self.priced=True
             quote=first_batch(self.plan,self.frame(),self.book.schema,r.costs,loop.options,r.timing_scope)
-            r.log("selection",step=loop.step+1,stage="grouping",**quote)
             if quote.get("changed"):
-                self.plan=replace(self.plan,batch=quote["selected"]=="together",
-                                  follow=quote.get("return_order",self.plan.follow))
+                live=self.frame()
+                check=quote.get("proof",{})
+                if (not self.valid() or self.book.facts or live.at!=self.plan.order[0] or
+                        not check.get("ok") or check["seconds"]>live.seconds or
+                        check["motion"]>live.motion or check["sends"]>live.sends or
+                        quote.get("selected")=="together" and not r.timing_scope.combine):
+                    quote.update(changed=False,selected=quote["preferred"],why="changed-before-collection")
+                else:
+                    self.plan=replace(self.plan,batch=quote["selected"]=="together",
+                                      follow=quote.get("return_order",self.plan.follow))
+            r.log("selection",step=loop.step+1,stage="grouping",**quote)
         group=self.plan.next(self.book.facts,self.delayed)
         if (not group or r.active()!=group[0] or not self.check(self.frame(),loop.step+1)
                 or not all(self.book.permits(k) for k in group)):
@@ -288,7 +296,7 @@ class PairedWork:
             self.stop("unbound-pictures-or-expired-budget")
             return self.ordinary(model,data,images,execute,trace)
         def ask():
-            with trace.measure("model_request",loop.step,image_id=data["current_image_id"]):
+            with trace.measure("model_request",loop.step,image_id=question[1]["question_photos"][-1]["image_id"]):
                 return model.request(*question)
         known=b.facts
         if (self.plan.advance and loop.method=="flexed" and
@@ -299,7 +307,7 @@ class PairedWork:
         if r.timing_scope and self.valid():
             from .task_constraints import repair
             def clarify(prompt,subset,pictures):
-                with trace.measure("model_request",model.calls+1,image_id=subset["current_image_id"]):
+                with trace.measure("model_request",model.calls+1,image_id=subset["question_photos"][-1]["image_id"]):
                     return model.request(prompt,subset,pictures)
             answer=repair(r,model,question[1:],answer,clarify)
         receipt={q["view"]:q["image_id"] for q in question[1]["question_photos"]}

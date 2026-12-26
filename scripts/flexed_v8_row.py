@@ -622,6 +622,9 @@ def batch(directory,path,reg,n):
         if not existing:
             if issued>=n or used+cfg["per_arm"]>cfg["max_sends"]:
                 break
+            if "stage_bank_sha256" in cfg:
+                from scripts.flexed_v8_joint_protocol import allow
+                allow(cfg,method)
             ep.mkdir()
             write(ep/"start.json",dict(registration=digest(directory/"registration.json"),parent=os.getpid()))
             print("begin",method,flush=True)
@@ -678,6 +681,9 @@ def commands(args,directory):
         if (start["parent"]!=os.getppid() or start["registration"]!=digest(manifest)
                 or {k:v for k,v in reg.items() if k!="world"}!=registration(path,cfg)):
             raise ValueError("Frozen worker mismatch")
+        if "stage_bank_sha256" in cfg:
+            from scripts.flexed_v8_joint_protocol import allow
+            allow(cfg,args.method,worker=True)
         controller_run(ep,reg,args.method)
         return
     with (BASE/"service.lock").open("a") as guard:

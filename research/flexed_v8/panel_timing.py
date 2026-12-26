@@ -1,0 +1,381 @@
+"""Pricing an optional first reading on a fully mandatory sweep (V8 IV and V).
+
+Only typed, compact sensory requests enter this comparison. Both schedules
+have one service, the same motion limits, and the same terminal evidence.
+Neither controls a shutter, grants a permission, or supplies an observation.
+"""
+from dataclasses import replace
+from time import perf_counter
+
+from .conditional_choice import reserve, Calendar
+from .experience import Sample, Price, choose, windows
+from .dual_sensor import opposite
+
+
+def group_kind(plan,schema):
+    return schema.name(plan.order[0])
+
+
+def checks(plan,schema,options,scope,frame):
+    """A single named target can legally stop early. Never make four compulsory."""
+    return (options.get("typed_camera") and scope.combine and plan.finish and not frame.pending
+            and not plan.named and not plan.batch and not plan.priority and not plan.immediate_follow
+            and len(plan.order)==4 and all(k.startswith("S") for k in plan.order)
+            and set(plan.order)=={"S"+d[1:] for d in plan.follow}
+            and not plan.combine_follow and (plan.collective or scope.defer and plan.delay
+                and not options.get("disable_defer"))
+            and (plan.gated or "blocked" in dict(plan.filters)) and frame.at==plan.order[0])
+
+
+def typed(s):
+    """A feedback turn halfway through a series changes the service."""
+    return s["scope"]=="instrument" and all(r["scope"]=="instrument" for r in s["observations"])
+
+
+def historical_pairs(history,field,minimum,*,uniform=False):
+    """Use every matched layout once. A failed alternative has adverse risk even
+    when the reference has no complete timing. A lost reference never earns a
+    speed advantage. A read of already-known facts is not a first query.
+    """
+    rows=[]
+    missing=broken=inconsistent=unpaired=mixed=0
+    full=set()
+    grouped=set()
+    for block in history:
+        if block["field"]!=field:
+            continue
+        def eligible(s):
+            return typed(s) if uniform else s["scope"]=="instrument"
+        joint=[s for s in block["together"] if eligible(s)]
+        separate=[s for s in block["each"] if eligible(s)]
+        mixed+=sum(len({o["scope"] for o in s["observations"]})>1 for s in block["each"])
+        if not joint:
+            continue
+        key=block["block"]
+        if key in grouped:
+            raise ValueError("Repeated layout in the measurement bank")
+        grouped.add(key)
+        inconsistent+=int(block["disagreement"])
+        broken+=sum(s["status"]!="complete" for s in joint)
+        if not separate:
+            unpaired+=1
+        for a in separate:
+            for b in joint:
+                if a["status"]!="complete":
+                    missing+=1
+                else:
+                    full.add(key)
+                rows.append((key,a,b,1./(len(separate)*len(joint))))
+    report=dict(blocks=len(full),grouped_blocks=len(grouped),unpaired=unpaired,mixed=mixed,
+                incomplete_reference=missing,unresolved_group=broken,mismatched=inconsistent,pairs=len(rows))
+    if inconsistent or broken:
+        return (),dict(report,reject="incompatible-or-incomplete-group")
+    if len(full)<minimum:
+        return (),dict(report,reject="insufficient-matched-layouts")
+    return rows,report
+
+
+def valid_shape(r,n,bound):
+    return (r["status"]=="complete" and len(r["values"])==4 and
+            len(r["duration"])==len(r["write_s"])==n and
+            all(type(s) in (int,float) and type(t) in (int,float) and
+                0<=s<t<=bound for t,s in zip(r["duration"],r["write_s"])))
+
+
+def pipeline_lower_bound(single,parallel):
+    """Even an ideal stream of four needs four uploads and the last reply.
+
+    A preceding response can overlap with the next flight. It cannot overlap
+    a second upload in the sole service slot. Using the shortest residual
+    gives the incumbent the benefit of any arrival order. No pre-write
+    interval is counted as simultaneous flight.
+    """
+    times=single["duration"]
+    if not parallel:
+        return sum(times)
+    up=single["write_s"]
+    return sum(up)+min(t-u for t,u in zip(times,up))
+
+
+def releases(plan,schema,values):
+    if plan.gated:
+        if not all(schema.valid(schema.first,v) for v in values):
+            raise ValueError("Foreign data type")
+        return len(schema.released(plan.order,dict(zip(plan.order,values))))
+    if not all(type(v) is bool for v in values):
+        raise ValueError("Ambiguous survey field")
+    return sum(v is dict(plan.filters)["blocked"] for v in values)
+
+
+def movement(cal,program):
+    location=cal.frame.at
+    total=0.
+    for batch in program:
+        for site in batch:
+            total+=cal.move(location,site)+cal.shot
+            location=site
+    return total+cal.move(location,"H")
+
+
+def service_span(sample,legs):
+    """Exposed time of a fixed stream. Only a committed next leg can overlap.
+
+    No movement before the write, no D job inferred from an unseen reply.
+    The last reply blocks until delivery. Camera and leg finish in sequence.
+    """
+    if len(legs)+1!=len(sample["duration"]):
+        raise ValueError("Changed service width")
+    return sum(sample["duration"])-sum(min(t-u,dt) for t,u,dt in
+                              zip(sample["duration"],sample["write_s"],legs))
+
+
+def policies(original,sweep,other,cal,world):
+    """The unamended direct continuation and a predeclared deferred stream.
+
+    The former waits at each point before relying on the new answer. The
+    latter goes to each remaining mandatory front during its predecessor's
+    request, stops on the last response and does the same checks as the
+    group. No policy inherits overlap from another policy. Actual subsequent
+    intervention on the last reply needs a separate, live certificate.
+    """
+    proposed,stream=common_phase(sweep,other,world,cal)
+    direct=original.route({},world,False)
+    if sorted(direct)!=sorted(stream):
+        raise ValueError("Changed task obligations")
+    extra=movement(cal,direct)-movement(cal,proposed)
+    return extra,cal.exposure_risk(proposed[1:])
+
+
+def difference(x,y,legs,extra,loss):
+    """Signed finish-time advantage against BOTH feasible continuations.
+
+    Common detail service (one slot, same role, same job count, no
+    speculative action in that suffix) cancels under the stationary clock
+    model. No positive saving for a failed common suffix. This is a
+    sensitivity estimate, not a claim of identical future replies.
+    """
+    group=sum(y["duration"])
+    direct=sum(x["duration"])+extra-group
+    stream=service_span(x,legs)-group
+    delta=min(direct,stream)
+    return min(delta,delta*(1.-loss)),stream
+
+
+def transport_window(history,field,plan,schema,legs,adjustments,opt):
+    """Independent marginal timing stress, including unmatched layouts.
+
+    Only primary instrument timings are transferred here. No unpaired
+    answer becomes a paired observation. Use the least favorable placement
+    for each count and the worst exposure risk. If only one reading shape
+    has ever released follow-ups for a local predicate, the missing stratum
+    matters and the comparison is declined. A whole-row barrier admits no
+    earlier details, so its service comparison does not need such a stratum.
+    """
+    from collections import defaultdict
+    sides=[defaultdict(list),defaultdict(list)]
+    signs=[set(),set()]
+    for row in history:
+        if row["field"]!=field:
+            continue
+        for i,kind in enumerate(("each","together")):
+            for s in row[kind]:
+                if not typed(s):
+                    continue
+                if i==0 and s["status"]=="timeout":
+                    sides[i][row["block"]].append(None)
+                    continue
+                if not valid_shape(s,1 if i else 4,opt["service_bound"]):
+                    return [],{"reject":"incomplete-transport-support"}
+                count=releases(plan,schema,s["values"])
+                if count not in adjustments:
+                    return [],{"reject":"invalid-trigger-count"}
+                signs[i].add(bool(count))
+                sides[i][row["block"]].append(s)
+    singles,groups=sides
+    detail=dict(transfer_layouts=[len(singles),len(groups)],release_support=[sorted(x) for x in signs])
+    if (min(len(singles),len(groups))<opt["min_rows"] or
+            not plan.collective and signs[0]!=signs[1]):
+        return [],dict(detail,reject="unmatched-trigger-stratum")
+    # Integrate over actual, distinct clocks. Include undelivered references
+    # at zero saving. A new timeout in a group would already have vetoed it.
+    values=[]
+    extra=min(k for k,_ in adjustments.values())
+    loss=max(r for _,r in adjustments.values())
+    for block,group in groups.items():
+        for i,y in enumerate(group):
+            d=0.
+            for seq in singles.values():
+                d+=sum(difference(x,y,legs,extra,loss)[0] for x in seq if x is not None)/len(seq)
+            values.append(Sample("broad-%s-%d"%(block,i),block,sum(y["duration"]),
+                                 (d/len(singles),),weight=1./len(group)))
+    return values,detail
+
+
+def common_phase(plan,other,world,cal):
+    """Establish a common end of the main sweep for the pipelined comparator.
+
+    Both alternatives have all four native primary observations, no queued
+    questions, identical following jobs, camera endpoint, and a jointly
+    certified path to home. They have different paid request counts. The
+    caller must reserve both, and include common-tail failure stress.
+    """
+    batch=other.route({},world,False)
+    stream=plan.route({},world,True)
+    first=tuple((s,) for s in plan.order)
+    continuation=first+batch[1:]
+    if (batch[0]!=plan.order or stream!=continuation or not plan.finish
+            or plan.epoch!=other.epoch or plan.follow!=other.follow):
+        raise ValueError("Unmatched continuation")
+    return batch,stream
+
+
+def direct_effect(plan,other,cal,world,parallel):
+    """Extra motion when every newly admitted detail is checked immediately.
+
+    Give this program the full possible transfer into a subsequent front
+    during each detail read. Primary overlap is already maximally credited
+    by the stream bound. A final return cannot precede the last receipt.
+    """
+    proposed,stream=common_phase(plan,other,world,cal)
+    direct=plan.route({},world,False)
+    if sorted(direct)!=sorted(stream):
+        raise ValueError("Changed task obligations")
+    common=proposed[1:]
+    loss=cal.exposure_risk(common)
+    if direct==stream:
+        return 0.,loss
+    advantage=movement(cal,direct)-movement(cal,proposed)
+    if parallel:
+        for current,nxt in zip(direct,direct[1:]):
+            if current[0] in plan.follow:
+                advantage-=cal.move(current[-1],nxt[0])+cal.shot
+    return min(advantage,0.),loss
+
+
+def order_for_both(plan,cal,worlds,work,edges,until):
+    """Consider the same return sweep for the two first-read programs.
+
+    Require serial motion dominance for *every* admissible release set,
+    including unobserved sets and ties. Nothing here predicts the release
+    set. The optional order only takes effect if grouping also wins.
+    """
+    opt=cal.options
+    if (not plan.follow_implicit or not plan.delay or opt.get("disable_defer")
+            or not opt.get("return_sweep") or not opt.get("frame_rejoin")):
+        return plan,{}
+    opposite_order=tuple(opposite(k) for k in reversed(plan.order))
+    if opposite_order==plan.follow:
+        return plan,{}
+    alt=replace(plan,follow=opposite_order)
+    diffs=[]
+    for w in worlds:
+        left,right=plan.route({},w,True),alt.route({},w,True)
+        if sorted(left)!=sorted(right):
+            raise ValueError("Changed return obligations")
+        diffs.append(movement(cal,left)-movement(cal,right))
+        if perf_counter()>=until:
+            return plan,{}
+    if min(diffs)<-1.e-8 or max(diffs)<=opt["margin"]:
+        return plan,dict(dominates=False,min_s=min(diffs))
+    proof=reserve({alt.route({},w,True) for w in worlds},work,cal.costs.goals,opt,legs=edges,until=until)
+    return (alt if proof["ok"] else plan),dict(dominates=True,branches=len(diffs),
+                                               min_s=min(diffs),max_s=max(diffs),proof=proof)
+
+
+def assess(plan,frame,schema,costs,opt,scope):
+    """Compare two complete schedules from one state; prices are empirical."""
+    start=perf_counter()
+    limit=start+opt["compute_ms"]*.001
+    verdict=dict(selected="each",preferred="each",changed=False,estimator="matched-phase")
+    def finish(why):
+        verdict.update(why=why,compute_s=perf_counter()-start)
+        if perf_counter()>=limit:
+            verdict.update(why="calculation-limit",selected="each",changed=False)
+        return verdict
+    if not checks(plan,schema,opt,scope,frame) or not costs.shots:
+        return finish("unchanged-primary-order")
+    uniform=opt.get("program_calendar",False)
+    series=costs.prior.get("stage_series",())
+    field=group_kind(plan,schema)
+    rows,info=historical_pairs(series,field,opt["min_rows"],uniform=uniform)
+    if uniform:
+        verdict.update(estimator="fixed-continuations")
+    verdict.update(info)
+    if not rows:
+        return finish(info["reject"])
+    worlds=list(plan.active_bits({}))
+    work=replace(frame,seconds=frame.seconds-opt["compute_ms"]*.001)
+    edges={}
+    cal=Calendar(plan,schema,frame,costs,opt,0.)
+    sweep,change=order_for_both(plan,cal,worlds,work,edges,limit)
+    alt=replace(sweep,batch=True)
+    if change:
+        verdict.update(sweep_check=change)
+    routes=[{p.route({},w,delayed) for w in worlds} for p,delayed in
+            ((plan,False),(sweep,True),(alt,False))]
+    guards=[reserve(group,work,costs.goals,opt,legs=edges,until=limit) for group in routes]
+    verdict.update(reference=guards[0],stream=guards[1],proof=guards[2])
+    if not all(g["ok"] for g in guards):
+        return finish("joint-limit")
+    # Exact same reference order and a second, immediate check program.
+    # Count (not identity) is observed in a past layout. Use the least
+    # favorable comparison over all placements of that count.
+    costs_by_count={}
+    for world in worlds:
+        if perf_counter()>=limit:
+            return finish("calculation-limit")
+        n=sum(world[k] for k in plan.order)
+        delta,loss=(policies(plan,sweep,alt,cal,world) if uniform else
+                    direct_effect(sweep,alt,cal,world,scope.parallel))
+        old=costs_by_count.get(n,(delta,0.))
+        costs_by_count[n]=min(delta,old[0]),max(loss,old[1])
+    legs=tuple(cal.move(a,b)+cal.shot if scope.parallel and plan.advance else 0.
+               for a,b in zip(plan.order,plan.order[1:]))
+    wider=[]
+    if uniform:
+        wider,extra=transport_window(series,field,plan,schema,legs,costs_by_count,opt)
+        verdict.update(extra)
+        if not wider:
+            return finish(extra["reject"])
+    values=[]
+    for i,(block,x,y,weight) in enumerate(rows):
+        if not valid_shape(y,1,opt["service_bound"]):
+            return finish("unknown-group-timing")
+        if x["status"]!="complete":
+            if x["status"]!="timeout":
+                return finish("unobserved-reference-continuation")
+            # Strict timeout costs H. Give the candidate that same loss
+            # in this matched cell. No benefit for a failed reference.
+            gain=bound=0.
+        else:
+            if not valid_shape(x,4,opt["service_bound"]):
+                return finish("unknown-single-timing")
+            count=releases(plan,schema,y["values"])
+            if count!=releases(plan,schema,x["values"]) or count not in costs_by_count:
+                return finish("different-release")
+            adj,loss=costs_by_count[count]
+            if uniform:
+                gain,bound=difference(x,y,legs,adj,loss)
+            else:
+                bound=pipeline_lower_bound(x,scope.parallel)-y["duration"][0]
+                gain=bound+adj
+                gain=min(gain,gain*(1.-loss))
+        values.append(Sample(str(i),block,max(sum(x["duration"]),sum(y["duration"])),(gain,bound),
+                             weight=weight))
+    groups=windows(values,n=opt["resamples"],minimum=opt["min_rows"])
+    if wider:
+        groups["all-layouts"]=wider
+        verdict["transport_s"]=sum(v.outcome[0]*v.weight for v in wider)/sum(v.weight for v in wider)
+    def score(mode,s):
+        gain=s.outcome[0]
+        base=abs(gain)
+        return Price(base,base) if mode=="each" else Price(base-gain,base-gain)
+    def avg(idx):
+        return sum(s.weight*s.outcome[idx] for s in values)/sum(s.weight for s in values)
+    result=choose("each",("together",),groups,score,margin=opt["margin"],
+                  overhead=opt["compute_ms"]*.001)
+    verdict.update(scores=result["scores"],changed=result["selected"]!="each",selected=result["selected"],
+                   estimate_s=avg(0),pipeline_only_s=avg(1),by_released=costs_by_count)
+    if verdict["changed"] and sweep.follow!=plan.follow:
+        verdict.update(return_order=sweep.follow)
+    return finish(result["why"])

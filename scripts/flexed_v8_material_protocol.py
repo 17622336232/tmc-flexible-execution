@@ -178,6 +178,9 @@ ACCESS=("请把校园这一排四个入口逐个拍下来，分别说清楚有�
 def trial(n):
     from random import Random
     from experiments.task_attack.tasks import make_task
+    if n>=74:
+        from scripts.flexed_v8_joint_protocol import study
+        return study(n)
     if n in TRANSFER_GROUPS:
         i=TRANSFER_GROUPS.index(n)
         source=trial(TRANSFER_SOURCES[i])
@@ -305,6 +308,9 @@ def controls(cfg):
         ctrl["policy"].update(schedule_released=True)
     if cfg.get("certify_implicit") and cfg.get("forecast_released"):
         ctrl["policy"].update(certify_implicit=True,forecast_released=True)
+    if "stage_bank_sha256" in cfg:
+        from scripts.flexed_v8_joint_protocol import OPTIONS
+        ctrl["policy"].update(OPTIONS)
     return ctrl
 
 
@@ -332,6 +338,9 @@ def mission_costs(cfg,history):
         costs["role_minimum"]=cfg["policy"]["min_rows"]
         if cfg["transfer"].get("first")=="cracked":
             costs["series"]=measured["equipment_width"]
+    if "stage_bank_sha256" in cfg:
+        from scripts.flexed_v8_joint_protocol import clocks
+        costs=clocks(cfg,costs)
     return costs
 
 
@@ -383,6 +392,9 @@ def files(cfg,reg=None):
                     or any((home/m).exists() for m in ARM) or reg and reg["files"][str(prior)]!=seal):
                 raise ValueError("Original position changed or previously started")
             extra.extend([prior,path(replacement)])
+    if "stage_bank_sha256" in cfg:
+        from scripts.flexed_v8_joint_protocol import frozen
+        extra.extend(frozen(cfg,reg))
     return [CLOCK,PAIRS,Path(__file__),*[path(n) for n in batch],*extra]
 
 

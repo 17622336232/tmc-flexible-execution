@@ -255,6 +255,8 @@ class MaterialWork(PairedWork):
                 return ask(),None
         step=loop.step
         signal=WrittenDispatch() if loop.options.get("require_write") else Dispatch()
+        # The service simulator needs only the issued width, never a hidden answer.
+        signal.width=len(self.group)
         model.dispatch_signal=signal
         target=None
         try:
@@ -359,8 +361,10 @@ class MaterialWork(PairedWork):
         """The verified answer, not an estimated last sign, unlocks this gate."""
         loop,b,r=self.loop,self.book,self.robot
         opt=loop.options
-        if (not opt.get("schedule_released") or loop.method!="flexed" or early or self.saved
-                or self.historical or loop.held or self.question_order or not self.valid()
+        arrival=bool(opt.get("arrival_exchange") and early and early==r.active()
+                     and early not in b.facts and b.permits(early))
+        if (not opt.get("schedule_released") or loop.method!="flexed" or early and not arrival or self.saved
+                or self.historical or loop.held and not arrival or self.question_order or not self.valid()
                 or not self.plan.follow_implicit or not r.timing_scope or not r.timing_scope.defer
                 or not r.timing_scope.parallel or not r.timing_scope.applies(task,r)
                 or not set(self.plan.order)<=set(b.facts) or len(b.outstanding)<2):
@@ -371,19 +375,32 @@ class MaterialWork(PairedWork):
         known=dict(b.facts)
         frame=self.frame()
         ready=tuple(v.name for v in b.outstanding)
+        held=loop.held
+        captured=None
+        if arrival:
+            if early not in ready or early not in self.plan.follow:
+                return
+            if held:
+                try:
+                    captured=Source.capture(r,held)
+                except ValueError:
+                    return
         def admitted():
-            return all(b.permits(k) and r.may_capture(k) for k in ready)
+            return (loop.held is held and (not captured or captured.check(r,held,for_read=True))
+                    and all(b.permits(k) and r.may_capture(k) for k in ready))
         if not admitted():
             return
         quote=order_released(self.plan,known,self.delayed,frame,b.schema,r.costs,opt,
-                             ready=ready,until=limit)
+                             ready=ready,until=limit,arrived=early if arrival else None,held=bool(held))
         if quote["selected"]=="reorder":
             order=quote["order"]
             live=self.frame()
             if (not self.valid() or b.facts!=known or tuple(v.name for v in b.outstanding)!=ready
-                    or not admitted() or self.saved or self.historical or loop.held
+                    or not admitted() or self.saved or self.historical
                     or live.at!=frame.at or live.motion!=frame.motion or live.sends!=frame.sends
-                    or live.repair_available!=frame.repair_available or not r.single_leg(order[0])
+                    or live.repair_available!=frame.repair_available
+                    or (order[0]!=early if arrival else not r.single_leg(order[0]))
+                    or live.seconds<quote["proof"]["seconds"]
                     or not r.timing_scope.applies(task,r) or perf_counter()>=limit):
                 quote.update(selected="hold-order",why="changed-or-expired",order=quote["before"])
             else:

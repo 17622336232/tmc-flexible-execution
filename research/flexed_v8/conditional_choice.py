@@ -360,6 +360,18 @@ class Calendar:
         self.losses={}
         self.risk_cache={}
         self.surfaces={}
+        self.return_penalties={}
+
+    def changed_home(self,program,old,new,service):
+        """A negative last receipt leaves an early flight at another home origin."""
+        if (not self.options.get("stage_cost") or not program.visits or service<=0.
+                or len(old)>1 or len(new)>1 or len(program.visits)!=1):
+            return 0.
+        site=program.visits[0]
+        if site not in self.return_penalties:
+            from .phase_history import home_stress
+            self.return_penalties[site]=home_stress(self.costs,self.frame.at,site,self.options["min_rows"])
+        return self.return_penalties[site]
 
     def move(self,a,b):
         if (a,b) not in self.legs:
@@ -548,7 +560,8 @@ def score_cell(calendar,reference,candidate,paths,old,new,service):
     for a,b,tag in paths:
         start,tail,lost=calendar.terms(reference,a,service,old[tag])
         begin,end,kept=calendar.terms(candidate,b,service,new[tag])
-        yield start,tail,begin,end,max(0.,lost-kept),1.-calendar.exposure_risk(a[1:])
+        cost=max(0.,lost-kept)+calendar.changed_home(candidate,a,b,service)
+        yield start,tail,begin,end,cost,1.-calendar.exposure_risk(a[1:])
 
 
 def price_cell(terms,sample,service,frame,repair_cost):
@@ -586,6 +599,10 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
     plan=calendar.plan
     data={}
     compatible={}
+    distributions={}
+    observed=bool(calendar.options.get("panel_outcomes") and len(group)>1 and
+                  tuple(group)==tuple(plan.order) and not plan.collective and
+                  not plan.named and use_observations(calendar,field,len(group)))
     protect=calendar.options.get("protect_next_wait",False)
     tags=tuple(calendar.visible_after(w,a) if protect else () for w,a in zip(worlds,routes))
     original_links=calendar.by_receipt(routes,tags) if protect else {():{}}
@@ -623,6 +640,27 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
             if key not in cache:
                 cache[key]=tuple(score_cell(calendar,reference,candidate,paths,original_links,changed_links,service))
             gain,risk,debit=price_cell(cache[key],s,service,calendar.frame,calendar.options["service_bound"])
+            if observed and signs is not None and len(paths)>1:
+                # Keep the measured service AND entire returned vector.
+                # In a second scenario randomize its placement, never its
+                # cardinality. Safety still considers every possible world.
+                # Only a fully covered primary sweep has no unresolved
+                # exogenous bit after this one call.
+                by_sign={tuple(w[k] for k in group):(a,b,tag)
+                         for w,a,b,tag in zip(worlds,routes,other,tags)
+                         if sorted(w[k] for k in group)==sorted(signs)}
+                if signs not in by_sign or set(by_sign.values())!=paths:
+                    return {"excluded":"unbound-observed-outcome"}
+                vectors={}
+                for bits,path in by_sign.items():
+                    specific=("full",bits,key[1])
+                    if specific not in cache:
+                        cache[specific]=tuple(score_cell(calendar,reference,candidate,(path,),
+                                                         original_links,changed_links,service))
+                    vectors[bits]=price_cell(cache[specific],s,service,calendar.frame,
+                                             calendar.options["service_bound"])[0]
+                distributions[s.key]=(gain,sum(vectors.values())/len(vectors))
+                gain=vectors[signs]
             if s.status=="unresolved":
                 gain,risk=min(gain,0.),max(risk,0.)
             largest=max(largest,debit)
@@ -635,6 +673,8 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
             left=calendar.price(reference,a,s,examine=old if protect else None)
             right=calendar.price(candidate,b,s,examine=new if protect else None)
             difference=left.lower-right.upper
+            if not (left.failure_high or right.failure_high):
+                difference-=calendar.changed_home(candidate,a,b,max(0.,s.duration-calendar.age))
             if protect and not (left.failure_high or right.failure_high):
                 # Stress the change without ever rewarding it for a future
                 # launch. We only debit a possible loss to the reference.
@@ -656,13 +696,22 @@ def compare(reference,candidate,worlds,routes,other,group,schema,field,groups,ca
     for k,history in groups.items():
         weight=sum(s.weight for s in history)
         gains[k]=sum(data[s.key][0]*s.weight for s in history)/weight
+        if distributions:
+            gains["permuted-"+k]=sum(distributions.get(s.key,(None,data[s.key][0]))[1]*s.weight
+                                      for s in history)/weight
         risks[k]=sum(data[s.key][1]*s.weight for s in history)/weight
     # The prefix involving two separate launches must also pay for a
     # second dispatch check after the first shutter closes.
     net=min(gains.values())-max(1,len(candidate.visits))*calendar.options["compute_ms"]*.001
     delta=max(risks.values())
     return dict(gain_s=net,risk_delta=delta,foregone_s=largest,worst_gain_group=min(gains,key=gains.get),
+                preserved_outcomes=len(distributions),permuted=gains.get("permuted-empirical"),
                 empirical=gains["empirical"],accepted=net>calendar.options["margin"] and delta<=0.)
+
+
+def use_observations(calendar,field,width):
+    return (calendar.options.get("reuse_intervals") and
+            (field,width) in map(tuple,calendar.costs.prior.get("observed_shapes",())))
 
 
 def local_order(plan,group,program,options):
@@ -782,6 +831,8 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             accepted.append(program)
     result.update(common_bounds=sorted(calendar.extrapolated),shot=calendar.shot,
                   later_outage_stress=max(calendar.risk_cache.values(),default=0.))
+    if calendar.return_penalties:
+        result.update(home_stress_s=calendar.return_penalties)
     if not accepted:
         return finish("preserve")
     winner=min(accepted,key=lambda k:(-result["scores"][k.label]["gain_s"],len(k.visits),k.label))

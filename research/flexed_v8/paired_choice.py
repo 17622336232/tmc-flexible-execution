@@ -409,6 +409,9 @@ def first_batch(plan,frame,schema,costs,options,scope):
     the incumbent on an ambiguous answer, changed follow-up job or short
     support. No request is issued in this comparison.
     """
+    if options.get("phase_pricing") and not plan.batch:
+        from .panel_timing import assess
+        return assess(plan,frame,schema,costs,options,scope)
     from dataclasses import replace
     from itertools import permutations
     start=perf_counter()

@@ -268,7 +268,7 @@ def future_window(plan,facts,later,frame,schema,costs,opt,order,cal,until):
     return result
 
 
-def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
+def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived=None,held=False):
     """Choose the next stop only after a measured release, without any live job.
 
     A bit here is an acceptance in the evidence ledger, never a guessed
@@ -279,6 +279,10 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
     from itertools import permutations
     from .dual_sensor import opposite
     result=dict(selected="hold-order",at=frame.at,candidates=0,feasible=0)
+    local=bool(opt.get("arrival_exchange") and arrived and arrived==frame.at and
+               arrived in ready and arrived not in facts and arrived in plan.follow)
+    if local:
+        result.update(arrived=arrived,shutter_paid=held)
     def finish(reason):
         result["why"]=reason
         if perf_counter()>=until:
@@ -289,7 +293,8 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
     if (not opt.get("schedule_released") or not plan.follow_implicit or not plan.advance
             or not plan.finish or not plan.delay or plan.named or plan.combine_follow
             or frame.pending or opt.get("disable_defer") or opt.get("disable_experience")
-            or opt.get("disable_forward") or not costs.shots or frame.at not in facts
+            or opt.get("disable_forward") or not costs.shots or frame.at not in facts and not local
+            or (held or arrived) and not local
             or frame.at not in costs.goals or "H" not in costs.goals
             or len(plan.order)!=len(set(plan.order)) or len(plan.follow)!=len(set(plan.follow))
             or set(plan.order)!={opposite(k) for k in plan.follow}
@@ -299,6 +304,8 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
         return finish("scope")
     due=tuple(k for k in plan.follow if facts[opposite(k)] is True and k not in facts)
     result.update(before=due,order=due)
+    if local and due and due[0]==arrived:
+        return finish("already-first")
     if (not 2<=len(due)<=4 or len(ready)!=len(due) or set(ready)!=set(due)
             or not set(due)<=set(costs.goals)
             or len({role(plan,schema,(k,)) for k in due})!=1):
@@ -319,6 +326,12 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
     if not base["ok"]:
         return finish("reference-reserve")
     cal=Calendar(plan,schema,frame,costs,opt,0.)
+    # If the confirmed current image could be saved for the very next
+    # question, the incumbent does not owe a physical return to that pose.
+    # Its held remote service has its own unshared window. Keep the
+    # incumbent in that case, rather than tilting the comparison.
+    if local and held and due[1]==arrived:
+        return finish("incumbent-can-reuse")
     nominal=cal.tail(frame.at,frozenset(),expected)
     if cal.extrapolated or not isfinite(nominal) or nominal>=entry.seconds:
         return finish("unpriced-or-clipped")
@@ -342,7 +355,7 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
     for order in permutations(due):
         if perf_counter()>=until:
             return finish("calculation-limit")
-        if order==due:
+        if order==due or local and order[0]!=arrived:
             continue
         result["candidates"]+=1
         alt=replace(plan,follow=order+untouched)
@@ -353,7 +366,7 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until):
         if not proof["ok"]:
             continue
         result["feasible"]+=1
-        price=cal.tail(frame.at,frozenset(),route)
+        price=cal.tail(frame.at,frozenset((arrived,)) if local and held else frozenset(),route)
         if cal.extrapolated or not isfinite(price) or price>=entry.seconds:
             continue
         # Same multiset of on-site roles. Stress all of their historical

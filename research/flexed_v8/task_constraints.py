@@ -329,13 +329,27 @@ def repair(robot,model,request,reply,invoke):
     if not missing or any(not book.permits(q["view"]) for q in missing):
         return reply
     remaining=[q["image_id"] for q in missing]
-    packets=[observation_attachment(k,images[ids.index(k)]["data"],current=False) for k in remaining]
-    available={v["image_id"]:v for v in data.get("recent_images",[])}
-    if not set(remaining[:-1])<=set(available):
+    # A camera may have moved while the first read was in flight. Even
+    # its last attachment is now a historical exposure, never a view of
+    # robot.snapshot(). Look up the original metadata before spending.
+    available={}
+    for v in (*data.get("view_history",()),*data.get("recent_images",())):
+        if not isinstance(v,dict) or v.get("image_id") not in remaining:
+            continue
+        k=v["image_id"]
+        if k in available and any(available[k].get(f)!=v.get(f)
+                                  for f in ("position","yaw","capture_ros")):
+            return reply
+        if v.get("view",questions[ids.index(k)]["view"])!=questions[ids.index(k)]["view"]:
+            return reply
+        available[k]=v
+    if not set(remaining)<=set(available):
         return reply
+    packets=[observation_attachment(k,images[ids.index(k)]["data"],current=False) for k in remaining]
     probe=dict(data,question_photos=missing,records=list(book.rows.values()),
-               recent_images=[available[k] for k in remaining[:-1]],current_image_id=remaining[-1],
+               recent_images=[available[k] for k in remaining],
                geometry=robot.snapshot(),last_tool_feedback="Recheck only the missing observations on the attached historical photos.")
+    probe.pop("current_image_id",None)
     now=monotonic()
     probe["execution_clock"]=dict(remaining_seconds=max(0.,robot.execution_deadline_monotonic-now))
     if shown_ids(probe)!=remaining or not robot.fresh():

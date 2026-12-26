@@ -208,6 +208,8 @@ class Camera(Synthetic):
         if self.calls==3 and self.damage=="missing":
             assert len(rows)==1 and rows[0]["evidence_image_id"]==self.original_q
             assert "HISTORICAL" in images[0]["label"]
+            assert "current_image_id" not in data
+            assert [v["image_id"] for v in data["recent_images"]]==[self.original_q]
         return dict(records=rows)
 
 

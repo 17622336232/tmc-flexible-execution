@@ -92,7 +92,10 @@ class Delivery:
             env.now=self.end
             self.failed=True
             return
-        if not 0<=delay<=self.end-start:
+        # Compare absolute virtual timestamps. Subtraction across a
+        # floating point exponent boundary can turn 6.5 into 6.49999...
+        # and reject the exact no-window case.
+        if not (delay>=0 and start+delay<=self.end):
             raise ValueError("Impossible submission time")
         env.now=start+delay
         marks["written"]=env.now
@@ -226,6 +229,10 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
     cfg=trial(n)
     history=mission_costs(cfg,history)
     setup=controls(cfg)
+    if extras and extras.get("phase_history"):
+        from research.flexed_v8.phase_history import calibrated
+        history=calibrated(history,history["stage_bank"],setup["inspection"],setup["policy"]["min_rows"],
+                           panel_only=extras.get("panel_only",False))
     if recording is not None:
         setup["policy"].update(typed_guards=True)
         if getattr(recording,"measured",False):
@@ -236,7 +243,9 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
     if extras:
         if set(extras)-{"protect_next_wait","observed_rate","separate_outstanding",
                         "exchange_at_receipt","transfer_setup","schedule_historical","return_sweep","reopen_local","serve_known",
-                        "balance_layouts","schedule_released","certify_implicit","forecast_released"}:
+                        "balance_layouts","schedule_released","certify_implicit","forecast_released",
+                        "disable_grouping","typed_camera","phase_pricing","stage_cost","frame_rejoin","phase_history",
+                        "program_calendar","arrival_exchange","panel_outcomes","panel_only"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
     with TemporaryDirectory() as tmp,ExitStack() as stack:
