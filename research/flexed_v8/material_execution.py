@@ -356,8 +356,12 @@ class MaterialWork(PairedWork):
             from .conditional_choice import known_collection
             quoted=known_collection(self.plan,self.group,self.delayed,known,current,self.book.schema,
                                     r.costs,options,allowed,limit)
-        result=select(quoted,known,self.delayed,current,self.book.schema,r.costs,options,
-                      now-origin,allowed,stored=stored,until=limit,remote=remote)
+        if self.plan.split_at and not known and not stored and not remote:
+            from .split_survey import first_move
+            result=first_move(self,current,known,now-signal.written_at,allowed,limit)
+        else:
+            result=select(quoted,known,self.delayed,current,self.book.schema,r.costs,options,
+                          now-origin,allowed,stored=stored,until=limit,remote=remote)
         if options.get("required_transit") and not stored and not remote and quoted==self.plan:
             from .required_transit import propose
             result=propose(self,current,known,signal,result,options,limit,now)

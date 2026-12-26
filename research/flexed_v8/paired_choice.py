@@ -33,6 +33,7 @@ class Plan:
     width_implicit: bool=False
     immediate_follow: str=""
     advisory_follow: bool=False
+    split_at: int=0
 
     @property
     def follow_open(self):
@@ -40,6 +41,13 @@ class Plan:
         return self.follow_implicit or self.advisory_follow and self.delay and self.advance and not self.named
 
     def __post_init__(self):
+        if (type(self.split_at) is not int or self.split_at and (
+                self.split_at not in (1,2,3) or self.batch or self.combine_follow
+                or self.named or not self.finish or not self.advance or not self.delay
+                or not self.width_implicit or len(self.order)!=4
+                or set(self.order)!={"S1","S2","S3","S4"}
+                or len(self.follow)!=4 or set(self.follow)!={"D1","D2","D3","D4"})):
+            raise ValueError("Unavailable two-stage grouping")
         if self.immediate_follow and (self.immediate_follow not in self.follow or self.named or self.batch
                 or self.collective or self.combine_follow or not self.delay or not self.advance):
             raise ValueError("Invalid conditional follow-up")
@@ -65,6 +73,11 @@ class Plan:
         if pending:
             if due and not delayed and not self.collective:
                 return tuple(due[:1])
+            if self.split_at:
+                # No entry is released by its forecast. Crossing this
+                # boundary requires accepted measurements of the prefix.
+                first=self.order[:self.split_at]
+                return tuple(k for k in first if k not in facts) or tuple(pending)
             return tuple(pending if self.batch else pending[:1])
         return tuple(due if self.combine_follow else due[:1])
 

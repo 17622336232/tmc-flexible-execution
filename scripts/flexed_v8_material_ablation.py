@@ -262,7 +262,7 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "retained_group","price_collection","retain_explicit","uniform_group_views",
                         "support_groups","prefix_history","always_required",
                         "local_series","recent_pace","local_deadline_s","local_reduction",
-                        "required_transit","stall_reserve_s"}:
+                        "required_transit","stall_reserve_s","split_survey"}:
             raise ValueError("Unknown cost control")
         if extras.get("local_series") and extras.get("local_deadline_s")!=cfg["per_request"]:
             raise ValueError("Unbound local service deadline")

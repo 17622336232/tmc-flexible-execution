@@ -35,7 +35,8 @@ class PairedWork:
     def valid(self):
         r=self.robot
         if (self.loop.options.get("ready_pair") or self.loop.options.get("retained_group")
-                or self.loop.options.get("local_series") or self.loop.options.get("required_transit")) and (
+                or self.loop.options.get("local_series") or self.loop.options.get("required_transit")
+                or self.loop.options.get("split_survey")) and (
                 not self.bound_scope or self.bound_scope!=r.timing_scope or
                 not self.bound_scope.applies(self.bound_task,r)):
             return False
@@ -75,8 +76,13 @@ class PairedWork:
             from dataclasses import replace
             from .paired_choice import first_batch
             self.priced=True
-            quote=first_batch(self.plan,self.frame(),self.book.schema,r.costs,loop.options,r.timing_scope,
+            mark=perf_counter()
+            at_start=self.frame()
+            quote=first_batch(self.plan,at_start,self.book.schema,r.costs,loop.options,r.timing_scope,
                               delayed=self.delayed)
+            if loop.options.get("split_survey"):
+                from .split_survey import compare
+                quote=compare(self,at_start,quote,mark)
             if quote.get("changed"):
                 live=self.frame()
                 check=quote.get("proof",{})
@@ -84,10 +90,11 @@ class PairedWork:
                         not check.get("ok") or check["seconds"]>live.seconds or
                         check["motion"]>live.motion or check["sends"]>live.sends or
                         quote.get("set_deferred") and not (self.plan.delay and r.timing_scope.defer) or
-                        quote.get("selected")=="together" and not r.timing_scope.combine):
+                        quote.get("selected") in ("together","split") and not r.timing_scope.combine):
                     quote.update(changed=False,selected=quote["preferred"],why="changed-before-collection")
                 else:
                     self.plan=replace(self.plan,batch=quote["selected"]=="together",
+                                      split_at=quote.get("split_at",0),
                                       follow=quote.get("return_order",self.plan.follow))
                     if quote.get("set_deferred"):
                         self.delayed=True
@@ -173,7 +180,8 @@ class PairedWork:
             else:
                 self.plan=authorize(r,reply)
             if self.plan and (loop.options.get("ready_pair") or loop.options.get("retained_group")
-                              or loop.options.get("local_series") or loop.options.get("required_transit")):
+                              or loop.options.get("local_series") or loop.options.get("required_transit")
+                              or loop.options.get("split_survey")):
                 self.bound_task=data.get("authorized_task")
                 self.bound_scope=r.timing_scope
             r.log("pair-delegation",accepted=bool(self.plan),compute_s=perf_counter()-t,
