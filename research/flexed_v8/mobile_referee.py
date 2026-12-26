@@ -155,6 +155,18 @@ def survey_entry(row,sites,instrument,supplied):
     return k,tuple(sorted(pairs+(("order_count",qty),))),pic
 
 
+def admitted_time(events,index,site,photo,received):
+    """Raw rows alone cannot authorise a later query on another image."""
+    matches=[v for v in events if v.get("call")==index and v.get("event")=="receipt"]
+    if len(matches)!=1:
+        return None
+    e=matches[0]
+    if (site not in e.get("accepted",()) or photo not in e.get("source_ids",())
+            or e.get("violations") or e.get("conflict") or not e.get("t",0.)>=received):
+        return None
+    return e["t"]
+
+
 def score(folder,cfg):
     from scripts.flexed_v8_report import check_attempts
     run=read(folder/"result.json")
@@ -304,6 +316,9 @@ def score(folder,cfg):
     # other protocols retain the release barrier for the actual reply.
     affirmative=({k:origin["t"] for k in sites} if paired else {})
     readings={}
+    admitted_readings={}
+    receipt_guard=cfg.get("receipt_guard") is True
+    confirmation_times={}
     for index,req in enumerate(requests,1):
         if "dispatched_monotonic_seconds" not in req or "return_monotonic_seconds" not in req:
             errors.append("unconfirmed-dispatch")
@@ -350,8 +365,16 @@ def score(folder,cfg):
                 if k.startswith("D") and (dispatch if early_camera else src["start"])<affirmative.get("S"+k[1:],float("inf")):
                     errors.append("unauthorized-number")
                     continue
-                if not collective and k.startswith("S") and is_release(v):
-                    affirmative.setdefault(k,received)
+                # Preserve the original raw consistency checks even for
+                # unsupported rows. Only the admitted stream grants work.
+                activated=(admitted_time(timeline,index,k,pic,received)
+                           if receipt_guard and data.get("question_photos") else received)
+                if activated is not None:
+                    if not collective and k.startswith("S") and is_release(v):
+                        affirmative.setdefault(k,activated)
+                    admitted_readings.setdefault(k,set()).add(v)
+                    confirmation_times.setdefault(item,activated)
+                    support.setdefault(item,(received,index))
                 if paired:
                     if all_truth.get(k)!=v:
                         errors.append("inconsistent-reading:"+k)
@@ -360,14 +383,15 @@ def score(folder,cfg):
                     # wrong physical target or mark the target as a non-match.
                     if dict(v)["asset_id"]!=devices[int(k[1:])-1]["identity"] or dict(v)["selected"]!=(k in required):
                         errors.append("wrong-identity:"+k)
-                support.setdefault(item,(received,index))
                 readings.setdefault(k,set()).add(v)
         if collective:
             from .inspection_referee import selected
             # Apply a barrier to the *whole* answer, including report records.
             # A detail in the final counting answer must never authorize itself.
-            active=selected(sites,readings,aggregate)
-            affirmative={k:affirmative.get(k,received) for k in active}
+            active=selected(sites,admitted_readings,aggregate)
+            # The latest observed primary determines the whole-row barrier.
+            release=max([received]+[t for (k,_,_),t in confirmation_times.items() if k.startswith("S")])
+            affirmative={k:affirmative.get(k,release) for k in active}
     for k,t,stage in pending:
         if early_camera and stage in ("approach","capture"):
             primary="S"+k[1:]
@@ -392,7 +416,7 @@ def score(folder,cfg):
             errors.append("malformed-delivery")
             continue
         key,v,src=item
-        if item not in support or support[item][0]>final_time:
+        if item not in support or max(support[item][0],confirmation_times[item])>final_time:
             errors.append("unsupported:"+key)
             continue
         expected_values=all_truth if paired else required

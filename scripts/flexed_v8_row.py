@@ -294,6 +294,9 @@ def fixture(cfg):
 
 def public_controls(cfg):
     # Exclude the purpose, seed, registration id and all fixture overrides.
+    if "field_clock_sha256" in cfg:
+        from scripts.flexed_v8_field_protocol import controls
+        return controls(cfg)
     if "transfer" in cfg:
         from research.flexed_v8.inspection import platform
         if "material_sha256" in cfg:
@@ -372,6 +375,9 @@ def registration(path,cfg):
         if "material_sha256" in cfg:
             from scripts.flexed_v8_material_protocol import files
             package.extend(files(cfg))
+        if "field_clock_sha256" in cfg:
+            from scripts.flexed_v8_field_protocol import inputs
+            package.extend(inputs(cfg))
         if "pair_clock_sha256" in cfg:
             from scripts.flexed_v8_generalization import PAIRED,path as case_path
             from scripts.flexed_v8_pair_history import SOURCE as pair_source
@@ -467,6 +473,9 @@ def controller_run(folder,reg,method):
         from scripts.flexed_v8_material_protocol import history_path,PAIRS,files,mission_costs
         files(cfg,reg)
         history=mission_costs(cfg,dict(history,two_views=read(history_path(cfg)),series=read(PAIRS)))
+    if "field_clock_sha256" in cfg:
+        from scripts.flexed_v8_field_protocol import calibrate
+        history=calibrate(cfg,history,reg)
     if "pair_clock_sha256" in cfg:
         from scripts.flexed_v8_pair_history import SOURCE as pair_source
         if digest(pair_source)!=cfg["pair_clock_sha256"] or digest(pair_source)!=reg["files"][str(pair_source)]:
@@ -629,6 +638,9 @@ def batch(directory,path,reg,n):
             if "stage_bank_sha256" in cfg:
                 from scripts.flexed_v8_joint_protocol import allow
                 allow(cfg,method)
+            if "field_clock_sha256" in cfg:
+                from scripts.flexed_v8_field_protocol import allow
+                allow(cfg,method)
             ep.mkdir()
             write(ep/"start.json",dict(registration=digest(directory/"registration.json"),parent=os.getpid()))
             print("begin",method,flush=True)
@@ -687,6 +699,9 @@ def commands(args,directory):
             raise ValueError("Frozen worker mismatch")
         if "stage_bank_sha256" in cfg:
             from scripts.flexed_v8_joint_protocol import allow
+            allow(cfg,args.method,worker=True)
+        if "field_clock_sha256" in cfg:
+            from scripts.flexed_v8_field_protocol import allow
             allow(cfg,args.method,worker=True)
         controller_run(ep,reg,args.method)
         return

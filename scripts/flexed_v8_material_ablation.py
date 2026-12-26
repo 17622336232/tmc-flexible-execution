@@ -226,9 +226,15 @@ def masks(n):
 def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
         forward_follow=False,examine=None,omit_order=False):
     from scripts.flexed_v8_material_protocol import mission_costs
-    cfg=trial(n)
+    from research.flexed_v8 import task_constraints
+    from scripts.flexed_v8_generalization import config
+    from scripts.flexed_v8_row import public_controls
+    cfg=config(n) if 81<=n<=87 else trial(n)
     history=mission_costs(cfg,history)
-    setup=controls(cfg)
+    setup=public_controls(cfg) if "field_clock_sha256" in cfg else controls(cfg)
+    if "field_clock_sha256" in cfg:
+        from scripts.flexed_v8_field_protocol import calibrate
+        history=calibrate(cfg,history,None)
     if extras and extras.get("phase_history"):
         from research.flexed_v8.phase_history import calibrated
         history=calibrated(history,history["stage_bank"],setup["inspection"],setup["policy"]["min_rows"],
@@ -247,7 +253,7 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
                         "disable_grouping","typed_camera","phase_pricing","stage_cost","frame_rejoin","phase_history",
                         "program_calendar","arrival_exchange","panel_outcomes","panel_only",
                         "scalar_camera","scalar_shapes","measured_details","independent_follow","finite_search",
-                        "strict_search_history"}:
+                        "strict_search_history","confirm_status"}:
             raise ValueError("Unknown cost control")
         setup["policy"].update(extras)
         if extras.get("independent_follow"):
@@ -266,7 +272,7 @@ def run(n,bits,seconds,mode,history,*,recording=None,extras=None,upload=1.2,
         body.forward_follow=forward_follow
         body.omit_order=omit_order
         clock=lambda:body.now
-        for module in (control,native,departure,paired_execution,material_execution,sweep_runtime):
+        for module in (control,native,departure,paired_execution,material_execution,sweep_runtime,task_constraints):
             stack.enter_context(patch.object(module,"monotonic",clock))
         stack.enter_context(patch.object(agent,"time",SimpleNamespace(monotonic=clock,time=time)))
         stack.enter_context(patch.object(control,"upstream",return_value=SimpleNamespace(SYSTEM=agent.SYSTEM)))

@@ -355,6 +355,9 @@ def reconcile(path,issue=False,review=None,reviewed_disconnect=False,reviewed_un
         if "stage_bank_sha256" in cfg:
             from scripts.flexed_v8_joint_protocol import allow
             allow(cfg,new)
+        if "field_clock_sha256" in cfg:
+            from scripts.flexed_v8_field_protocol import allow
+            allow(cfg,new)
         health=check_before_start(positions,used)
         ep=directory/new
         ep.mkdir()

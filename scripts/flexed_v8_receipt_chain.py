@@ -9,7 +9,7 @@ import json
 from research.flexed_v8.attachments import shown_ids
 from research.flexed_v8.referee import read,lines
 from scripts.flexed_v8_mobile_analysis import clock_data
-from scripts.flexed_v8_material_protocol import controls
+from scripts.flexed_v8_row import public_controls as controls
 
 
 def admitted(folder,cfg):

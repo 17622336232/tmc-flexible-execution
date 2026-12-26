@@ -52,6 +52,8 @@ class RowRobot:
             self.used_clarification=False
         self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
         self.typed_camera=settings["policy"].get("typed_camera",False)
+        self.confirm_status=settings["policy"].get("confirm_status",False)
+        self.pending_confirmation=self.confirming=None
         self.scalar_camera=settings["policy"].get("scalar_camera",False)
         self.scalar_shapes=settings["policy"].get("scalar_shapes")
         self.packet_ok=None
@@ -202,7 +204,13 @@ class RowRobot:
             # Preserve the unabridged, permission-checked input locally. A
             # typed camera never changes a control, planning or critic call.
             from .scalar_read import applies,envelope,validated
-            narrow=applies(self,data)
+            from .confirm_read import pending,exact,differences
+            token=self.confirming
+            if token is not None and (not self.confirm_status or not self.used_clarification or
+                    self.pending_confirmation!=token or not exact(token,data.get("question_photos",()),shown,model.calls+1)):
+                raise ValueError("Confirmation is not bound to the original question")
+            narrow=token is not None or applies(self,data)
+            self.pending_confirmation=None
             if narrow:
                 prompt,wire,photos,proof=envelope(self,data,shown,images)
                 # The transport, including failures, owns the reservation
@@ -217,6 +225,33 @@ class RowRobot:
             clock=getattr(model,"last_experiment_clock",None)
             finished=(clock[2] if clock and clock[0]==model.calls and t<=clock[1]<clock[2]<=now else now)
             self.return_boundary=(model.calls,finished)
+            if token is not None:
+                mismatch=differences(token,data["question_photos"],
+                                     validated(self.inspection,data["question_photos"],result))
+                if mismatch:
+                    self.ledger.conflict.update(mismatch)
+                self.log("status-confirmation",call=model.calls,previous=token.first,
+                         outcome="incomplete" if mismatch is None else "conflict" if mismatch else "consistent")
+                if mismatch is None or mismatch or not exact(token,data["question_photos"],shown,model.calls):
+                    result={"records":[],"invalid_camera_contract":True}
+            elif (self.confirm_status and self.typed_camera and self.dual_reader and not narrow
+                    and self.separate_outstanding and self.timing_scope and not self.used_clarification
+                    and data.get("question_photos") and now<self._end and self.fresh()
+                    and not self.ledger.conflict and not self.ledger.violations and not getattr(model,"external_error",None)
+                    and all(q["view"] not in self.ledger.rows for q in data["question_photos"])):
+                from .task_constraints import scoped_measurements
+                projected=scoped_measurements(result,data["question_photos"],self.ledger,shown)
+                hold=pending(self.inspection,data["question_photos"],projected,shown,model.calls)
+                if hold:
+                    self.pending_confirmation=hold
+                    self.log("status-withheld",call=model.calls,width=len(hold.signature))
+                    result={"records":[]}
+                elif (isinstance(result,dict) and projected is result and
+                      set(result)&{"status","未完成","未完成事项","remaining","pending"}):
+                    # Do not let the legacy commentary projection erase a
+                    # veto (e.g. status=cancel) and then reissue this call.
+                    self.log("unsupported-status",call=model.calls)
+                    result={"records":[],"invalid_camera_contract":True}
             if narrow and validated(self.inspection,data["question_photos"],result) is None:
                 self.log("invalid-camera-contract",call=model.calls)
                 # Preserve the invalid-envelope status. A contradictory

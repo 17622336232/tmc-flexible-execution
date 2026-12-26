@@ -6,6 +6,7 @@ and incomplete offers never imply a grant. No renderer or evaluator imports.
 """
 from dataclasses import dataclass,replace
 from hashlib import sha256
+from time import monotonic
 
 from .dual_sensor import opposite
 
@@ -300,7 +301,6 @@ def repair(robot,model,request,reply,invoke):
     from .attachments import shown_ids
     from .mobile_baselines import read_instruction
     from experiments.task_attack.model import observation_attachment
-    from time import monotonic
     scope=getattr(robot,"timing_scope",None)
     if not scope or getattr(robot,"used_clarification",False):
         return reply
@@ -330,6 +330,11 @@ def repair(robot,model,request,reply,invoke):
     if not missing or any(not book.permits(q["view"]) for q in missing):
         return reply
     remaining=[q["image_id"] for q in missing]
+    token=getattr(robot,"pending_confirmation",None)
+    if token and (token.first!=model.calls or remaining!=ids or
+                  tuple((q["view"],book.schema.name(q["view"]),q["image_id"]) for q in missing)
+                  !=tuple(t[:3] for t in token.signature)):
+        return reply
     # A camera may have moved while the first read was in flight. Even
     # its last attachment is now a historical exposure, never a view of
     # robot.snapshot(). Look up the original metadata before spending.
@@ -359,7 +364,13 @@ def repair(robot,model,request,reply,invoke):
     robot.log("clarify-existing",call=model.calls+1,previous=model.calls,
               views=[q["view"] for q in missing],sources=remaining)
     notice=read_instruction(book.schema)+" 仅补核上一次缺失的读数。均为原始历史照片，按照片图号和工位核对，实际当前位置不代表拍摄位置。无法辨认则保留未知。"
-    result=invoke(notice,probe,packets)
+    if token:
+        robot.confirming=token
+    try:
+        result=invoke(notice,probe,packets)
+    finally:
+        if token:
+            robot.confirming=robot.pending_confirmation=None
     if (robot.packet_ok!=(model.calls,True) or not robot.fresh() or book.violations or book.conflict
             or pending_images(book,questions) or not isinstance(result,dict) or set(result)!={"records"}):
         robot.packet_ok=(model.calls,False)

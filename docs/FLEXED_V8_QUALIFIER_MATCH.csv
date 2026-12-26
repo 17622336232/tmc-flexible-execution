@@ -1,0 +1,8 @@
+group,arm,call,width,status_shape,old_accepted,first_opportunity,paired,observed_agreement,second_s
+75,srdrone,2,1,True,0,True,True,True,6.855822
+75,srdrone,6,1,True,0,False,False,False,
+75,typefly,3,1,True,0,True,False,False,
+75,flexed,2,1,False,1,False,False,False,
+76,srdrone,2,4,True,0,True,True,True,6.923165
+76,flexed,2,4,True,0,True,False,False,
+78,srdrone,2,4,True,0,True,False,False,
