@@ -1055,8 +1055,18 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
     result.update(diagnostic)
     if not groups:
         return finish("no-history-support")
-    groups,correction=update_joint(groups,plan,schema,group,facts,field,
-                                   costs.prior.get("two_views",()),options)
+    unshifted=groups
+    count_report={}
+    if options.get("last_reading") and costs.prior.get("last_reading"):
+        from .release_count import condition_services
+        groups,count_report=condition_services(groups,costs.prior.get("two_views",()),plan,
+                            schema,group,facts,field,costs.prior["last_reading"],options)
+        result.update(count_report)
+    if groups is unshifted:
+        groups,correction=update_joint(groups,plan,schema,group,facts,field,
+                                       costs.prior.get("two_views",()),options)
+    else:
+        correction={}
     result.update(correction)
     original_risk=groups
     if options.get("finite_search") and plan.named:
@@ -1112,6 +1122,12 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
                     price_groups=joint
         score=compare(ref,program,worlds,tours,paths,group,schema,field,price_groups,calendar,until=price_until,
                       by_count=price_groups is not groups)
+        if count_report.get("count_update")=="reweighted" and score.get("accepted"):
+            baseline=compare(ref,program,worlds,tours,paths,group,schema,field,
+                             unshifted,calendar,until=price_until)
+            score["initial_risk"]=baseline.get("risk_delta")
+            if "risk_delta" not in baseline or baseline["risk_delta"]>0:
+                score.update(accepted=False,excluded="unverified-original-risk")
         if groups is not original_risk and score.get("accepted"):
             previous=compare(ref,program,worlds,tours,paths,group,schema,field,original_risk,calendar,until=price_until)
             score.update(rank_risk=previous.get("risk_delta"),rank_gain_s=previous.get("gain_s"))

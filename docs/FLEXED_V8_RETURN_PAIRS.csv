@@ -1,0 +1,71 @@
+task,clock,sign,computed,complete,same_actual_footprint,same_decision,original,changed,action,prior,p,at_age,rate,gain_local,gain_known,same_flight,same_order,same_photos,same_timely,same_used,saving,wait,cpu_delta_ms,ms
+55,short,0,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,short,1,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,ordinary,0,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,ordinary,1,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,group-tail,0,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,group-tail,1,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,long,0,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,long,1,False,True,True,True,G-defer,G-defer,D3,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+55,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+62,short,0,True,True,True,True,P-defer,P-defer,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,-0.002801,1e-06,2.80269,5.437323
+62,short,1,True,True,True,True,P-defer,P-defer,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,0.000788,-1.7e-05,-0.805078,5.445514
+62,ordinary,0,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,6.2e-05,0.001148,1.086196,5.454022
+62,ordinary,1,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,0.000834,0.001008,0.174039,5.353348
+62,group-tail,0,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,0.002056,0.000707,-1.349586,5.255459
+62,group-tail,1,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,0.000605,0.001064,0.45879,5.296591
+62,long,0,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,5.9e-05,0.001167,1.108167,5.578564
+62,long,1,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.366325,0.366325,reweighted,0.523535,-1.347004,True,True,True,True,True,0.000193,-0.000144,-0.337369,5.924626
+62,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+62,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,short,0,False,True,True,True,P-defer,P-defer,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,short,1,False,True,True,True,P-defer,P-defer,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,ordinary,0,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,ordinary,1,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,group-tail,0,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,group-tail,1,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,long,0,False,True,True,True,W W,W W,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,long,1,False,True,True,True,W W,W W,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+63,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+68,short,0,True,True,True,True,P-defer,P-defer,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,True,True,-0.002881,2e-06,2.883175,6.264027
+68,short,1,True,True,True,True,P-defer,P-defer,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,True,True,0.000315,-9e-06,-0.324057,6.395826
+68,ordinary,0,True,True,True,True,P-defer W,P-defer,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,True,True,-0.001151,0.000153,1.30329,6.225547
+68,ordinary,1,True,True,True,True,P-defer W,P-defer,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,False,True,-0.006875,1.2e-05,6.8873,14.693228
+68,group-tail,0,True,True,True,True,P-defer W,P-defer,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,True,True,0.000424,0.000458,0.034168,6.143384
+68,group-tail,1,True,True,True,True,P-defer W,P-defer,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,False,True,-0.000696,0.000515,1.21079,5.961229
+68,long,0,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,True,True,-8.9e-05,0.002262,2.351614,5.996732
+68,long,1,True,True,True,True,P-defer W,P-defer W,D4,0.5,0.394182,0.394182,reweighted,0.552554,-1.626498,True,True,True,True,True,4.2e-05,0.001438,1.395859,5.91093
+68,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+68,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,short,0,False,True,True,True,P-defer,P-defer,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,short,1,False,True,True,True,P-defer,P-defer,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,ordinary,0,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,ordinary,1,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,group-tail,0,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,group-tail,1,False,True,True,True,P-defer W,P-defer W,D4,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,long,0,False,True,True,True,W W,W W,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,long,1,False,True,True,True,W W,W W,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+69,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+79,short,0,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,-0.001049,-2.5e-05,1.024516,5.60089
+79,short,1,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,-0.001509,5e-06,1.514029,5.487847
+79,ordinary,0,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,-0.001908,3e-06,1.910582,5.76208
+79,ordinary,1,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,0.001133,-1.1e-05,-1.14402,5.8313
+79,group-tail,0,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,-0.003143,2.2e-05,3.164695,6.068516
+79,group-tail,1,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,-0.001697,-1e-06,1.695409,5.560953
+79,long,0,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,-0.000882,0.003163,4.045144,5.787865
+79,long,1,True,True,True,True,G-defer,G-defer,D3,0.142857,0.176678,0.176678,reweighted,1.114236,2.110866,True,True,True,True,True,0.000288,0.001866,1.578029,5.648954
+79,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+79,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+85,short,0,True,True,True,True,P-defer,P-defer,D4,0.316688,0.25,0.25,reweighted,0.416529,-0.662226,True,True,True,True,True,0.001999,-9e-06,-2.008358,23.326468
+85,short,1,True,True,True,True,P-defer,P-defer,D4,0.316688,0.25,0.25,reweighted,0.416529,-0.662226,True,True,True,True,True,-0.004194,-0.000222,3.971462,22.508423
+85,ordinary,0,True,True,True,True,P-defer W,P-defer W,D4,0.316688,0.25,0.25,reweighted,0.274824,-0.904059,True,True,True,True,True,0.005175,0.009719,4.54339,22.323872
+85,ordinary,1,True,True,True,True,P-defer W,P-defer W,D4,0.316688,0.25,0.25,reweighted,0.274824,-0.904059,True,True,True,True,True,0.006361,0.009722,3.361025,22.536439
+85,group-tail,0,True,True,True,True,P-defer W,P-defer W,D4,0.316688,0.25,0.25,reweighted,0.274824,-0.904059,True,True,True,True,True,0.001431,0.010916,9.485366,22.300437
+85,group-tail,1,True,True,True,True,P-defer W,P-defer W,D4,0.316688,0.25,0.25,reweighted,0.274824,-0.904059,True,True,True,True,True,-0.00054,0.01148,12.019598,22.703676
+85,long,0,True,True,True,True,W W,W W,,0.316688,0.25,0.25,reweighted,-0.589428,-1.968311,True,True,True,True,True,0.000233,0.00849,8.257585,20.723048
+85,long,1,True,True,True,True,W W,W W,,0.316688,0.25,0.25,reweighted,-0.589428,-1.968311,True,True,True,True,True,-2.7e-05,0.014578,14.605278,20.522489
+85,no-window,0,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,
+85,no-window,1,False,True,True,True,,,,,,,,,,True,True,True,True,True,0.0,0.0,0.0,

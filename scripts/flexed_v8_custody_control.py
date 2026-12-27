@@ -164,10 +164,16 @@ def summarize(body,cam,report,events,record):
                 motions=[k for _,_,op,k in body.spans if op=="move"])
 
 
-def execute(n,sign,phase,arm,*,observe=None,inspect=None):
+def execute(n,sign,phase,arm,*,observe=None,inspect=None,forecast=None):
     if arm not in ARMS or sign not in (0,1) or phase not in live.PHASES:
         raise ValueError("Unknown development control")
     cfg,h,offer,clocks=setup(n)
+    flags=dict(keep_single=arm=="retain")
+    if forecast is not None:
+        if arm!="recorded":
+            raise ValueError("Do not force an action while testing inference")
+        h=dict(h,last_reading=forecast)
+        flags.update(last_reading=True)
     mask=visible(n)+str(sign)
     other="0111" if cfg["transfer"]["scene"]=="campus" else ""
     state={}
@@ -177,7 +183,7 @@ def execute(n,sign,phase,arm,*,observe=None,inspect=None):
             inspect(body,cam,report,events,record)
     with patch.object(live,"controls",controls if n<81 else live.controls):
         outcome=live.mission(cfg,h,offer,clocks,mask,phase,
-              flags=dict(keep_single=arm=="retain"),
+              flags=flags,
               setup_control=configure(arm,observe),
               calendar_class=sensor(live.Camera,mask,other,state),inspect=audit)
     if not state["reviewed"] or outcome["fields"]!=state["exposures"]:

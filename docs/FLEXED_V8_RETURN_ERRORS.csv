@@ -1,0 +1,5 @@
+task,field,estimate,models,released,actual,empirical,empirical_loss,marginal,marginal_loss,update,update_loss
+62,box_count,positive,8,1,True,0.5,0.25,0.416667,0.340278,0.366325,0.401544
+68,box_count,total,8,2,False,0.5,0.25,0.444444,0.197531,0.394182,0.15538
+79,reading,positive,8,1,True,0.142857,0.734694,0.107143,0.797194,0.176678,0.677858
+85,cracked,position,8,1,False,0.316688,0.100291,0.25,0.0625,0.25,0.0625
