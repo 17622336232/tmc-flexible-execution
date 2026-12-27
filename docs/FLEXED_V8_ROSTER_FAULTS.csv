@@ -1,0 +1,55 @@
+task,arm,fault,complete,active_s4,moved,accepted,asked,used,finished,error,reason,issued_measurements,until_stop,motion_s,photos,completed_cost,actual_requests
+61,off,intact,True,True,False,True,True,0,True,,,5,82.315856,32.371326,6,82.315856,0
+61,on,intact,True,True,True,True,True,1,True,,,5,78.416554,32.371326,6,78.416554,0
+61,off,unwritten,False,True,False,False,False,0,False,TimeoutError,No local image write,4,92.689116,16.535647,5,720.0,0
+61,on,unwritten,False,True,False,False,False,0,False,TimeoutError,No local image write,4,92.689061,16.535647,5,720.0,0
+61,off,timeout,False,True,False,False,False,0,False,TimeoutError,Controlled cutoff after submission,4,92.689037,16.535647,5,720.0,0
+61,on,timeout,False,True,True,False,False,0,False,TimeoutError,Controlled cutoff after submission,4,92.689068,20.143948,6,720.0,0
+61,off,missing,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939024,16.535647,5,720.0,0
+61,on,missing,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939005,20.143948,6,720.0,0
+61,off,reused-identity,False,True,False,False,False,0,False,RuntimeError,No archived response to a new replan,4,57.294317,16.535647,6,720.0,0
+61,on,reused-identity,False,True,True,False,False,0,False,RuntimeError,No archived response to a new replan,4,61.005623,23.855252,7,720.0,0
+61,off,wrong-picture,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.93905,16.535647,5,720.0,0
+61,on,wrong-picture,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939056,20.143948,6,720.0,0
+61,off,inconsistent,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939077,16.535647,5,720.0,0
+61,on,inconsistent,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939037,20.143948,6,720.0,0
+61,off,earlier-reused,False,False,False,False,False,0,False,RuntimeError,No archived response to a new replan,3,43.620071,12.427038,5,720.0,0
+61,on,earlier-reused,False,False,False,False,False,0,False,RuntimeError,No archived response to a new replan,3,43.620089,12.427038,5,720.0,0
+61,off,no-alternative-budget,False,False,False,False,False,0,False,RuntimeError,No permission for this exposure,0,1e-06,0.0,0,720.0,0
+61,on,no-alternative-budget,False,False,False,False,False,0,False,RuntimeError,No permission for this exposure,0,1e-06,0.0,0,720.0,0
+77,off,intact,True,True,False,True,True,0,True,,,5,82.31585,32.371326,6,82.31585,0
+77,on,intact,True,True,True,True,True,1,True,,,5,78.416635,32.371326,6,78.416635,0
+77,off,unwritten,False,True,False,False,False,0,False,TimeoutError,No local image write,4,92.689042,16.535647,5,720.0,0
+77,on,unwritten,False,True,False,False,False,0,False,TimeoutError,No local image write,4,92.689065,16.535647,5,720.0,0
+77,off,timeout,False,True,False,False,False,0,False,TimeoutError,Controlled cutoff after submission,4,92.688993,16.535647,5,720.0,0
+77,on,timeout,False,True,True,False,False,0,False,TimeoutError,Controlled cutoff after submission,4,92.688994,20.143948,6,720.0,0
+77,off,missing,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.93905,16.535647,5,720.0,0
+77,on,missing,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939015,20.143948,6,720.0,0
+77,off,reused-identity,False,True,False,False,False,0,False,RuntimeError,No archived response to a new replan,4,57.294477,16.535647,6,720.0,0
+77,on,reused-identity,False,True,True,False,False,0,False,RuntimeError,No archived response to a new replan,4,61.005645,23.855252,7,720.0,0
+77,off,wrong-picture,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939122,16.535647,5,720.0,0
+77,on,wrong-picture,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939154,20.143948,6,720.0,0
+77,off,inconsistent,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939404,16.535647,5,720.0,0
+77,on,inconsistent,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,56.939139,20.143948,6,720.0,0
+77,off,earlier-reused,False,False,False,False,False,0,False,RuntimeError,No archived response to a new replan,3,43.620191,12.427038,5,720.0,0
+77,on,earlier-reused,False,False,False,False,False,0,False,RuntimeError,No archived response to a new replan,3,43.620203,12.427038,5,720.0,0
+77,off,no-alternative-budget,False,False,False,False,False,0,False,RuntimeError,No permission for this exposure,0,1e-06,0.0,0,720.0,0
+77,on,no-alternative-budget,False,False,False,False,False,0,False,RuntimeError,No permission for this exposure,0,1e-06,0.0,0,720.0,0
+84,off,intact,True,True,False,True,True,0,True,,,5,86.631528,36.634995,6,86.631528,0
+84,on,intact,True,True,True,True,True,1,True,,,5,82.731008,36.634995,6,82.731008,0
+84,off,unwritten,False,True,False,False,False,0,False,TimeoutError,No local image write,4,97.003438,20.799316,5,720.0,0
+84,on,unwritten,False,True,False,False,False,0,False,TimeoutError,No local image write,4,97.003528,20.799316,5,720.0,0
+84,off,timeout,False,True,False,False,False,0,False,TimeoutError,Controlled cutoff after submission,4,97.003529,20.799316,5,720.0,0
+84,on,timeout,False,True,True,False,False,0,False,TimeoutError,Controlled cutoff after submission,4,97.003473,24.407616,6,720.0,0
+84,off,missing,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,61.253412,20.799316,5,720.0,0
+84,on,missing,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,61.253385,24.407616,6,720.0,0
+84,off,reused-identity,False,True,False,False,False,0,False,RuntimeError,No archived response to a new replan,4,61.608684,20.799316,6,720.0,0
+84,on,reused-identity,False,True,True,False,False,0,False,RuntimeError,No archived response to a new replan,4,65.319972,28.118921,7,720.0,0
+84,off,wrong-picture,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,61.253488,20.799316,5,720.0,0
+84,on,wrong-picture,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,61.253266,24.407616,6,720.0,0
+84,off,inconsistent,False,True,False,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,61.253121,20.799316,5,720.0,0
+84,on,inconsistent,False,True,True,False,False,0,False,RuntimeError,No further reply for a fresh retake,4,61.253108,24.407616,6,720.0,0
+84,off,earlier-reused,False,False,False,False,False,0,False,RuntimeError,No archived response to a new replan,3,47.933972,16.690707,5,720.0,0
+84,on,earlier-reused,False,False,False,False,False,0,False,RuntimeError,No archived response to a new replan,3,47.933924,16.690707,5,720.0,0
+84,off,no-alternative-budget,False,False,False,False,False,0,False,RuntimeError,No permission for this exposure,0,1e-06,0.0,0,720.0,0
+84,on,no-alternative-budget,False,False,False,False,False,0,False,RuntimeError,No permission for this exposure,0,1e-06,0.0,0,720.0,0

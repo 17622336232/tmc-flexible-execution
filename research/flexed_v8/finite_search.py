@@ -6,6 +6,114 @@ prior, completion credit, new action or identity release is created here.
 from collections import defaultdict
 from dataclasses import replace
 from statistics import mean
+from math import isfinite
+
+
+def unique_remaining(plan,book,question):
+    """A set of admissible *successful* responses for pricing only.
+
+    Keep the original failure and no-match worlds. The current photo has
+    not yet been interpreted, so there is no change to a plan or ledger.
+    """
+    from .dual_sensor import PairLedger,TwoViews,opposite
+    if (not isinstance(book,PairLedger) or not isinstance(book.schema,TwoViews) or
+        not plan.named or not plan.advance or plan.batch or plan.combine_follow or
+        plan.epoch!=book.epoch or book.conflict or book.violations or
+        len(question)!=1 or question[0] not in plan.order or
+        not all(k.startswith("S") for k in plan.order) or set(plan.order)!=set(book.sites)
+        or set(plan.follow)!={opposite(k) for k in book.sites}):
+        return None
+    spec=book.schema
+    names=set(spec.registry)
+    visible=set(plan.order)-set(question)
+    if (not spec.single_target or spec.target not in names or len(names)!=len(plan.order)
+            or len(names)!=len(spec.registry) or set(book.rows)!=visible or len(visible)<1
+            or spec.properties!=("extinguisher_present",)):
+        return None
+    observed=set()
+    images=set()
+    for k in visible:
+        row=book.rows[k]
+        value=spec.fields(row,book.sites)
+        if len(value)!=1 or value[0][0]!=k:
+            return None
+        token=row.get("evidence_image_id")
+        reading=value[0][1]
+        if (type(token) is not str or not token or token in images
+                or reading["possible"] is not False or reading["asset_id"] in observed):
+            return None
+        images.add(token)
+        observed.add(reading["asset_id"])
+    if observed!=names-{spec.target}:
+        return None
+    return plan.epoch,question,tuple(sorted(visible)),spec
+
+
+def same_success(history,plan,schema,group,facts,age,options,info):
+    """Hierarchical fallback within the *same* measurement interface.
+
+    At the unique remaining station no other identifier can be accepted.
+    Different service ranks still stress the decision separately. A
+    post-write fault is not a fast example. Missing terminal support and
+    ambiguous delivery restore the existing waiting policy.
+    """
+    from .conditional_choice import post_write,balance_layouts
+    from .experience import Sample,windows
+    if (not options.get("roster_tail") or not options.get("strict_search_history")
+            or not options.get("balance_layouts") or not options.get("require_write")
+            or info.get("field")!="identity_match" or info.get("age_from")!="local-write"
+            or info.get("censored") or info.get("rank")!=len(plan.order)
+            or options.get("current_samples") is not None
+            or not isfinite(age) or age<0 or not plan.named or
+            options.get("remaining_proof")!=(plan.epoch,group,tuple(sorted(facts)),schema)
+            or len(facts)+1!=len(plan.order) or any(v is not False for v in facts.values())
+            or group!=plan.next(facts,False)):
+        return {},{}
+    key=reader_id(schema)
+    minimum=options["min_rows"]
+    samples=[]
+    ranks=defaultdict(list)
+    unsent=0
+    for i,r in enumerate(history):
+        if r["field"]!="identity_match":
+            continue
+        rank=r.get("rank")
+        if (r["n"]!=1 or r.get("reader")!=key or type(rank) is not int
+                or not 1<=rank<=len(plan.order)):
+            return {},dict(roster="unaligned-service")
+        if r.get("write_s") is None and r["status"]=="timeout":
+            # This pending request has emitted a write certificate.
+            # The original outage record stays in all future requests.
+            unsent+=1
+            continue
+        t=post_write(r)
+        if (r["status"]!="complete" or t is None or not isfinite(t) or t<=0
+            or r["duration"]>options["service_bound"] or len(r["outcome"])!=1
+            or type(r["outcome"][0]) is not bool):
+            return {},dict(roster="uncertain-delivery")
+        if not r["outcome"][0]:
+            if rank==len(plan.order):
+                return {},dict(roster="inconsistent-last-identity")
+            continue
+        if t<=age:
+            continue
+        sample=Sample(str(i),r["block"],t,(True,))
+        samples.append(sample)
+        ranks[rank].append(sample)
+    units=len({s.block for s in samples})
+    exact=len({s.block for s in ranks[len(plan.order)]})
+    audit=dict(roster_blocks=units,roster_exact=exact,roster_unsent=unsent)
+    if units<minimum or exact==0:
+        return {},dict(audit,roster="insufficient-tail")
+    weighted=balance_layouts(samples)
+    support=windows(weighted,n=options["resamples"],minimum=minimum)
+    for rank,entries in ranks.items():
+        if entries:
+            member_keys={v.key for v in entries}
+            support["position-%02d"%rank]=[s for s in weighted if s.key in member_keys]
+    support["single-fast"]=[min(weighted,key=lambda s:s.duration)]
+    support["single-slow"]=[max(weighted,key=lambda s:s.duration)]
+    return support,dict(audit,roster="same-success")
 
 
 def reader_id(schema):

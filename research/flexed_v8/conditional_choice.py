@@ -1064,6 +1064,11 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
         return finish("fixed-priority")
     groups,diagnostic=support(plan,facts,group,field,costs.prior.get("two_views",()),age,options)
     result.update(diagnostic)
+    if not groups and plan.named and options.get("roster_tail"):
+        from .finite_search import same_success
+        groups,extra=same_success(costs.prior.get("two_views",()),plan,schema,group,facts,
+                                  age,options,diagnostic)
+        result.update(extra)
     if not groups:
         return finish("no-history-support")
     unshifted=groups

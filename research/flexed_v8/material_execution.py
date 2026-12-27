@@ -346,6 +346,10 @@ class MaterialWork(PairedWork):
         limit=start+loop.options["compute_ms"]*.001
         remote=frame.at if self.historical else None
         options=loop.options
+        if (options.get("roster_tail") and self.plan.named and not stored and remote is None
+                and getattr(signal,"written_at",None) is not None):
+            from .finite_search import unique_remaining
+            options=dict(options,remaining_proof=unique_remaining(self.plan,self.book,self.group))
         if options.get("local_series"):
             from .recent_pace import proposal
             options=proposal(self,signal,r.costs.prior.get("stage_series",()),options)
