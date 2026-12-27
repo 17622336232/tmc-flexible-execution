@@ -149,16 +149,20 @@ class EqualTask(TestCase):
             mission_costs(config(55),{"leg_span":50})
 
     def test_direct_work_and_persistent_sources_in_the_same_loop(self):
+        import gc
         from scripts.flexed_v8_receipt_control import calculate,prior,read
         from scripts.flexed_v8_material_protocol import WRITES
         if not WRITES.exists():
             self.skipTest("Requires frozen local research clocks")
         history=prior(51)
+        # Clear objects retained by earlier test fixtures before this timed
+        # integration case. Keep GC enabled and the real decision limit intact.
+        gc.collect()
         for bits,pair,field in (((False,True,False,False),(2.6,.85),"reordered"),
                                 ((True,False,True,False),(7.25,1.45),"stored_motion")):
             a=calculate(51,bits,pair,True,"both",history)
             b=calculate(51,bits,pair,True,"reference",history)
-            self.assertGreater(a[field],0)
+            self.assertGreater(a[field],0,{k:a[k] for k in ("case","mode","expired","cpu_ms")})
             self.assertEqual(a["calls"],b["calls"])
             self.assertEqual(a["issued"],a["predicted"])
             stopped=calculate(51,bits,(5.,5.),True,"both",history)

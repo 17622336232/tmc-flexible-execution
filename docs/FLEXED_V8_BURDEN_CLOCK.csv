@@ -1,0 +1,14 @@
+task,burden,role,seconds,write,extra_s
+83,one-response,S1,5.177422,1.206177,0.0
+83,one-response,S2,4.578104,1.251716,0.0
+83,one-response,S3,4.869287,1.22017,0.0
+83,one-response,S4,5.722122,1.362026,0.0
+83,one-response,S1-S2-S3-S4,7.214378,1.250979,0.0
+83,with-confirmation,S1,5.177422,1.206177,0.0
+83,with-confirmation,S2,4.578104,1.251716,0.0
+83,with-confirmation,S3,4.869287,1.22017,0.0
+83,with-confirmation,S4,5.722122,1.362026,0.0
+83,with-confirmation,S1-S2-S3-S4,7.214378,1.250979,7.000537
+86,clock-first,S1-S2-S3-S4,7.523334,1.187477,0.0
+86,clock-second,S1-S2-S3-S4,7.529512,1.275953,0.0
+86,clock-third,S1-S2-S3-S4,11.662148,1.452821,0.0

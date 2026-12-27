@@ -1,0 +1,9 @@
+era,field,shape,layouts,requests,accepted,timeout,priced,restored,confirmed,clarification,extra_seconds
+historical,blocked,current,5,5,3,0,5,2,0,0,0
+historical,box_count,current,25,44,43,0,44,1,0,0,0
+historical,box_count,stored,1,1,0,0,0,0,0,0,0
+historical,cracked,current,6,6,5,0,6,1,0,0,0
+historical,reading,current,9,14,14,0,14,0,0,0,0
+new,box_count,stored,1,1,0,0,0,0,1,1,7.000537
+new,cracked,current,1,1,0,1,0,0,0,0,0
+new,reading,current,1,3,3,0,0,0,0,0,0
