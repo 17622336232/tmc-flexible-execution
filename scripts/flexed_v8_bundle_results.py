@@ -40,7 +40,22 @@ def prefix_check(r,seen):
         if a in ("automatic","front","due","bundle","last","local"):
             raise ValueError("Omitted observation opportunities")
         return
-    if [q[0] for q in look]!=list(range(1,r["calls"]+1)):
+    expected=list(range(1,r["calls"]+1))
+    actual_slots=[q[0] for q in look]
+    # With an independent-view offer, an already issued whole row
+    # supersedes the optional singleton-pair check. Verify this from the
+    # recorded quote, full first dispatch and live outcome. No action or
+    # estimated CPU value is inserted for the skipped check.
+    if (2 not in actual_slots and r.get("width")==4 and r.get("first",{}).get("changed")
+            and r["first"]["why"]=="paired-bound" and r.get("observed")
+            and len(r["observed"][0])==4 and set(r["observed"][0])=={"S1","S2","S3","S4"}
+            and r["calls"]==1+len(r["observed"]) and r["reviewed"] and not r.get("packed")):
+        expected.remove(2)
+        head=(n,t,a,2,(),())
+        record=("whole-row-quote",tuple(r["observed"][0]))
+        if seen.setdefault(head,record)!=record:
+            raise ValueError("Different first dispatch without new information")
+    if actual_slots!=expected:
         raise ValueError("A decision slot disappeared")
     for j,stage,at,visible,options,choice in look:
         prefix=tuple(tuple(q) for q in r["observed"][:max(0,j-2)])

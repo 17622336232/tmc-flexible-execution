@@ -129,7 +129,7 @@ class FirstRead(Exception):
     pass
 
 
-def price(n,bank,clocks):
+def price(n,bank,clocks,*,flags=None,inspect=None):
     cfg,h,offer,c=sources(n,bank,clocks)
     seen={}
     from research.flexed_v8 import paired_choice
@@ -139,13 +139,16 @@ def price(n,bank,clocks):
         q=normal(*args,**kw)
         if q.get("why")=="calculation-limit":
             raise ValueError("Budget clipped before any observation")
+        if inspect:
+            inspect(q,args)
         seen.update(q)
         raise FirstRead
     def setup(stack,robot):
         stack.enter_context(patch.object(paired_choice,"first_batch",decide))
     try:
         # Execution stops before looking at the first simulated answer.
-        mission(cfg,h,offer,c,"0001","ordinary",flags=dict(verify_remaining=True),setup_control=setup)
+        mission(cfg,h,offer,c,"0001","ordinary",flags=dict(verify_remaining=True,**(flags or {})),
+                setup_control=setup)
     except FirstRead:
         pass
     if not seen:

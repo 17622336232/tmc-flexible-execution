@@ -1,0 +1,12 @@
+task,field,entry,status,initial,paired,admitted,arm,explanation,first_s,extra_s,additional,latest,stage
+3,box_count,1,timeout,3,True,False,,service-error,,,,,archive
+63,cracked,1,timeout,3,True,False,,service-error,,,,,archive
+3,box_count,1,timeout,3,True,False,,service-error,,,,,before-second
+63,cracked,1,timeout,3,True,False,,service-error,,,,,before-second
+75,blocked,1,unresolved,1,False,True,srdrone,downside-only,23.58722,81.736069,7,12,before-second
+75,blocked,2,unresolved,2,False,True,typefly,downside-only,20.357388,4.953618,1,6,before-second
+3,box_count,1,timeout,3,True,False,,service-error,,,,,before-new
+63,cracked,1,timeout,3,True,False,,service-error,,,,,before-new
+75,blocked,1,unresolved,1,False,True,srdrone,downside-only,23.58722,81.736069,7,12,before-new
+75,blocked,2,unresolved,2,False,True,typefly,downside-only,20.357388,4.953618,1,6,before-new
+82,blocked,1,unresolved,1,True,False,,paired-or-conflicting,,,,,before-new

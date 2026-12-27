@@ -293,6 +293,10 @@ def difference(x,y,legs,extra,loss):
     direct=sum(x["duration"])+extra-group
     stream=service_span(x,legs)-group
     delta=min(direct,stream)
+    if x.get("status")=="reference-bound":
+        # The intervention cannot claim that the broken comparator
+        # would really have succeeded, nor profit from its recovery.
+        delta=min(0.,delta)
     return conditional_credit(delta,loss),stream
 
 
@@ -346,28 +350,71 @@ def transport_window(history,field,plan,schema,legs,adjustments,opt):
     from collections import defaultdict
     sides=[defaultdict(list),defaultdict(list)]
     signs=[set(),set()]
+    witnessed=[]
+    clean=set()
     for row in history:
         if row["field"]!=field:
             continue
         for i,kind in enumerate(("each","together")):
-            for s in row[kind]:
+            for number,s in enumerate(row[kind]):
                 if not typed(s):
                     continue
                 if i==0 and s["status"]=="timeout":
                     sides[i][row["block"]].append(None)
                     continue
                 if not valid_shape(s,1 if i else 4,opt["service_bound"]):
-                    return [],{"reject":"incomplete-transport-support"}
+                    if i or not opt.get("reference_stress"):
+                        return [],{"reject":"incomplete-transport-support"}
+                    from .repaired_reference import bound
+                    limited=bound(row,number,schema,plan,opt["service_bound"])
+                    if limited is None:
+                        return [],{"reject":"incomplete-transport-support"}
+                    witnessed.append((row["block"],limited))
+                    continue
                 count=releases(plan,schema,s["values"])
                 if count not in adjustments:
                     return [],{"reject":"invalid-trigger-count"}
+                if i==0:
+                    clean.add(row["block"])
                 signs[i].add(bool(count))
                 sides[i][row["block"]].append(s)
     singles,groups=sides
     detail=dict(transfer_layouts=[len(singles),len(groups)],release_support=[sorted(x) for x in signs])
+    if witnessed:
+        # The same layout must have an independent *identical* complete
+        # measurement. A comparable release count somewhere else is weak.
+        if (len(clean)<opt["min_rows"] or
+                any(block not in clean or not all(tuple(v["values"])==r["values"]
+                     for v in singles[block] if v is not None)
+                    for block,r in witnessed)):
+            return [],dict(detail,reject="incomplete-transport-support")
     if (min(len(singles),len(groups))<opt["min_rows"] or
             not plan.collective and signs[0]!=signs[1]):
         return [],dict(detail,reject="unmatched-trigger-stratum")
+    clean_view=stress_prices(sides,plan,schema,legs,adjustments,opt,dict(detail))
+    if not witnessed or not clean_view[0]:
+        return clean_view
+    for block,row in witnessed:
+        singles[block].append(row)
+    combined=stress_prices(sides,plan,schema,legs,adjustments,opt,dict(detail))
+    if not combined[0]:
+        return combined
+    # Adding zeros can dilute *negative* within-layout means. Preserve the
+    # original adverse comparison as a separate veto, not just clip a row.
+    def avg(samples):
+        return sum(x.weight*x.outcome[0] for x in samples)/sum(x.weight for x in samples)
+    a,b=avg(clean_view[0]),avg(combined[0])
+    samples,details=clean_view if a<=b else combined
+    details.update(clean_stress_s=a,augmented_stress_s=b,recovered_references=len(witnessed),
+                   recovery_charge_s=sum(v["recovered_s"] for _,v in witnessed))
+    if "cross_count_stress_s" in details:
+        details["cross_count_stress_s"]=min(v["cross_count_stress_s"]
+                                             for _,v in (clean_view,combined))
+    return samples,details
+
+
+def stress_prices(sides,plan,schema,legs,adjustments,opt,detail):
+    singles,groups=sides
     # Integrate over actual, distinct clocks. Include undelivered references
     # at zero saving. A new timeout in a group would already have vetoed it.
     values=[]
