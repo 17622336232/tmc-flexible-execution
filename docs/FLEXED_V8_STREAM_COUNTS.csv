@@ -1,0 +1,13 @@
+scenario,role,reason,blocks,grouped_blocks,unpaired,mixed,incomplete_reference,unresolved_group,mismatched,pairs
+old,blocked,eligible,4,4,0,0,0,0,0,4
+old,reading,eligible,5,8,3,0,0,0,0,6
+old,box_count,incompatible-or-incomplete-group,9,22,12,0,1,2,0,11
+old,cracked,incompatible-or-incomplete-group,3,5,1,1,1,1,0,5
+new,blocked,eligible,4,4,0,0,0,0,0,4
+new,reading,eligible,5,8,3,0,0,0,0,6
+new,box_count,eligible,9,22,12,0,1,0,0,10
+new,cracked,insufficient-matched-layouts,3,5,1,1,1,0,0,5
+strict,blocked,insufficient-matched-layouts,3,4,1,0,0,0,0,3
+strict,reading,eligible,5,8,3,0,0,0,0,6
+strict,box_count,insufficient-matched-layouts,3,22,18,0,1,0,0,4
+strict,cracked,insufficient-matched-layouts,1,5,3,1,1,0,0,3

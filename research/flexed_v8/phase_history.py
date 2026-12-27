@@ -52,6 +52,11 @@ def calibrated(old,bank,schema,minimum,*,panel_only=False):
         result["role_legs"]=bank["legs"]
         result["role_minimum"]=minimum
     result["stage_series"]=bank["series"]
+    # This optional view only prices the very first contrast. In
+    # particular, later clocks retain the original complete history.
+    result.pop("first_streams",None)
+    if "first_streams" in bank:
+        result["first_streams"]=bank["first_streams"]
     result["observed_shapes"]=sorted(take)
     return result
 

@@ -16,6 +16,16 @@ def group_kind(plan,schema):
     return schema.name(plan.order[0])
 
 
+def comparison_series(plan,prior):
+    """A narrower stream comparator must not change later action forecasts."""
+    if "first_streams" in prior:
+        record=prior["first_streams"]
+        if record.get("order")!=tuple(plan.order):
+            return ()
+        return record["series"]
+    return prior.get("stage_series",())
+
+
 def checks(plan,schema,options,scope,frame,*,delayed=False):
     """A single named target can legally stop early. Never make four compulsory."""
     return (options.get("typed_camera") and scope.combine and plan.finish and not frame.pending
@@ -141,7 +151,7 @@ def separate(plan,frame,schema,costs,opt,scope):
             or not opt.get("require_write") or opt.get("disable_experience") or opt.get("disable_grouping")):
         return done("unchanged-primary-order")
     field=group_kind(plan,schema)
-    series=costs.prior.get("stage_series",())
+    series=comparison_series(plan,costs.prior)
     pairs,detail=historical_pairs(series,field,opt["min_rows"],uniform=True)
     result.update(detail)
     if not pairs:
@@ -528,7 +538,7 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     if not checks(plan,schema,opt,scope,frame,delayed=delayed) or not costs.shots:
         return finish("unchanged-primary-order")
     uniform=opt.get("program_calendar",False)
-    series=costs.prior.get("stage_series",())
+    series=comparison_series(plan,costs.prior)
     field=group_kind(plan,schema)
     rows,info=historical_pairs(series,field,opt["min_rows"],uniform=uniform)
     if uniform:
