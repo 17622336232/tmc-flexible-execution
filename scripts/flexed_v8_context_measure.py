@@ -102,9 +102,19 @@ def summary(rows):
 
 
 def save(prefix,name,rows):
+    """Write once; independent --read invocations verify the archived bytes."""
+    from tempfile import TemporaryDirectory
     def clean(v):
         return round(v,6) if isinstance(v,float) else v
-    save_table(Path(str(prefix)+"_"+name+".csv"),[{k:clean(v) for k,v in r.items()} for r in rows])
+    target=Path(str(prefix)+"_"+name+".csv")
+    data=[{k:clean(v) for k,v in r.items()} for r in rows]
+    if not target.exists():
+        return save_table(target,data)
+    with TemporaryDirectory() as root:
+        check=Path(root)/"table.csv"
+        save_table(check,data)
+        if check.read_bytes()!=target.read_bytes():
+            raise ValueError("Table changed. Preserve the original and use a new label: "+target.name)
 
 
 if __name__=="__main__":

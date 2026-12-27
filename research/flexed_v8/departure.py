@@ -40,6 +40,10 @@ class Gate:
         r=self.loop.robot
         ledger=r.ledger
         fee=self.proof
+        if "saved_camera" in fee:
+            from .second_visit import active_camera
+            if not active_camera(r,fee["saved_camera"]):
+                return False
         if (self.committed is not None or self.task.done() or not r.fresh() or r.active()!=self.at
                 or r.intent!=self.grant or self.facts!=ledger.facts or ledger.offer!=self.offer
                 or ledger.violations or ledger.conflict

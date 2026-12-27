@@ -169,3 +169,27 @@ class ObservedWork(MaterialWork):
         if not self.valid():
             return False
         return super().check(frame,step)
+
+    def reprice_released(self,early,task):
+        self.second_receipt=None
+        if (not self.saved or not self.loop.options.get("second_visit") or not self.plan
+                or not self.plan.batch or self.group!=self.plan.order):
+            return super().reprice_released(early,task)
+        from .second_visit import handoff
+        handoff(self,early,task)
+
+    def settle(self,early,destination):
+        if getattr(self,"second_receipt",None):
+            old,at,first,token=self.second_receipt
+            self.second_receipt=None
+            if self.saved:
+                source,item=self.saved
+                if (at==early==self.robot.active() and destination==first
+                        and self.valid() and source.token==token and source.site==old
+                        and self.book.permits(first) and self.robot.may_capture(first)
+                        and source.check(self.robot,item,for_read=True)):
+                    if early!=destination:
+                        self.loop.held=None
+                    return early
+                self.discard("changed-between-grant-and-consumption")
+        return super().settle(early,destination)

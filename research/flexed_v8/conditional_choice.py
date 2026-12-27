@@ -959,6 +959,16 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             or (stored and frame.at not in stored)):
         return finish("unbound-or-not-pending")
     field=role(plan,schema,group)
+    if stored and plan.batch and group==plan.order and not facts and remote is None:
+        # A generalised first visit must not accidentally enable a second
+        # local P that assumes the *original* pose is still occupied.
+        if options.get("second_visit"):
+            from .second_visit import opportunity,quote
+            sites=opportunity(plan,frame,facts,later,schema,options,allowed,stored)
+            result=quote(plan,frame,schema,costs,options,later,age,sites,limit)
+            return finish(result["why"])
+        if options.get("row_material"):
+            return finish("single-visit-only")
     worlds=tuple(plan.active_bits(facts))
     tours=tuple(plan.route(facts,w,later) for w in worlds)
     choices=candidates(plan,group,facts,tours,allowed,frame.at,later,stored,options)

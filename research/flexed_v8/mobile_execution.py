@@ -406,6 +406,15 @@ class Loop:
         self.policy_method="flexed" if method in ("without-merge","without-transit","without-detail-merge") else method
         self.options=dict(settings["policy"],single_pass_camera=bool(
             getattr(getattr(robot,"inspection",None),"survey_only",False)))
+        if self.options.get("second_visit") or self.options.get("row_material"):
+            scope=getattr(robot,"timing_scope",None)
+            # Neither an omitted route nor a delay grant permits arbitrary
+            # reordering. Bind this option to the actual, immutable scope.
+            independent=bool(scope and scope.defer and scope.parallel and
+                             getattr(scope,"independent_follow",False) is True)
+            self.options.update(independent_follow=independent)
+            if not independent:
+                self.options.update(row_material=False,second_visit=False)
         self.options["single_target"]=getattr(getattr(robot,"inspection",None),"single_target",False)
         if settings.get("explicit_choice"):
             if not getattr(robot.inspection,"survey_only",False):
