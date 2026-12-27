@@ -1,0 +1,17 @@
+period,opening,task,full_support,excluding_own,decision,width,unidentified,trigger_mismatch,accepted,cases
+other,74,81,4,4,paired-bound,4,0.0,0.0,True,1
+other,75,82,4,4,unidentified-receipt-risk,1,0.095238,0.028571,True,80
+other,76,83,4,4,paired-bound,4,0.0,0.0,True,1
+other,77,84,6,6,unchanged-primary-order,1,,,True,1
+other,78,85,2,1,insufficient-matched-layouts,1,0.333333,0.0,True,1
+other,79,86,6,5,preserve,1,0.0,0.0,True,1
+other,80,87,4,4,paired-bound,4,0.0,0.0,True,1
+old,81,81,4,4,paired-bound,4,0.0,0.0,True,1
+old,82,82,4,3,unidentified-receipt-risk,1,0.095238,0.028571,True,80
+old,83,83,4,3,paired-bound,4,0.0,0.0,True,1
+old,84,84,0,0,unchanged-primary-order,1,,,True,1
+old,85,85,2,1,insufficient-matched-layouts,1,0.333333,0.0,True,1
+old,86,86,6,5,paired-bound,4,0.0,0.0,True,1
+old,87,87,4,4,paired-bound,4,0.0,0.0,True,1
+fresh,95,83,4,4,paired-bound,4,0.0,0.0,True,1
+fresh,96,86,6,6,paired-bound,4,0.0,0.0,True,1

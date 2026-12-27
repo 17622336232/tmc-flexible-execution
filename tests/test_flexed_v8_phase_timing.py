@@ -123,10 +123,16 @@ class BlockBudget(TestCase):
 @skipUnless(BANK.is_file(),"Private receipts stay local")
 class WithArchivedClocks(TestCase):
     def test_fixed_new_protocol(self):
+        import gc
         for n,expect in zip(GROUPS,(4,1,4,1,1,1,4)):
             bits=(False,True,False,False)
-            step=cell(n,bits,"ordinary","outcome",prior(n,read(BANK)))
-            self.assertEqual(step["width"],expect)
+            history=prior(n,read(BANK))
+            # Keep the original timer in the controller. Dispose of earlier
+            # fixtures before starting each independent, timed mission.
+            gc.collect()
+            step=cell(n,bits,"ordinary","outcome",history)
+            self.assertEqual(step["width"],expect,
+                             (n,step["gate"],step["expired"],step["cpu_ms"]))
             if n in (74,80):
                 self.assertFalse(step["P"])
 

@@ -1,0 +1,16 @@
+layout,arm,issued,accepted_before_gap,survey_signature,observed_until_divergence_s,immediate_order,through_survey,full_batch,failures,first_error_call,error_in_survey_order
+58,srdrone,S1+S2+S3+S4 D2,2,0,0,False,False,True,0,0,False
+58,typefly,S1 S2 D2,2,2,8.222424,False,False,False,1,4,False
+58,flexed,,0,0,0,False,False,False,1,4,False
+63,srdrone,S1+S2+S3+S4 D2,2,0,0,False,False,True,0,0,False
+63,typefly,S1 S2 D2 S3,3,2,8.517204,False,False,False,1,5,False
+63,flexed,,0,0,0,False,False,False,0,0,False
+75,srdrone,S1,0,1,8.892908,False,False,False,0,0,False
+75,typefly,S1 S2 S2 S3 S4,1,2,10.230799,False,False,False,0,0,False
+75,flexed,S1 S2 S3 S4,4,4,23.384843,False,True,False,0,0,False
+82,srdrone,S1+S2+S3+S4,0,0,0,False,False,True,0,0,False
+82,typefly,S1,0,1,8.425848,False,False,False,1,3,False
+82,flexed,S1 S2 S3 S4,4,4,31.866854,False,True,False,0,0,False
+85,srdrone,S1+S2+S3+S4 D1,2,0,0,False,False,True,0,0,False
+85,typefly,S1 D1 S2 S3 S4,5,1,9.421562,True,False,False,0,0,False
+85,flexed,S1 S2 S3 S4 D1,5,4,33.714622,False,True,False,0,0,False
