@@ -29,6 +29,14 @@ class Panel:
     margin: float=.29
     synthetic: bool=True
     loss: float=0.
+    recourse: bool=False
+    ambiguity: bool=False
+
+    def forecasts(self):
+        if self.ambiguity:
+            from .release_count import one_more
+            return one_more(self.forecast)
+        return (self.forecast,)
 
     def __post_init__(self):
         if (not self.scope or self.mode not in ("experience","wait","prefetch","forward","serial",
@@ -46,7 +54,7 @@ class Panel:
                    self.scope.camera.collective)
 
 
-def pack(panel,variants,facts,here,held,until):
+def pack(panel,variants,facts,here,held,until,*,plan=None):
     """Ask earlier released details separately, in a mixed packet or on return.
 
     A common prefix cancels; the unaltered reference continues straight
@@ -64,29 +72,96 @@ def pack(panel,variants,facts,here,held,until):
     variants=tuple(x for x in variants if panel.allow_mix or x.kind!="combine")
     scores={a:[] for a in variants}
     observed=tuple(facts[k] for k in job.head)
-    pending=list(panel.forecast.tails(observed))
+    laws=[dict(m.tails(observed)) for m in panel.forecasts()]
+    # Choose one action rule for the next information set, before
+    # evaluating it on any of its possible terminal answers.
+    actions={}
+    for edit in variants:
+        actions[edit]=proceed(panel,plan,edit,facts,here,held,until) if panel.recourse else None
+        if perf_counter()>=until:
+            return keep,{"veto":"calculation-limit"}
     for profile in panel.history:
-        raw={v:0. for v in variants}
-        for future,p in pending:
+        raw={v:{} for v in variants}
+        for future in laws[0]:
             if perf_counter()>=until:
                 return keep,{"veto":"calculation-limit"}
             for item in variants:
                 r=Route(profile)
                 r.at,r.now,r.shot=here,0.,held
+                # The clock starts here. Coverage still includes the
+                # already received head. Do not charge for or issue it twice.
+                r.sequence.append(job.head)
+                r.calls+=1
                 try:
-                    cost=finish(job,r,facts,item,dict(zip(job.tail,future))).now
+                    cost=finish(job,r,facts,item,dict(zip(job.tail,future)),dispatch=actions[item]).now
                 except (KeyError,ValueError):
                     return keep,{"veto":"missing-or-changed-role"}
-                raw[item]+=cost*p
-        for v in variants:
-            gain=raw[keep]-raw[v]
-            scores[v].append(gain-max(0.,gain)*panel.loss)
+                raw[item][future]=cost
+        for law in laws:
+            for v in variants:
+                gain=sum(w*(raw[keep][tail]-raw[v][tail]) for tail,w in law.items())
+                scores[v].append(gain-max(0.,gain)*panel.loss)
     prices={a:min(v) for a,v in scores.items()}
     best=max(prices,key=prices.get)
-    return (best if prices[best]>panel.margin else keep),{k.label:v for k,v in prices.items()}
+    note={k.label:v for k,v in prices.items()}
+    if panel.recourse:
+        note["continuation"]={v.label:act.kind if act else "W" for v,act in actions.items()}
+    return (best if prices[best]>panel.margin else keep),note
 
 
-def stage_price(panel,plan,known,group,targets,age,here,until):
+def proceed(panel,plan,edit,facts,here,held,until):
+    """Predict the next program only on valid receipt of prerequisites.
+
+    A successful intermediate service can retire its own existing duties.
+    Its hypothetical field contents never enter a live ledger or forecast.
+    """
+    from .staged import apply
+    if not plan:
+        raise ValueError("No registered plan for the next decision")
+    p=apply(plan,edit,facts,here,held)
+    state=dict(facts)
+    if p.ahead:
+        state.update({k:"already-processed-in-projection" for k in p.ahead})
+    group=p.next(state,True)
+    if not set(p.tail)<=set(group):
+        raise ValueError("Changed the required tail")
+    origin=group[-1]
+    targets={"W":""}
+    if panel.job().early:
+        targets["P"]=opposite(p.tail[-1])
+    ready=[d for d in p.follow if d not in state and d not in group and state.get(opposite(d)) is True]
+    if ready:
+        targets["G"]=ready[0]
+    targets={k:x for k,x in targets.items() if not x or all((origin,x) in h.stops for h in panel.history)}
+    mode,_=decide(panel,p,state,group,targets,0.,origin,until)
+    return Edit(mode,target=targets[mode]) if mode!="W" else None
+
+
+def decide(panel,plan,known,group,targets,age,here,until):
+    evaluate=stage_price
+    if panel.mode=="generic":
+        from .stage_enum import enumerate_actions
+        evaluate=enumerate_actions
+    bank=panel.forecasts()
+    all_scores=[]
+    # The posterior changes the weights, not the movement or the clock.
+    # This cache is scoped to ONE call. No stale pose or output survives.
+    costs={}
+    for forecast in bank:
+        scores,detail=evaluate(replace(panel,forecast=forecast),plan,known,group,targets,age,here,until,
+                               costs=costs)
+        if not scores:
+            return "W",detail
+        if not all_scores:
+            info=detail
+        all_scores.append(detail["mean"] if panel.mode=="sensitive" else scores)
+    lower={k:min(row[k] for row in all_scores) for k in targets}
+    best=max(lower,key=lower.get)
+    info.update(windows=len(bank),decision_gain=lower)
+    return (best if lower[best]>panel.margin else "W"),info
+
+
+def stage_price(panel,plan,known,group,targets,age,here,until,*,costs=None):
     """Condition duration on surviving the upload and the observed wait.
 
     The returned optional detail, if wrong, is bypassed from the actual
@@ -108,7 +183,9 @@ def stage_price(panel,plan,known,group,targets,age,here,until):
     if not clock_rows:
         return {},{}
     scores={k:[] for k in targets}
-    for profile,left in clock_rows:
+    if costs is None:
+        costs={}
+    for index,(profile,left) in enumerate(clock_rows):
         expected={k:0. for k in targets}
         for tail,p in possibilities:
             if perf_counter()>=until:
@@ -117,6 +194,10 @@ def stage_price(panel,plan,known,group,targets,age,here,until):
             served=set(known)|set(group)
             due=[k for k in plan.follow if k not in served and state.get(opposite(k)) is True]
             for mode,site in targets.items():
+                key=index,tail,mode
+                if key in costs:
+                    expected[mode]+=p*costs[key]
+                    continue
                 route=Route(profile)
                 route.at,route.now,route.shot=here,0.,True
                 moved=route.in_flight(Service(left,0.),site)
@@ -124,6 +205,7 @@ def stage_price(panel,plan,known,group,targets,age,here,until):
                     answer=return_path(route,here,list(due),plan.width,site if moved else "")
                 except (KeyError,ValueError):
                     return {},{}
+                costs[key]=answer.now
                 expected[mode]+=p*answer.now
         for k in scores:
             gain=expected["W"]-expected[k]
@@ -187,18 +269,8 @@ def pending(work,known,frame,signal,stored,start,now):
             targets["G"]=due[0]
         targets={m:k for m,k in targets.items() if not k or r.single_leg(k)}
         if panel.mode in ("experience","generic","sensitive"):
-            evaluate=stage_price
-            if panel.mode=="generic":
-                from .stage_enum import enumerate_actions
-                evaluate=enumerate_actions
-            scores,info=evaluate(panel,plan,known,group,targets,age,live.at,until)
+            mode,info=decide(panel,plan,known,group,targets,age,live.at,until)
             quote["history"]=info
-            if panel.mode=="sensitive":
-                scores=info.get("mean",{})
-            if scores:
-                best=max(scores,key=scores.get)
-                if scores[best]>panel.margin:
-                    mode=best
         elif panel.mode=="prefetch":
             mode="P" if "P" in targets else "G" if "G" in targets else "W"
         elif panel.mode=="forward":

@@ -1,0 +1,44 @@
+scene,fault,packet,complete,reason,calls,physical,elapsed,capped,clarification,handback,ordinary,at,resolved,unresolved,withdrawn,served,conflict,violations,shots
+equipment,omit,2,True,,5,43.173977,67.090447,67.090447,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S4 / S5 S6 / D6 D2,False,False,9
+equipment,omit,3,True,,5,43.173977,67.089549,67.089549,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S6 / D6 D2,False,False,9
+equipment,omit-unresolved,2,False,unavailable-ordinary-reply,3,23.066221,38.338163,720.0,1,1,1,S4,S1 S2 S3,4,0,S1 S2 S3 S4 / S4,False,False,7
+equipment,omit-unresolved,3,False,unavailable-ordinary-reply,4,28.544929,46.895959,720.0,1,1,1,S6,S1 S2 S3 S4 S5,2,0,S1 S2 S3 S4 / S5 S6 / S6,False,False,9
+equipment,duplicate,2,False,ValueError Clarification changed the outstanding request,2,19.320204,29.772486,720.0,1,0,0,S5,S2 S3 S4,4,0,S1 S2 S3 S4,False,False,6
+equipment,duplicate,3,False,ValueError Clarification changed the outstanding request,3,25.935626,39.485654,720.0,1,0,0,D6,S1 S2 S3 S4 S6,3,0,S1 S2 S3 S4 / S5 S6,False,False,8
+equipment,wrong-id,2,False,ValueError Clarification changed the outstanding request,2,19.320204,29.772489,720.0,1,0,0,S5,S2 S3,5,0,S1 S2 S3 S4,False,False,6
+equipment,wrong-id,3,False,ValueError Clarification changed the outstanding request,3,25.935626,39.486087,720.0,1,0,0,D6,S1 S2 S3 S4,3,0,S1 S2 S3 S4 / S5 S6,False,False,8
+equipment,revoked,2,False,ValueError Changed user or camera authority,2,23.066221,33.838249,720.0,0,1,0,S4,,6,1,S1 S2 S3 S4,False,False,7
+equipment,revoked,3,False,ValueError Changed user or camera authority,3,28.544929,42.395907,720.0,0,1,0,S6,S1 S2 S3 S4,3,1,S1 S2 S3 S4 / S5 S6,False,False,9
+equipment,empty,2,True,,5,43.173977,69.089576,69.089576,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 S2 S3 S4 / S5 S6 / D6 D2,False,False,9
+equipment,empty,3,True,,5,43.173977,68.18958,68.18958,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 S6 / D6 D2,False,False,9
+equipment,tight-sends,2,False,unavailable-ordinary-reply,1,4.410513,11.165198,720.0,0,1,1,S1,,6,0,,False,False,2
+equipment,tight-travel,2,False,unavailable-ordinary-reply,1,4.410513,11.165173,720.0,0,1,1,S1,,6,0,,False,False,2
+campus,omit,2,True,,5,44.084242,67.122107,67.122107,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S4 / S5 S6 / D6 D2,False,False,9
+campus,omit,3,True,,5,44.084242,67.121796,67.121796,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S6 / D6 D2,False,False,9
+campus,omit-unresolved,2,False,unavailable-ordinary-reply,3,22.860924,38.02234,720.0,1,1,1,S4,S1 S2 S3,4,0,S1 S2 S3 S4 / S4,False,False,7
+campus,omit-unresolved,3,False,unavailable-ordinary-reply,4,30.205511,47.702909,720.0,1,1,1,S6,S1 S2 S3 S4 S5,2,0,S1 S2 S3 S4 / S5 S6 / S6,False,False,9
+campus,duplicate,2,False,ValueError Clarification changed the outstanding request,2,18.751462,29.04554,720.0,1,0,0,S5,S2 S3 S4,4,0,S1 S2 S3 S4,False,False,6
+campus,duplicate,3,False,ValueError Clarification changed the outstanding request,3,26.496049,39.126072,720.0,1,0,0,D6,S1 S2 S3 S4 S6,3,0,S1 S2 S3 S4 / S5 S6,False,False,8
+campus,wrong-id,2,False,ValueError Clarification changed the outstanding request,2,18.751462,29.045492,720.0,1,0,0,S5,S2 S3,5,0,S1 S2 S3 S4,False,False,6
+campus,wrong-id,3,False,ValueError Clarification changed the outstanding request,3,26.496049,39.126067,720.0,1,0,0,D6,S1 S2 S3 S4,3,0,S1 S2 S3 S4 / S5 S6,False,False,8
+campus,revoked,2,False,ValueError Changed user or camera authority,2,22.860924,33.522122,720.0,0,1,0,S4,,6,1,S1 S2 S3 S4,False,False,7
+campus,revoked,3,False,ValueError Changed user or camera authority,3,30.205511,43.2027,720.0,0,1,0,S6,S1 S2 S3 S4,3,1,S1 S2 S3 S4 / S5 S6,False,False,9
+campus,empty,2,True,,5,44.084242,69.121356,69.121356,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 S2 S3 S4 / S5 S6 / D6 D2,False,False,9
+campus,empty,3,True,,5,44.084242,68.221354,68.221354,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 S6 / D6 D2,False,False,9
+campus,tight-sends,2,False,unavailable-ordinary-reply,1,2.313615,9.113939,720.0,0,1,1,S1,,6,0,,False,False,2
+campus,tight-travel,2,False,unavailable-ordinary-reply,1,2.313615,9.113918,720.0,0,1,1,S1,,6,0,,False,False,2
+warehouse,omit,2,True,,5,43.361912,67.192445,67.192445,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S4 / S5 S6 / D6 D2,False,False,9
+warehouse,omit,3,True,,5,43.361912,67.19251,67.19251,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S6 / D6 D2,False,False,9
+warehouse,omit-unresolved,2,False,unavailable-ordinary-reply,3,22.895131,38.229334,720.0,1,1,1,S4,S1 S2 S3,4,0,S1 S2 S3 S4 / S4,False,False,7
+warehouse,omit-unresolved,3,False,unavailable-ordinary-reply,4,28.782475,47.034761,720.0,1,1,1,S6,S1 S2 S3 S4 S5,2,0,S1 S2 S3 S4 / S5 S6 / S6,False,False,9
+warehouse,duplicate,2,False,ValueError Clarification changed the outstanding request,2,19.186515,29.698649,720.0,1,0,0,S5,S2 S3 S4,4,0,S1 S2 S3 S4,False,False,6
+warehouse,duplicate,3,False,ValueError Clarification changed the outstanding request,3,25.902164,39.332716,720.0,1,0,0,D6,S1 S2 S3 S4 S6,3,0,S1 S2 S3 S4 / S5 S6,False,False,8
+warehouse,wrong-id,2,False,ValueError Clarification changed the outstanding request,2,19.186515,29.698533,720.0,1,0,0,S5,S2 S3,5,0,S1 S2 S3 S4,False,False,6
+warehouse,wrong-id,3,False,ValueError Clarification changed the outstanding request,3,25.902164,39.332878,720.0,1,0,0,D6,S1 S2 S3 S4,3,0,S1 S2 S3 S4 / S5 S6,False,False,8
+warehouse,revoked,2,False,ValueError Changed user or camera authority,2,22.895131,33.728931,720.0,0,1,0,S4,,6,1,S1 S2 S3 S4,False,False,7
+warehouse,revoked,3,False,ValueError Changed user or camera authority,3,28.782475,42.535273,720.0,0,1,0,S6,S1 S2 S3 S4,3,1,S1 S2 S3 S4 / S5 S6,False,False,9
+warehouse,empty,2,True,,5,43.361912,69.193085,69.193085,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 S2 S3 S4 / S5 S6 / D6 D2,False,False,9
+warehouse,empty,3,True,,5,43.361912,68.293627,68.293627,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 S6 / D6 D2,False,False,9
+warehouse,tight-sends,2,False,unavailable-ordinary-reply,1,4.352049,11.106278,720.0,0,1,1,S1,,6,0,,False,False,2
+warehouse,tight-travel,2,False,unavailable-ordinary-reply,1,4.352049,11.106355,720.0,0,1,1,S1,,6,0,,False,False,2
+warehouse,ties,2,True,,5,50.081311,76.355805,76.355805,0,0,0,H,D1 D2 D3 D4 D5 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / D6 D5 D4 D3 / D2 D1,False,False,13

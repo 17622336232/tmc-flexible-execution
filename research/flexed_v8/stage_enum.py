@@ -46,12 +46,14 @@ def elapsed(clock,pose,ready,remaining,first,width):
     return t
 
 
-def enumerate_actions(panel,plan,known,group,targets,age,here,until):
+def enumerate_actions(panel,plan,known,group,targets,age,here,until,*,costs=None):
     if not panel.history or set(plan.head)-set(known) or plan.collective:
         return {},{}
     seen=tuple(known[x] for x in plan.head)
     scores=[]
-    for clock in panel.history:
+    if costs is None:
+        costs={}
+    for index_clock,clock in enumerate(panel.history):
         times=dict.fromkeys(targets,0.)
         try:
             request=clock.readable(group)
@@ -68,7 +70,10 @@ def enumerate_actions(panel,plan,known,group,targets,age,here,until):
                 bits=dict(zip(plan.order,seen+values))
                 due=[d for d in plan.follow if d not in known and d not in group and bits["S"+d[1:]]]
                 for name,first in targets.items():
-                    times[name]+=weight*elapsed(clock,here,due,left,first,plan.width)
+                    key=index_clock,values,name
+                    if key not in costs:
+                        costs[key]=elapsed(clock,here,due,left,first,plan.width)
+                    times[name]+=weight*costs[key]
         except (KeyError,ValueError):
             return {},{}
         scores.append({key:min(times["W"]-t,(1.-panel.loss)*(times["W"]-t)) for key,t in times.items()})

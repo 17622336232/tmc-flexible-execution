@@ -171,7 +171,7 @@ def programs(job,visible,clock):
     return tuple(choices(job,visible,prefix.at,clock.stops))
 
 
-def finish(job,route,visible,edit,remainder,*,detail_width=None,restore=False):
+def finish(job,route,visible,edit,remainder,*,detail_width=None,restore=False,dispatch=None):
     """Evaluate an already chosen program. No action may branch before its receipt."""
     if (set(visible)!=set(job.head) or not set(edit.early)<=set(job.due(visible))
             or edit not in choices(job,visible,route.at,route.clock.stops)):
@@ -190,13 +190,21 @@ def finish(job,route,visible,edit,remainder,*,detail_width=None,restore=False):
                else edit.early+batch)
     if len(batch)>job.capacity:
         raise ValueError("Capacity exceeded")
-    moved=route.read(batch,edit.target)
+    target=edit.target
+    if dispatch:
+        if (edit.target or dispatch.early or not dispatch.target or dispatch.target in edit.early
+                or dispatch.kind not in ("P","G")
+                or dispatch.kind=="G" and dispatch.target not in job.due(visible)
+                or dispatch.kind=="P" and (not job.early or dispatch.target!=opposite(job.tail[-1]))):
+            raise ValueError("Unknown continuation")
+        target=dispatch.target
+    moved=route.read(batch,target)
     # Only here does the second answer become observable.
     if set(remainder)!=set(job.order if job.collective else job.tail):
         raise ValueError("Incomplete second receipt")
     known=dict(visible,**remainder)
     due=[d for d in job.due(known) if d not in edit.early]
-    return return_path(route,job.tail[-1],due,width,edit.target if moved else "",restore,
+    return return_path(route,job.tail[-1],due,width,target if moved else "",restore,
                        set(job.order)|set(job.due(known)))
 
 

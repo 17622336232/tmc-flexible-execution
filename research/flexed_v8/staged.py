@@ -73,7 +73,7 @@ class Staged(ObservedPlan):
 def commission(robot,plan,reply,authority):
     """Do not enlarge a plan's scope, discard a preference or infer a delegation."""
     if (not plan or not authority or not robot.timing_scope or
-            authority.synthetic and not getattr(robot.flight,"controlled_camera",False) or
+            not getattr(robot.flight,"controlled_camera",False) or not authority.synthetic or
             robot.timing_scope!=robot.original_measurement_scope or robot.ledger.rows
             or not robot.timing_scope.independent_follow or not robot.timing_scope.combine
             or not robot.timing_scope.parallel or not robot.timing_scope.defer
@@ -136,7 +136,7 @@ def after_first(work,task):
     if bool(work.loop.held) and work.loop.held[0]["key"]!=frame.at:
         raise ValueError("Lost physical source")
     from .stage_pricing import pack
-    edit,summary=pack(r.staged,variants,state,frame.at,bool(work.loop.held),until)
+    edit,summary=pack(r.staged,variants,state,frame.at,bool(work.loop.held),until,plan=p)
     reason="preserve"
     proof={}
     if edit.kind!="W":

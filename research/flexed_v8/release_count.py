@@ -63,6 +63,29 @@ class Forecast:
         yield from visit(tuple(observed),len(self.coordinates)-len(observed),1.)
 
 
+def one_more(model):
+    """Stress the observed *distribution*, without granting a hidden layout.
+
+    Only counts are identifiable in this exchangeable model. Each additional
+    count has the weight of one scene. The smoothed prior and training data
+    remain immutable. Every forecast retains support for unseen counts.
+    """
+    from dataclasses import replace
+    if model.method!="total":
+        return (model,)
+    n=len(model.coordinates)
+    results=[model]
+    for count in range(n+1):
+        counts=model.counts+(count,)
+        p=sum(counts)/(n*len(counts))
+        if p in (0.,1.):
+            p=(sum(counts)+.5)/(n*len(counts)+1.)
+        totals=tuple((counts.count(k)+comb(n,k)*p**k*(1.-p)**(n-k))/(len(counts)+1.)
+                     for k in range(n+1))
+        results.append(replace(model,counts=counts,marginal=p,totals=totals))
+    return tuple(results)
+
+
 def estimate(rows,method):
     n=len(rows[0])
     validate(n,rows)

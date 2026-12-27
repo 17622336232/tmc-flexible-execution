@@ -1,0 +1,19 @@
+scene,fault,packet,complete,reason,halted,stale,calls,physical,elapsed,capped,clarification,handback,ordinary,at,resolved,unresolved,withdrawn,served,conflict,violations,shots
+equipment,duplicate,2,True,,0,0,5,43.173977,67.090344,67.090344,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 / S5 S6 / D6 D2,False,False,9
+equipment,duplicate,3,True,,0,0,5,43.173977,67.090232,67.090232,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 / D6 D2,False,False,9
+equipment,wrong-id,2,True,,0,0,5,43.173977,68.190362,68.190362,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 S4 / S5 S6 / D6 D2,False,False,9
+equipment,wrong-id,3,True,,0,0,5,43.173977,68.190243,68.190243,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 S6 / D6 D2,False,False,9
+equipment,revoked,2,False,RuntimeError Saved observation no longer at reached pose,0,0,2,19.320204,29.772761,720.0,0,1,0,S5,,6,1,S1 S2 S3 S4,False,False,6
+equipment,revoked,3,False,RuntimeError Saved observation no longer at reached pose,0,0,3,25.935626,39.486366,720.0,0,1,0,D6,S1 S2 S3 S4,3,1,S1 S2 S3 S4 / S5 S6,False,False,8
+campus,duplicate,2,True,,0,0,5,44.084242,67.122104,67.122104,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 / S5 S6 / D6 D2,False,False,9
+campus,duplicate,3,True,,0,0,5,44.084242,67.122264,67.122264,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 / D6 D2,False,False,9
+campus,wrong-id,2,True,,0,0,5,44.084242,68.222311,68.222311,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 S4 / S5 S6 / D6 D2,False,False,9
+campus,wrong-id,3,True,,0,0,5,44.084242,68.222234,68.222234,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 S6 / D6 D2,False,False,9
+campus,revoked,2,False,RuntimeError Saved observation no longer at reached pose,0,0,2,18.751462,29.045766,720.0,0,1,0,S5,,6,1,S1 S2 S3 S4,False,False,6
+campus,revoked,3,False,RuntimeError Saved observation no longer at reached pose,0,0,3,26.496049,39.126157,720.0,0,1,0,D6,S1 S2 S3 S4,3,1,S1 S2 S3 S4 / S5 S6,False,False,8
+warehouse,duplicate,2,True,,0,0,5,43.361912,67.192552,67.192552,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 / S5 S6 / D6 D2,False,False,9
+warehouse,duplicate,3,True,,0,0,5,43.361912,67.192735,67.192735,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 / D6 D2,False,False,9
+warehouse,wrong-id,2,True,,0,0,5,43.361912,68.293061,68.293061,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S1 S4 / S5 S6 / D6 D2,False,False,9
+warehouse,wrong-id,3,True,,0,0,5,43.361912,68.293048,68.293048,1,0,0,H,D2 D6 S1 S2 S3 S4 S5 S6,0,0,S1 S2 S3 S4 / S5 S6 / S5 S6 / D6 D2,False,False,9
+warehouse,revoked,2,False,RuntimeError Saved observation no longer at reached pose,0,0,2,19.186515,29.69892,720.0,0,1,0,S5,,6,1,S1 S2 S3 S4,False,False,6
+warehouse,revoked,3,False,RuntimeError Saved observation no longer at reached pose,0,0,3,25.902164,39.333307,720.0,0,1,0,D6,S1 S2 S3 S4,3,1,S1 S2 S3 S4 / S5 S6,False,False,8

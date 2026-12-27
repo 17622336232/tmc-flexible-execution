@@ -31,6 +31,10 @@ detail_if（只有裂纹触发近拍时写 cracked）和 finish（要求的终�
 submit 也可这样简写。保留未完成的项目，历史照片可接续使用。"""
 
 
+class InactiveScope(RuntimeError):
+    """A previously authorized episode lost its user or camera binding."""
+
+
 class RowRobot:
     """Public capability adapter shared by all arms. No hidden assets available."""
     def __init__(self,flight,history,settings,root):
@@ -124,8 +128,21 @@ class RowRobot:
         return self.flight.active
 
     def fresh(self):
-        return (self.epoch and self.epoch==self.flight.platform.evidence_scene_epoch()
+        return (self.current_task() and self.epoch and self.epoch==self.flight.platform.evidence_scene_epoch()
                 and self.flight.motion<self.motion_limit and monotonic()<self._end)
+
+    def current_task(self):
+        before=self.original_measurement_scope
+        scope=self.timing_scope
+        return before is None or bool(scope and before.instruction_hash==scope.instruction_hash
+                                      and before.camera==scope.camera==self.inspection==self.ledger.schema)
+
+    def require_scope(self):
+        # A fallback is allowed after an ordinary bad answer. A revoked
+        # mission must not even fall back to a camera or movement command.
+        if not self.current_task() or (self.original_measurement_scope and
+                                       self.timing_scope!=self.original_measurement_scope):
+            raise InactiveScope("Inactive task or changed camera authority")
 
     def resolve(self,g):
         from .mobile import resolve_station
@@ -146,6 +163,7 @@ class RowRobot:
         return True
 
     def move(self,goal,*,single=False):
+        self.require_scope()
         k=self.resolve(goal)
         if not k:
             raise ValueError("Only registered service poses are available. Use the site name as goal.")
@@ -173,6 +191,7 @@ class RowRobot:
         raise ValueError("Use move with a service pose. Close-ups require a positive receipt.")
 
     def observe(self):
+        self.require_scope()
         if not self.fresh() or (self.active().startswith("D") and not self.may_capture(self.active())):
             raise RuntimeError("No permission for this exposure")
         name=self.flight.photograph()
@@ -191,6 +210,7 @@ class RowRobot:
         """Bind actual returned records to the exact photos shown. Never alter GPT output."""
         request=model.request
         def witnessed(instructions,data,images=(),*args,**kwargs):
+            self.require_scope()
             if self.owed_rechecks:
                 # During explicit remeasurement there is no valid basis
                 # for a downstream claim or an unrelated controller turn.
@@ -835,6 +855,7 @@ class Loop:
     def observe(self):
         # A previous photograph is being read from storage. Keep the
         # current observation for the next ordinary turn at this same pose.
+        self.robot.require_scope()
         if getattr(getattr(self,"linked",None),"historical",None):
             return self.linked.current()
         self.represent=None
@@ -1671,6 +1692,21 @@ class Loop:
 
 
 def run(robot,task,root,event,timeout,*,model,trace,method,settings,started):
+    try:
+        return run_bound(robot,task,root,event,timeout,model=model,trace=trace,method=method,
+                         settings=settings,started=started)
+    except InactiveScope:
+        from experiments.task_attack.runtime import write_json
+        report=dict(outcome="incomplete",records=[],summary="Task or camera authority changed")
+        robot.log("authority-ended",call=model.calls)
+        write_json(Path(root)/"report.json",report)
+        if trace:
+            trace.event("report_written",model.calls,outcome="incomplete")
+        return report,dict(calls=model.calls,model_wall_seconds=model.wall_seconds,
+                           end_reason="authority-ended",episode_wall_seconds=monotonic()-started)
+
+
+def run_bound(robot,task,root,event,timeout,*,model,trace,method,settings,started):
     robot.bind(model)
     if settings["policy"].get("verify_observation_claims") or settings["policy"].get("observation_reduction"):
         from .filter_proof import verify
