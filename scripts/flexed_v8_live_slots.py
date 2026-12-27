@@ -54,7 +54,7 @@ def override(target):
 
 
 def mission(cfg,h,offer,clocks,mask,phase,*,flags=None,impose=False,intervene=None,
-            calendar_class=Camera,fixed_ms=None,setup_control=None):
+            calendar_class=Camera,fixed_ms=None,setup_control=None,route_calendar=None,inspect=None):
     settings=controls(cfg)
     options=settings["policy"]
     options.update(verify_observation_claims=True,observation_reduction=True)
@@ -62,7 +62,7 @@ def mission(cfg,h,offer,clocks,mask,phase,*,flags=None,impose=False,intervene=No
     if intervene is not None and not impose:
         raise ValueError("A controlled site needs the controlled initial width")
     bits=tuple(c=="1" for c in mask)
-    cal=Calendar(clocks,cfg["transfer"]["scene"])
+    cal=route_calendar if route_calendar is not None else Calendar(clocks,cfg["transfer"]["scene"])
     class Issued(calendar_class):
         def request(self,prompt,data,images):
             if not self.calls and not self.dispatch_signal:
@@ -89,6 +89,8 @@ def mission(cfg,h,offer,clocks,mask,phase,*,flags=None,impose=False,intervene=No
         if not needed<=set(delivery) or any(e["event"]=="pair-handback" for e in log):
             raise ValueError("An extra controller turn would be needed")
         record=observed(log,cam)
+        if inspect is not None:
+            inspect(body,cam,report,log,record)
         moves=[r for r in log if r["event"]=="advance" and r["step"]==2]
         primary=next((v for v in log if v.get("stage")=="grouping"),{})
         details=[r for r in log if r.get("stage")=="pending"]

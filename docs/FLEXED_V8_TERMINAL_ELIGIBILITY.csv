@@ -1,0 +1,6 @@
+study,field,role,blocks,complete,missing,unpriced,invalid,conflict,unique,eligible
+previous,asset_id,detail,4,4,0,0,0,0,True,True
+previous,blocked,series,1,1,0,0,0,0,True,False
+previous,box_count,series,4,4,0,0,0,0,True,True
+fixed,cracked,series,4,3,1,0,0,0,True,False
+fixed,blocked,series,4,2,2,0,0,0,True,False

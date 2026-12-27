@@ -58,6 +58,43 @@ def estimate(rows, incumbent, leg, opt, *, parallel=True):
     return selected
 
 
+def window(robot,plan,scope,due,options):
+    """Can a separate service *possibly* use this particular wait?
+
+    Changing an estimate cannot prevent any permitted movement.  The
+    historical map rejection frequency is not an admission proof. A
+    mutable map, a non-specific error or a potential intermediate leg
+    leaves the best-case separate service intact.
+    """
+    if not plan.advance or not scope.parallel or options.get("disable_advance"):
+        return False,"no-concurrent-grant"
+    if not options.get("check_pair_window"):
+        return True,"permitted"
+    if options.get("disable_forward"):
+        return False,"no-new-leg"
+    if options.get("required_transit"):
+        return True,"preserve-intermediate"
+    if (len(due)!=2 or due[0]==due[1] or robot.active()!=due[0]
+            or not robot.fresh() or not all(robot.may_capture(k) for k in due)):
+        return True,"unknown-state"
+    # Only a replay platform can currently attest this condition. A
+    # live map could accept the very same goal after the next image.
+    platform=robot.flight.platform
+    if getattr(platform,"fixed_until_movement",False) is not True:
+        return True,"mutable-map"
+    try:
+        platform.check_goal(robot.flight.goals[due[1]])
+    except ValueError as error:
+        from .arrival import unobserved
+        if (unobserved(error) and robot.fresh() and robot.active()==due[0]
+                and getattr(platform,"fixed_until_movement",False) is True):
+            return False,"stationary-denial"
+        return True,"other-rejection"
+    except (KeyError,RuntimeError,TypeError):
+        return True,"unknown-state"
+    return True,"direct"
+
+
 def offer(work):
     """Called before release. No retained images are discarded or counted twice."""
     loop,book,r,p=work.loop,work.book,work.robot,work.plan
@@ -100,10 +137,11 @@ def offer(work):
     signature=shape(schema,schema.name(due[0]))
     rows=[v for v in r.costs.prior.get("detail_pairs",()) if v["shape"]==signature]
     cal=Calendar(p,schema,frame,r.costs,opt,0.)
-    parallel=p.advance and scope.parallel and not opt.get("disable_advance")
+    parallel,reason=window(r,p,scope,due,opt)
     leg=cal.move(*due)+cal.shot if parallel else 0.
     quote=estimate(rows,preferred,leg,opt,parallel=parallel)
-    quote.update(preferred=preferred,sites=due,estimator="released-pair")
+    quote.update(preferred=preferred,sites=due,estimator="released-pair",
+                 overlap_possible=parallel,overlap_reason=reason)
     alt=replace(p,combine_follow=not p.combine_follow)
     if quote["selected"]!=preferred:
         for key,plan in (("reference",p),("proof",alt)):
@@ -117,6 +155,8 @@ def offer(work):
             if not proof["ok"]:
                 quote.update(selected=preferred,why="joint-limit")
                 break
+        if not parallel and window(r,p,scope,due,opt)!=(parallel,reason):
+            quote.update(selected=preferred,why="overlap-changed")
         live=work.frame()
         if (not work.valid() or scope!=r.timing_scope or book.facts!=facts or frame.at!=live.at
                 or live.sends!=frame.sends or live.motion!=frame.motion or live.seconds<frame.seconds
