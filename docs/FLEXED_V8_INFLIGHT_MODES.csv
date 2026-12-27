@@ -1,0 +1,9 @@
+task,option,prior,prior_seconds,prior_motion,remainder_s,remainder_motion,remainder_calls,offer,mode,states,admit,reason,ms,single_seconds,single_motion,single_sends,all_seconds,all_motion,all_sends,joint_seconds,joint_motion,joint_sends
+82,P+G,False,733.5,175,707,235,13,P+G,direct,104,False,window:return-and-submit,0.387867,495.25,103,7,715.0,157,10,715.0,157,10
+82,P+G,False,733.5,175,707,235,13,P+G,bounded,104,True,joint,0.391668,489.0,103,7,700.0,157,10,700.0,157,10
+83,P+G,False,733.5,175,706,234,13,P+G,direct,104,False,window:return-and-submit,0.386691,495.25,103,7,715.0,157,10,715.0,157,10
+83,P+G,False,733.5,175,706,234,13,P+G,bounded,104,True,joint,0.38282,489.0,103,7,700.0,157,10,700.0,157,10
+84,P+G,True,476.75,85,705,233,13,P+G,direct,31,True,joint,0.184331,476.75,85,7,476.75,85,7,476.75,85,7
+84,P+G,True,476.75,85,705,233,13,P+G,bounded,31,True,joint,0.183716,470.5,85,7,470.5,85,7,470.5,85,7
+85,P+G,True,668.75,112,706,234,13,P+G,direct,104,True,joint,0.382273,476.75,85,7,668.75,112,10,668.75,112,10
+85,P+G,True,668.75,112,706,234,13,P+G,bounded,104,True,joint,0.390371,461.75,85,7,653.75,112,10,653.75,112,10

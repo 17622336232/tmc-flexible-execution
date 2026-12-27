@@ -346,6 +346,15 @@ class MaterialWork(PairedWork):
         limit=start+loop.options["compute_ms"]*.001
         remote=frame.at if self.historical else None
         options=loop.options
+        if "_pending_slot" in options:
+            raise ValueError("A pending action clock cannot be supplied as configuration")
+        if (getattr(r.flight,"event_bounds",None) is not None and not stored and remote is None
+                and not self.plan.batch and not self.plan.split_at and len(self.group)==1
+                and isinstance(signal,WrittenDispatch)):
+            from .pending_slot import live_slot
+            token=live_slot(r.flight,signal,options,now)
+            if token:
+                options=dict(options,_pending_slot=token)
         if (options.get("roster_tail") and self.plan.named and not stored and remote is None
                 and getattr(signal,"written_at",None) is not None):
             from .finite_search import unique_remaining
@@ -419,9 +428,17 @@ class MaterialWork(PairedWork):
                 task=Pending(loop,future)
                 pivoted=False
                 stored=()
+                committed_until=None
                 while (not self.ready_here and signal.is_set() and not task.done()
                        and self.valid() and self.book.facts==known):
                     choice,expires=self.quote(known,frame,signal,stored)
+                    # This expiry belongs to the in-flight service and
+                    # cannot be extended by a fresh quote after arrival.
+                    bound=(choice.get("proof") or {}).get("slot_until")
+                    if bound is not None:
+                        committed_until=min(bound,committed_until) if committed_until is not None else bound
+                    if committed_until is not None:
+                        expires=min(expires,committed_until)
                     site=choice.get("target")
                     transit="via_pose" in choice
                     if transit:

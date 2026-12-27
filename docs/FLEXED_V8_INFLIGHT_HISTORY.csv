@@ -1,0 +1,8 @@
+resource,completed,traces,bound_s,outside,peak_s,task,arm
+camera,True,1983,6,0,0.922193,17,typefly
+direct,True,1518,9,0,7.018778,21,typefly
+home,True,304,22,0,15.038248,57,srdrone
+dispatch,True,1664,48,0,26.653862,12,flexed
+dispatch,False,33,48,0,44.997656,6,original
+via,True,39,9,0,6.213807,61,srdrone
+via,False,1,9,1,120.084,80,flexed

@@ -14,6 +14,7 @@ from .dual_sensor import opposite
 from .experience import Sample,Price,survival,windows
 from .paired_choice import steps
 from .proof import Limits,Load,Segment,certify
+from .pending_slot import PendingSlot
 
 
 @dataclass(frozen=True)
@@ -63,8 +64,10 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
     rescue=0.
     branches=0
     expiry=opt.get("cover_custody_loss") or opt.get("keep_single")
-    def charge(body,shots,calls):
-        work=body*m+shots*p+s*calls+c*(body+shots+2*calls+1)
+    slot=opt.get("_pending_slot")
+    bounded=type(slot) is PendingSlot and slot.eligible(opt,program,frame,stored,historical)
+    def charge(body,shots,calls,covered=0.):
+        work=body*m+shots*p+s*calls+c*(body+shots+2*calls+1)-covered
         peak[0]=max(peak[0],work)
         peak[1]=max(peak[1],body*m)
         peak[2]=max(peak[2],calls)
@@ -77,8 +80,14 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
                 return dict(ok=False,reason="calculation-limit")
             prefix=program.visits[:length]
             pose=prefix[-1] if prefix else frame.at
-            moved=sum(edge(a,b) if i else 1 for i,(a,b) in enumerate(
+            moved=length if bounded else sum(edge(a,b) if i else 1 for i,(a,b) in enumerate(
                 zip((frame.at,)+prefix,prefix)))
+            # A second departure is allowed only after the first leg and
+            # shutter finish AND before the original absolute service cap.
+            # The first pair is inside that one reservation, even if the
+            # second move crosses the observable reply. Retain both energy
+            # charges, every check and the full final move and shutter.
+            covered=m+p if bounded and length==2 and slot.bounds.overlap else 0.
             # On failure of both original and clarification, the ordinary
             # receiver can restore to the real point of dispatch. A previous
             # local shutter is already paid when the second leg is priced.
@@ -88,7 +97,7 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
                 # point of dispatch, including after a second-leg quote.
                 back=moved+edge(pose,restore_at if restore_at is not None else origin)
                 rescue=max(rescue,back*m+h)
-                charge(back,length+spare,1+spare)
+                charge(back,length+spare,1+spare,covered)
             # Only the already acquired local source can be spent as a
             # credit away from its station. An interrupted shutter earns
             # nothing. For a group prove the re-acquisition route too.
@@ -119,7 +128,7 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
                         body+=edge(at,k)
                         at=k
                         photos+=1
-                charge(body,photos+spare,len(route)+spare)
+                charge(body,photos+spare,len(route)+spare,covered)
                 branches+=1
             interruptions+=1
     # All dependencies inside the segment use Plan.next on actual facts.
@@ -134,6 +143,9 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
                  Limits(frame.seconds,frame.motion,frame.sends,destination="H"),
                  prefix=committed,until=until)
     extra={"custody_branches":branches} if expiry else {}
+    if bounded:
+        extra.update(slot_until=slot.deadline,atomic_visits=2,
+                     before_departure_s=m+p if slot.bounds.overlap else 0.)
     return dict(ok=safe.admitted,reason=safe.reason,paths=len(tours),interruptions=interruptions,
                 seconds=elapsed+h+c,motion=motion+h,sends=calls,clarification=frame.repair_available,
                 recovery_motion=rescue,**extra)

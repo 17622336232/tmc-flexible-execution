@@ -1,0 +1,15 @@
+case,limited,task,at,before,quoted,proven,reason,proof,sends,time,motion,forecast,second
+estimate,False,81,S1,706.738087,G,False,paired-bound,,,,,,
+estimate,True,81,S1,706.738787,G,False,paired-bound,,,,,,
+estimate,False,82,S1,707.828875,G-defer-return,False,paired-bound,window:conditional-work,10,733.5,175,,
+estimate,True,82,S1,707.828802,G-defer-return,True,paired-bound,joint,10,700.0,157,no-supported-second-leg,preserve
+estimate,False,83,S1,706.738972,G-defer-return,False,paired-bound,window:conditional-work,10,733.5,175,,
+estimate,True,83,S1,706.738858,G-defer-return,True,paired-bound,joint,10,700.0,157,no-supported-second-leg,preserve
+estimate,False,84,S2,705.673561,G,True,paired-bound,joint,7,476.75,85,no-supported-second-leg,no-history-support
+estimate,True,84,S2,705.674858,G,True,paired-bound,joint,7,470.5,85,no-supported-second-leg,no-history-support
+estimate,False,85,S1,706.489312,G-defer-return,True,paired-bound,joint,10,668.75,112,no-supported-second-leg,preserve
+estimate,True,85,S1,706.489372,G-defer-return,True,paired-bound,joint,10,653.75,112,no-supported-second-leg,preserve
+estimate,False,86,S4,694.261743,P,False,paired-bound,,,,,,
+estimate,True,86,S4,694.262476,P,False,paired-bound,,,,,,
+estimate,False,87,S1,706.737913,G,False,paired-bound,,,,,,
+estimate,True,87,S1,706.738605,G,False,paired-bound,,,,,,
