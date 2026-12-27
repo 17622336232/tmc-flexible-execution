@@ -15,6 +15,39 @@ class LostTask(RuntimeError):
     pass
 
 
+def disturbed(book,previous,dispatched,at):
+    """Did a notification touch material used in the current command?
+
+    Revisions to an as-yet unseen item cannot revoke the first ordinary
+    move to collect that item. Use actual source exposure, not pose or the
+    time the program happened to poll. Also cover a dependent lost field.
+    """
+    if book.unbound or book.conflict or previous-set(book.facts):
+        return True
+    for name,stamp in book.after.items():
+        if stamp<=at.get(name,-1.) or name in book.facts:
+            continue
+        item=book.contract.fields[name]
+        if any(book.photos[p].view==item.view and
+               (book.photos[p].began if book.photos[p].began is not None
+                else book.photos[p].clock)<=stamp for p in dispatched):
+            return True
+    return False
+
+
+def one_missing(book,questions):
+    """A bounded one-question repair must not schedule an unasked sibling."""
+    if book.conflict or book.unbound:
+        return None
+    missing=[q for q in book.contract.remaining(book.facts) if q.name in questions]
+    if len(missing)!=1 or missing[0].view not in HEADINGS:
+        return None
+    item=missing[0]
+    if not all(item.permits(p,book.facts) for p in ("photo","move","read")):
+        return None
+    return item
+
+
 @dataclass(frozen=True)
 class Recovery:
     """The same bounded remeasurement service for each camera client.

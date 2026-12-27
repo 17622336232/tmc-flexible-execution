@@ -181,8 +181,9 @@ def rejoin(c,reply,accepted,prior,actual,step,model):
     output=dict(action=dict(type="observe"),records=c.watch.rows(accepted),memory="")
     note=dict(ok=False,note="A public observation changed. Check the remaining evidence.",
               unresolved=[x.name for x in decisions])
+    continuous=getattr(c.backend,"continuous_camera",False)
     if (getattr(c.backend,"stationary_refresh",False) and getattr(c.backend,"renew_once",False)
-            and not c.disabled and not c.stop_scheduling):
+            and not c.disabled and (not c.stop_scheduling or continuous)):
         if c.renewal:
             c.renewal=c.renewal.accept(c.ledger)
             if not c.renewal.due:
@@ -192,7 +193,30 @@ def rejoin(c,reply,accepted,prior,actual,step,model):
             # The final inspection may have been issued at the previous
             # pose before an authorized concurrent move.
             observed={q.name for q in c.contract.work if q.view in c.issued_views}
-            c.renewal=Recovery.begin(c.ledger,c.preexisting|observed|{q.name for q in prior})
+            if continuous:
+                observed.update(name for r in c.ledger.receipts for name in r["accepted"])
+            exercised=c.preexisting|observed
+            pending=[q for q in decisions if q.name not in exercised]
+            if continuous and len(decisions)==2 and len(pending)==1:
+                # One new reading has not been asked. Recover just the old
+                # instruction, then allow the ordinary program to continue.
+                from .field_changes import one_missing
+                required=one_missing(c.ledger,exercised)
+                if (required and required.name in c.ledger.after and
+                        actual in HEADINGS and not required.gate and not required.report_gate):
+                    current=c.ledger.generation
+                    limits=c.state(model,0)
+                    if (actual!=c.location() or current!=c.update() or
+                            not Recovery(current,(required,pending[0]),0).admits(
+                                c.ledger,actual,limits["sends"],limits["remaining"],c.settings)):
+                        raise LostTask("No budget to rejoin the ordinary instruction")
+                    if required.view!=actual:
+                        c.save_unused()
+                        output["action"]=dict(type="move",goal=c.goal(required.view))
+                        note=None
+                    c.log("renew-instruction",step=step,target=required.view)
+                    return output,note
+            c.renewal=Recovery.begin(c.ledger,exercised|{q.name for q in prior})
         if c.renewal:
             now=c.state(model,0)
             if (c.update()!=c.renewal.generation or c.location()!=actual or not c.renewal.admits(

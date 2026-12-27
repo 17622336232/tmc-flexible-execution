@@ -211,6 +211,7 @@ class Sensor:
         self.actions=basis.acts
         self.results=basis.table
         self.schema=basis.names
+        self.ordinary_path=basis.views
         self.last=basis.views[-1]
         self.initial=deepcopy(basis.plans.get(arm,basis.plans["flexed"]))
         self.arm=arm
@@ -272,6 +273,11 @@ class Sensor:
             if any(q["name"]!=self.schema[shown[q["image_id"]]] for q in queries):
                 raise ValueError("Question and source disagree")
             fresh=[one(q["image_id"]) for q in queries]
+        if getattr(self,"omit_once",None) and not self.removed:
+            key=self.omit_once
+            if any(q["object_id"]==key for q in fresh):
+                fresh=[q for q in fresh if q["object_id"]!=key]
+                self.removed.append(key)
         if self.fault and b.cut is not None:
             if (start<b.cut and self.fault in ("incoming","twice") or
                     start>b.cut and self.fault in ("renewal","twice")):
@@ -285,11 +291,21 @@ class Sensor:
         result=dict(records=fresh)
         if self.calls==1 and self.arm!="response":
             result.update(work=deepcopy(self.initial.get("work",[])))
-        if self.calls<3:
+        continuous=getattr(b,"continuous_camera",False)
+        if self.calls<3 and not continuous:
             result.update(action=deepcopy(self.actions[self.calls-1]))
             return result
         known={v["object_id"]:v for v in data.get("records",[])}
         known.update({v["object_id"]:v for v in fresh})
+        if continuous and set(known)!=set(self.results):
+            # The original script has one absolute move for each side.
+            # Re-enter only those instructions whose records are absent
+            # in this request. Never look at masks, notices or future reads.
+            for view,move in zip(self.ordinary_path,self.actions):
+                if self.schema[view] not in known:
+                    act=dict(type="record") if shown[ids[-1]]==view else deepcopy(move)
+                    return dict(result,action=act)
+            return dict(result,action=dict(type="record"))
         if set(known)!=set(self.results):
             if self.fault:
                 return dict(result,action=dict(type="record"))
@@ -332,6 +348,8 @@ def paper(skills,method,interpreter,lead):
         interpreter.execute("")
         for fragment in parts[int(bool(lead)):]:
             if interpreter.execute(fragment).get("replan"):
+                if getattr(q.env,"continuous_camera",False):
+                    return skills.report()
                 raise ValueError("No recorded MiniSpec recovery")
     return skills.report()
 
@@ -358,6 +376,25 @@ def operate(body,model,task,root,method,opts,hist,interpreter,lead):
             body.now+=end
             return response
         stack.enter_context(patch.object(field_revisit,"select_refresh",charge))
+        if getattr(body,"continuous_camera",False):
+            from research.flexed_v8 import unsent
+            evaluate=unsent.assess
+            def quote(*args,**kw):
+                start=wall()
+                response=evaluate(*args,**kw)
+                end=wall()-start
+                body.elapsed_checks.append(end)
+                body.spans.append((body.now,body.now+end,"cpu","unsent"))
+                body.now+=end
+                return response
+            stack.enter_context(patch.object(unsent,"assess",quote))
+            pending=native.Increment.pending
+            def issue(client,*args,**kw):
+                # The controlled server, like the serial interpreter,
+                # sees the size of the actual issue before the service.
+                model.group=len(client.issued_views)
+                return pending(client,*args,**kw)
+            stack.enter_context(patch.object(native.Increment,"pending",issue))
         if method in ("typefly","srdrone"):
             model.deadline_monotonic=now()+300.
             skills=baselines.Skills(body,task,root,model,trace,now())

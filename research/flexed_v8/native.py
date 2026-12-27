@@ -105,7 +105,8 @@ class Increment:
         if self.held:
             obs,geometry,epoch=self.held
             valid=not self.watch or any(q.view==self.at(obs) and
-                obs["ros_stamp"]>self.ledger.after.get(q.name,-1.) and q.permits("photo",self.ledger.facts)
+                self.exposure_begins.get(obs["ros_stamp"],-1.)>self.ledger.after.get(q.name,-1.)
+                and q.permits("photo",self.ledger.facts)
                 for q in self.contract.remaining(self.ledger.facts))
             if valid and self.version()==epoch and self.location()==self.at(obs):
                 self.held=None
@@ -253,6 +254,7 @@ class Increment:
     def __call__(self,model,payload,images,*,execute,trace,step,image_sha256):
         self.issued_generation=self.update()
         self.preexisting=set(self.ledger.facts) if self.watch else set()
+        before_updates=dict(self.ledger.after) if self.watch else {}
         t0=monotonic()
         epoch=self.version()
         view=self.location()
@@ -273,13 +275,54 @@ class Increment:
                 raise LostTask("Missing active observation contract")
             self.issued_views={view}
             payload=self.watch.payload(payload,t0)
+            if getattr(self.backend,"continuous_camera",False):
+                present=ledger.photos[payload["current_image_id"]]
+                due=[q for q in ledger.contract.remaining(ledger.facts) if q.view==view]
+                if due and any(q.name in ledger.after and not ledger.usable(present,q,t0) for q in due):
+                    self.joint_intent=None
+                    self.log("crossed-exposure",step=step,view=view)
+                    if (not getattr(self.backend,"renew_once",False) or self.disabled
+                            or not all(q.permits("photo",ledger.facts) for q in due)
+                            or model.request_budget.limit<=model.calls or
+                            model.deadline_monotonic-t0<self.settings["shutter_limit"]+
+                                                       self.settings["service_limit"]):
+                        raise LostTask("No valid exposure at issue")
+                    return {"action":{"type":"observe"},"memory":""},None
         joint=self.joint_intent
         self.joint_intent=None
+        continuous=(self.watch and getattr(self.backend,"continuous_camera",False)
+                    and getattr(self.backend,"renew_once",False)
+                    and getattr(self.backend,"stationary_refresh",False))
+        if (not joint and continuous and self.settings.get("unsent_mode") and bound
+                and not self.stop_scheduling and not self.disabled and self.method=="flexed"):
+            from .unsent import assess
+            state=self.state(model,len(images))
+            price=assess(ledger,payload["current_image_id"],t0,state,self.settings,
+                         self.history,self.prices,self.settings["unsent_mode"])
+            if price.get("items"):
+                self.log("unsent-price",step=step,**price)
+                if (self.update()==price["generation"] and self.location()==view and
+                        state["sends"]==model.request_budget.limit-model.calls and
+                        monotonic()-t0<self.settings["compute_ms"]*.001):
+                    option=price
+                    if price["selected"]=="defer":
+                        self.joint_intent={k:price[k] for k in
+                            ("origin","destination","items","source","digest","generation")}
+                        self.joint_intent.update(terminal_pair=True)
+                else:
+                    self.log("unsent-expired",step=step)
         if joint:
             usable=bool(bound and view==joint["destination"]
                         and set(joint["items"])<=set(bound["allowed"])
                         and bound["attachments"].get(joint["source"])==joint["digest"]
                         and self.version()==epoch)
+            if "generation" in joint:
+                from .unsent import bind_group
+                requests=bind_group(joint,ledger,payload["current_image_id"],bound,t0) if usable else None
+                usable=bool(requests)
+                if usable:
+                    self.issued_views.update(q["view"] for q in requests)
+                    payload=dict(payload,question_photos=requests,read_now=joint["items"])
             self.log("mixed-bound",step=step,usable=usable,items=joint["items"])
             if not usable:
                 joint=None
@@ -299,7 +342,10 @@ class Increment:
                      model="gpt-6.1-terra",effort=model.effort,option=option["selected"])
         def request():
             with trace.measure("model_request",step,image_sha256=image_sha256):
-                return model.request(self.prompt if bound else self.original_prompt,payload,images)
+                prompt=self.prompt if bound else self.original_prompt
+                if joint and "generation" in joint:
+                    prompt+="\n请按 question_photos 对应的照片逐项判读，无法确定的仍须留空。保留原任务的行动与报告要求。"
+                return model.request(prompt,payload,images)
         self.services+=1
         wake=next_check(option,self.history,self.settings) if bound and not self.disabled and not self.stop_scheduling else None
         self.branch_motion=None
@@ -325,6 +371,16 @@ class Increment:
         self.log("service-return",step=step,accepted=accepted,origin=view,actual=actual,
                  conflicts=sorted(ledger.conflict),receipt_clock=arrive,
                  remaining=[q.name for q in self.contract.remaining(ledger.facts)])
+        if self.watch and changed:
+            from .field_changes import disturbed
+            changed=disturbed(ledger,self.preexisting,bound["attachments"],before_updates)
+        if self.watch and not changed and getattr(self.backend,"continuous_camera",False):
+            # A prior exposure may have been revoked during the last turn,
+            # before this service was issued. Do not erase the outstanding
+            # recheck merely because the service itself saw no notification.
+            changed=any(q.name in ledger.after and any(
+                p.view==q.view and p.clock<=ledger.after[q.name] for p in ledger.photos.values())
+                for q in ledger.contract.remaining(ledger.facts))
         if self.watch and (changed or self.renewal):
             # A stale move/submit cannot retire a changed requirement.
             # In the bounded camera contract the remeasurement is already

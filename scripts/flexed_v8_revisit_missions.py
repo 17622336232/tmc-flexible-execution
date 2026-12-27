@@ -89,7 +89,7 @@ def grade(episode,body,sensor,report,case):
         problems.append("missing")
     if len(submitted)!=len(report.get("records",())):
         problems.append("unbound")
-    if body.cut is not None and body.notice!="reset" and not settled:
+    if body.cut is not None and body.cut<=body.now and body.notice!="reset" and not settled:
         problems.append("change-unresolved")
     usage=metrics(body.spans)
     duration=body.now-body.start
@@ -97,7 +97,7 @@ def grade(episode,body,sensor,report,case):
         raise ValueError("Unaccounted time")
     log=lines(root/"flex.jsonl")
     price=[v for v in log if v["event"]=="refresh-price"]
-    if len(price)>1:
+    if len(price)>1 and not getattr(body,"continuous_camera",False):
         raise ValueError("Duplicated pricing")
     early=0
     for name,when in settled:

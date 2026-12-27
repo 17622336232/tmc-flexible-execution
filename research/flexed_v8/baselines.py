@@ -210,16 +210,87 @@ class Skills:
                 if not q or q.view!=v or not q.permits("read",self.state()):
                     raise SkillError("No released interpretation for "+n)
             queries.append((v,n))
+        if self.watch and getattr(self.robot,"continuous_camera",False):
+            self.sync()
+            site=self.view()
+            # No service has begun. A prior physical instruction may
+            # have expired while executing the next one in this group.
+            for v,n in queries:
+                last=next(r for r,_ in reversed(self.photos) if r["view"]==v)
+                if last["camera_begin"]<=self.watch.ledger.after.get(n,-1.):
+                    c=self.robot.revisit_limits
+                    if (not getattr(self.robot,"renew_once",False) or
+                            not getattr(self.robot,"stationary_refresh",False) or
+                            self.model.calls>=self.model.request_budget.limit or site not in HEADINGS
+                            or self.model.deadline_monotonic-monotonic()<=c["service_limit"]
+                               +c["shutter_limit"]+4*c["check_limit"]
+                               +2*abs(HEADINGS[site]-HEADINGS[v])*c["turn_limit"]):
+                        raise LostTask("Requested source expired")
+                    self.move(v)
+                    self.capture()
+                    self.move(site)
         data,images=self.payload(queries)
         self.queried.update(n for v,n in queries)
         result=self.request(PROBE,data,images)
         self.accept(result,data)
         self.reads.append((arg,sorted(self.records)))
         if self.watch and not self.rechecking and any(n not in self.records for v,n in queries):
-            self.renew_once()
+            if getattr(self.robot,"continuous_camera",False):
+                self.refresh_probe(queries)
+                # An on-time omission and a revoked sibling are different
+                # obligations. The second is covered by the same bounded
+                # recheck procedure used for terminal submission.
+                book=self.watch.ledger
+                lost={n for v,n in queries if n not in self.records and n in book.after
+                      and not any(book.usable(p,book.contract.fields[n],monotonic())
+                                  for p in book.photos.values())}
+                if lost:
+                    self.renew_once()
+            else:
+                self.renew_once()
         if not all(n in self.records for v,n in queries):
             raise SkillError("Requested interpretation unresolved")
         return self.state()[queries[0][1]]
+
+    def refresh_probe(self,queries):
+        """Recover only this instruction, then resume the original interpreter."""
+        from .field_changes import one_missing
+        self.sync()
+        book=self.watch.ledger
+        item=one_missing(book,{n for v,n in queries})
+        if (not item or not getattr(self.robot,"stationary_refresh",False)
+                or not getattr(self.robot,"renew_once",False)):
+            return
+        site=self.view()
+        c=self.robot.revisit_limits
+        deadline=self.model.deadline_monotonic
+        budget=self.model.request_budget.limit
+        if (site not in HEADINGS or self.model.calls>=budget or
+                deadline-monotonic()<=c["service_limit"]+c["shutter_limit"]+4*c["check_limit"]
+                +2*abs(HEADINGS[site]-HEADINGS[item.view])*c["turn_limit"]):
+            raise LostTask("No allowance for this camera instruction")
+        self.rechecking=True
+        try:
+            issued=self.watch.ledger.after.get(item.name,-1.)
+            for attempt in (0,1):
+                self.move(item.view)
+                self.capture()
+                try:
+                    self.probe(item.view+":"+item.name)
+                    break
+                except SkillError as ex:
+                    # The one correction can itself have crossed a new
+                    # public change. Only that new event grants a recheck.
+                    self.sync()
+                    if (str(ex)!="Requested interpretation unresolved" or attempt
+                            or self.watch.ledger.after.get(item.name,-1.)<=issued
+                            or self.model.calls>=budget or deadline-monotonic()<=c["service_limit"]
+                              +c["shutter_limit"]+4*c["check_limit"]
+                              +abs(HEADINGS[site]-HEADINGS[item.view])*c["turn_limit"]):
+                        raise
+            self.move(site)
+        finally:
+            self.rechecking=False
 
     def renew_once(self):
         """Public simulation skill. Recheck one revoked reading, never guess it."""
