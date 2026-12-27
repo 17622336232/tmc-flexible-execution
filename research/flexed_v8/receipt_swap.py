@@ -297,6 +297,8 @@ def order_released(plan,facts,later,frame,schema,costs,opt,*,ready,until,arrived
         if result["selected"]=="hold-order" and "before" in result:
             result["order"]=result["before"]
         return result
+    if opt.get("keep_released_order"):
+        return finish("fixed-after-release")
     if (not opt.get("schedule_released") or not plan.follow_open or not plan.advance
             or not plan.finish or not plan.delay or plan.named
             or plan.combine_follow and not (flexible and plan.follow_implicit and opt.get("typed_camera"))

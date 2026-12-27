@@ -1,0 +1,50 @@
+group,program,complete,reason,matched,dispatched,required,proposed,action,elapsed_s,wait_s,adjustment_ms,P,G,adopted
+81,flexed,False,changed-question,1,1,3,each,,,,,,,
+81,no-backup,False,changed-question,1,1,3,each,,,,,,,
+81,no-forward,False,changed-question,1,1,3,each,,,,,,,
+81,no-defer,False,changed-question,1,1,3,each,,,,,,,
+81,no-group,False,changed-question,1,1,3,,,,,,,,
+81,no-history,False,changed-question,1,1,3,,,,,,,,
+81,unchanged,False,changed-question,1,1,3,,,,,,,,
+82,flexed,True,,5,5,5,each,G-defer-return G-defer G-defer P-defer,57.983961,23.318955,29.246098,1,3,0
+82,no-backup,True,,5,5,5,each,G-defer-return G-defer G-defer,58.285161,27.342971,19.877665,0,3,0
+82,no-forward,True,,5,5,5,each,P,71.377603,36.723701,18.140989,1,0,0
+82,no-defer,True,,5,5,5,each,G G G P,57.984756,23.321162,27.832748,1,3,0
+82,no-group,True,,5,5,5,,G-defer-return G-defer G-defer P-defer,57.98376,23.321229,26.770281,1,3,0
+82,no-history,False,unobserved-leg,1,1,5,,P,,,,,,
+82,unchanged,True,,5,5,5,,,71.679727,40.750456,6.958655,0,0,0
+83,flexed,False,changed-question,1,1,2,each,,,,,,,
+83,no-backup,False,changed-question,1,1,2,each,,,,,,,
+83,no-forward,False,changed-question,1,1,2,each,,,,,,,
+83,no-defer,False,changed-question,1,1,2,each,,,,,,,
+83,no-group,False,changed-question,1,1,2,,,,,,,,
+83,no-history,False,changed-question,1,1,2,,,,,,,,
+83,unchanged,False,changed-question,1,1,2,,,,,,,,
+84,flexed,True,,3,3,3,each,G,37.158494,14.671597,11.398108,0,1,0
+84,no-backup,True,,3,3,3,each,G,37.155293,14.674153,5.640342,0,1,0
+84,no-forward,True,,3,3,3,each,,36.555191,19.11749,6.398797,0,0,0
+84,no-defer,True,,3,3,3,each,G,37.154549,14.673353,5.696137,0,1,0
+84,no-group,True,,3,3,3,,G,37.154388,14.673907,4.981343,0,1,0
+84,no-history,False,unobserved-leg,1,1,3,,P G,,,,,,
+84,unchanged,True,,3,3,3,,,36.553942,19.121055,1.583779,0,0,0
+85,flexed,True,,6,6,6,each,G-defer-return G-defer G-defer,83.857104,49.241508,74.805248,0,3,0
+85,no-backup,True,,6,6,6,each,G-defer-return G-defer G-defer,83.850594,49.269472,40.330965,0,3,0
+85,no-forward,False,changed-question,2,2,6,each,,,,,,,
+85,no-defer,False,changed-question,2,2,6,each,,,,,,,
+85,no-group,True,,6,6,6,,G-defer-return G-defer G-defer,83.855758,49.243675,71.292039,0,3,0
+85,no-history,False,different-system-prompt,2,3,6,,P G,,,,,,
+85,unchanged,False,changed-question,2,2,6,,,,,,,,
+86,flexed,False,changed-question,1,1,5,together,,,,,,,
+86,no-backup,False,changed-question,1,1,5,together,,,,,,,
+86,no-forward,False,changed-question,1,1,5,together,,,,,,,
+86,no-defer,True,,5,5,5,each,G G G P,49.818422,15.64683,26.341113,1,3,0
+86,no-group,True,,5,5,5,,G-defer-return G-defer G-defer P-defer,49.818999,15.637584,36.164653,1,3,0
+86,no-history,False,unobserved-leg,1,1,5,,P,,,,,,
+86,unchanged,True,,5,5,5,,,62.368283,31.882544,6.358726,0,0,0
+87,flexed,False,changed-question,1,1,3,each,,,,,,,
+87,no-backup,False,changed-question,1,1,3,each,,,,,,,
+87,no-forward,False,changed-question,1,1,3,each,,,,,,,
+87,no-defer,False,changed-question,1,1,3,each,,,,,,,
+87,no-group,False,changed-question,1,1,3,,,,,,,,
+87,no-history,False,changed-question,1,1,3,,,,,,,,
+87,unchanged,False,changed-question,1,1,3,,,,,,,,

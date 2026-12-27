@@ -1,0 +1,4 @@
+arm,edge,original_s,independent_s,affected,preliminary_total_s,total_s,free_return_s,advantage_s,free_advantage_s
+no-history,S1 H,4.159541,4.160805,4,62.253745,62.253754,62.224034,6.225271,6.195551
+local-first,S1 H,4.159541,4.160805,4,59.120116,59.120125,59.090405,3.091641,3.061921
+forward-first,S3 D1,7.101915,10.030213,16,56.031693,56.115359,56.115359,0.086875,0.086875

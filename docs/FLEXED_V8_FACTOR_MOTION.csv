@@ -1,0 +1,3 @@
+scene,kind,source,target,trips,layouts,indirect,median_s,high_s
+campus,move,S1,H,4,4,0,4.160805,4.210907
+campus,move,S3,D1,4,4,4,10.030213,10.030838

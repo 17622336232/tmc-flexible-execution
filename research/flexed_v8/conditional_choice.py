@@ -390,7 +390,8 @@ def candidates(plan,group,facts,routes,allowed,current,later,stored,options):
                     len(t)>1 and t[1]!=(target,) for t in routes)):
             ordered=(target,)+tuple(k for k in plan.follow if k!=target)
             out.append(Prefix("G",(target,),later,ordered,True))
-        if (plan.delay and not later and not options.get("disable_defer") and not plan.named
+        if (plan.delay and not later and not options.get("disable_defer")
+                and not options.get("keep_pending_order") and not plan.named
                 and not plan.collective and not plan.combine_follow and group[0] in plan.order
                 and plan.next(facts,True)==group and not stored and group!=(plan.priority,)):
             out.append(Prefix("G",(target,),True))
@@ -1039,6 +1040,14 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             valid[program]=paths
     if not valid:
         return finish("no-joint-continuation")
+    if options.get("fixed_pending"):
+        from .pending_controls import permitted
+        chosen=permitted(valid,options["fixed_pending"],group)
+        if chosen is not None:
+            result.update(selected=chosen.label,target=chosen.visits[0],visits=chosen.visits,
+                           delayed=chosen.later,proof=result["checks"][chosen.label],
+                           return_order=chosen.follow)
+        return finish("fixed-pending")
     if options.get("always_required"):
         # Development control. Same reserve and live departure checks.
         # Prefer any universally necessary next move without consulting
