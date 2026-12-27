@@ -55,6 +55,7 @@ class RowRobot:
         self.dual_reader=bool(self.timing_scope or getattr(self.inspection,"pair_sources",False))
         self.typed_camera=settings["policy"].get("typed_camera",False)
         self.confirm_status=settings["policy"].get("confirm_status",False)
+        self.verify_remaining=settings["policy"].get("verify_remaining") is True
         self.single_measurement=settings["policy"].get("single_measurement") is True
         self.original_measurement_scope=self.timing_scope
         self.owed_rechecks={}
@@ -256,6 +257,14 @@ class RowRobot:
                     and all(q["view"] not in self.ledger.rows for q in data["question_photos"])):
                 from .task_constraints import scoped_measurements
                 projected=scoped_measurements(result,data["question_photos"],self.ledger,shown)
+                if (self.verify_remaining and projected is result
+                        and self.timing_scope.applies(data.get("authorized_task"),self)):
+                    from .remaining_notice import witness
+                    notice=witness(result,data["question_photos"],self.ledger,shown,now)
+                    if notice is not None:
+                        self.log("verified-remaining-notice",call=model.calls,asked=notice.asked,
+                                 remaining=notice.left,form=notice.origin,home_pending=notice.finish)
+                        projected=result={"records":result["records"]}
                 hold=pending(self.inspection,data["question_photos"],projected,shown,model.calls)
                 if hold:
                     self.pending_confirmation=hold

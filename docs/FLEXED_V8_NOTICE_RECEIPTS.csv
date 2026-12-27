@@ -1,0 +1,6 @@
+task,arm,before,previous,checked,layer,structured_control,remaining,negative_controls,attachment
+64,srdrone,unresolved,True,True,prior,True,0,4,current
+76,srdrone,unresolved,False,False,unverified,True,1,4,stored
+76,flexed,handoff,False,False,unverified,True,1,4,current
+78,srdrone,unresolved,False,False,unverified,True,1,4,current
+82,srdrone,unresolved,False,True,return,True,0,4,current

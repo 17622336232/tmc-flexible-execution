@@ -128,7 +128,7 @@ def execution_key(work,plan,group):
     core=identity(plan,work.book,r.timing_scope,group,work.delayed,held=bool(loop.held))
     options=tuple((k,repr(v)) for k,v in sorted(loop.options.items()))
     geometry=sha256(dumps(r.flight.goals,sort_keys=True,allow_nan=False).encode()).hexdigest()
-    sensor=(r.dual_reader,r.typed_camera,r.scalar_camera,tuple(r.scalar_shapes),r.camera_order)
+    sensor=(r.dual_reader,r.typed_camera,r.scalar_camera,tuple(r.scalar_shapes or ()),r.camera_order)
     return core+("suffix-v2",geometry,loop.method,sensor,options)
 
 

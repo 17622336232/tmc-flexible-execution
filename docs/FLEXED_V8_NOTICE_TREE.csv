@@ -1,0 +1,5 @@
+mode,issued,observations,terminal_notice,result,delivered,home_command,archived_attempts,original_strict
+prior,2,0,0,needs-review,0,False,9,True
+checked,2,4,1,delivery,4,True,9,True
+uncertain,2,0,0,needs-review,0,False,9,True
+release,2,0,0,needs-review,0,False,9,True

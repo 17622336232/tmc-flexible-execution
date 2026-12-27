@@ -1,0 +1,5 @@
+task,step,raw_label,clock,submitted_s,from_send,from_write,prior_n,exact_n,exact_failures,exact_layouts,prior_p,exact_p,prior,exact_only,both,unchanged_permissions
+82,5,blocked,local-write,1.489404,1.489553,0.000149,37,40,0,7,0.313776,0.058514,P-defer,W,W,True
+85,5,cracked,reservation,1.534036,1.53798,0.003944,220,13,1,4,0.215706,0.605112,W,P-defer,W,True
+85,5,cracked,reservation,1.534036,3.809142,2.275106,220,13,1,4,-1.197318,-0.948068,W,W,W,True
+86,5,reading,local-write,1.684755,1.687797,0.003041,37,16,0,4,0.31139,-0.091956,P-defer,W,W,True

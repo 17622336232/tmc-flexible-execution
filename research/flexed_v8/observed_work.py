@@ -144,6 +144,13 @@ def refreshed(plan,book):
 
 class ObservedWork(MaterialWork):
     """Retain normal execution and the same receipt and permission checks."""
+    def quote(self,known,frame,signal,stored=()):
+        choice,expires=super().quote(known,frame,signal,stored)
+        if self.loop.options.get("exact_optional") and not stored:
+            from .single_pressure import check
+            choice=check(self,choice,known,frame,signal)
+        return choice,expires
+
     def ordinary(self,model,data,images,execute,trace):
         result=super().ordinary(model,data,images,execute,trace)
         if self.plan:
