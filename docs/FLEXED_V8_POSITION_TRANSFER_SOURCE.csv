@@ -1,0 +1,4 @@
+group,step,view,signature,matched_id,accepted,reading,extra_action
+14,2,S1,eeb2b7ea9ad9,False,False,reading,True
+82,5,S4,7fa6a226a2d5,True,True,blocked,False
+86,5,S4,8c337d95f341,True,True,reading,False

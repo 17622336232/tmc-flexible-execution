@@ -86,6 +86,11 @@ def propose(work,frame,known,signal,choice,options,limit,now):
     reserves the intermediate state and physical reversal separately.
     """
     robot=work.robot
+    if options.get("position_method"):
+        from .position_move import offer
+        choice=offer(work,frame,known,signal,choice,options,limit,now)
+        if choice.get("position"):
+            return choice
     site=choice.get("target")
     plan=work.plan
     here=frame.at
@@ -157,6 +162,9 @@ def propose(work,frame,known,signal,choice,options,limit,now):
 
 
 def matched(robot,choice):
+    if choice.get("why")=="measured-survey-stop":
+        from .position_move import verify
+        return verify(robot,choice)
     return bool(choice["why"]=="verified-compulsory-prefix" and robot.active()==choice["at"]
                 and robot.may_capture(choice["target"])
                 and pose_ok(choice["via_pose"],robot.flight.goals.get(choice["target"]))
@@ -172,7 +180,11 @@ def move(robot,choice,clock):
     origin=dict(snapshot["position"],yaw=snapshot["yaw"])
     prior=robot.flight.motion
     try:
-        robot.flight.move(choice["target"],single=True,waypoint=choice["via_pose"])
+        if choice.get("why")=="measured-survey-stop":
+            robot.require_scope()
+            robot.flight.move(choice["target"],single=True)
+        else:
+            robot.flight.move(choice["target"],single=True,waypoint=choice["via_pose"])
     except RuntimeError as exc:
         # The native terminal receiver debounces this exact signal at
         # the point of publication. Never infer it from an ordinary time

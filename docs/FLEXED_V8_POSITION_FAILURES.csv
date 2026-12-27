@@ -1,0 +1,5 @@
+run,calls,completed_legs,last_move,error,exit_bytes,movement_sha
+03-warehouse-other,0,13,via-S3,VisualGeometryError,239,ce9ff03a07fc5e61234a7c61073f443640c7f04bfc52b579642367133fa26fc3
+06-warehouse-other,0,13,via-S3,VisualGeometryError,239,8362cea38eefa0608b6d3f002ef47122ac6e65400b8f1a40617ed64f605b6bd5
+09-warehouse-other,0,13,via-S3,VisualGeometryError,239,4fde0e7c73e5bd65b3938ac17eb6e7359df79106258043c9a793158d755c55c5
+12-warehouse-other,0,13,via-S3,VisualGeometryError,239,b77a236c5cfc32d5bb2c8500eb3efae827cead45fa96ffcb00e07822c3c5a170
