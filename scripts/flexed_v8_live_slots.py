@@ -88,7 +88,7 @@ def mission(cfg,h,offer,clocks,mask,phase,*,flags=None,impose=False,intervene=No
         needed=cam.required(delivery,report["records"])
         if not needed<=set(delivery) or any(e["event"]=="pair-handback" for e in log):
             raise ValueError("An extra controller turn would be needed")
-        record=observed(log,cam)
+        record=observed(log,cam,allow_mixed=bool(options.get("mixed_observations")))
         if inspect is not None:
             inspect(body,cam,report,log,record)
         moves=[r for r in log if r["event"]=="advance" and r["step"]==2]

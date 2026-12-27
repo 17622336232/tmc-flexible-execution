@@ -121,6 +121,10 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
 
 
 def role(plan,schema,group):
+    if len({k[:1] for k in group})>1:
+        # Mixed questions are independent instruments. Never transfer a
+        # four-front latency or release distribution into S,S,S,D.
+        return ("mixed",tuple(schema.name(k) for k in group))
     if plan.gated:
         return schema.name(group[0])
     if group[0].startswith("S"):
@@ -959,6 +963,10 @@ def select(plan,facts,later,frame,schema,costs,options,age,allowed,*,stored=(),u
             or (stored and frame.at not in stored)):
         return finish("unbound-or-not-pending")
     field=role(plan,schema,group)
+    if isinstance(field,tuple) and field[:1]==("mixed",):
+        return finish("await-mixed-receipt")
+    if getattr(plan,"bundle",())==group:
+        return finish("await-remainder-receipt")
     if stored and plan.batch and group==plan.order and not facts and remote is None:
         # A generalised first visit must not accidentally enable a second
         # local P that assumes the *original* pose is still occupied.

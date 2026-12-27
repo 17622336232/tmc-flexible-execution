@@ -1,0 +1,12 @@
+task,strict,first,visible,opportunities,status,from_call,tail,span,body,upper
+36,False,3,D1 S2 S3 S4,3,failed,,,,,
+47,True,3,D1 S2 S3 S4,2,observed-tail,5,D2 S3 S4,15.124461,11.263394,3.861066
+51,True,4,D2 S3 S4,1,observed-tail,4,D2 S3 S4,14.433788,11.227777,3.206011
+55,True,5,D3 S4,1,observed-tail,5,S4 D3,12.109183,5.575781,6.533402
+58,False,4,D2 S3 S4,1,failed,,,,,
+62,True,4,D2 S3 S4,2,later-release,,,,,
+63,True,4,D2 S3 S4,2,observed-tail,4,S3 S4 D2,20.998766,12.686759,8.312007
+68,True,3,D1 S2 S3 S4,3,observed-tail,4,S3 S4 D2 D1,23.058455,16.46682,6.591635
+69,True,4,D2 S3 S4,2,observed-tail,4,S3 S4 D2,20.269555,12.792132,7.477423
+79,True,5,D3 S4,1,later-release,,,,,
+85,True,3,D1 S2 S3 S4,3,observed-tail,3,S2 S3 S4 D1,52.685293,17.620885,35.064408

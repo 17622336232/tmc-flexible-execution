@@ -20,7 +20,7 @@ GEOMETRY={"active-"+k:v for k,v in VARIANTS.items() if not k.startswith("old-")}
 COMPARISONS={**VARIANTS,**GEOMETRY}
 
 
-def observed(log,model):
+def observed(log,model,*,allow_mixed=False):
     plan,=[e for e in log if e["event"]=="pair-delegation" and e["accepted"]]
     answers=[e for e in log if e["event"]=="receipt" and e["accepted"]]
     if (not plan["accepted"] or any(e["violations"] or e["conflict"] for e in answers)
@@ -34,9 +34,9 @@ def observed(log,model):
         group=order[j:j+count]
         j+=count
         if set(group)&set(later):
-            if not set(group)<=set(later):
+            if not set(group)<=set(later) and not allow_mixed:
                 raise ValueError("Mixed and unpriced follow-up")
-            groups.append(count)
+            groups.append(len(set(group)&set(later)))
     first=next(e for e in log if e["event"]=="relation-response" and e["status"]=="confirmed")
     early=[v for v in log if v["event"]=="advance-photo" and v["selected"].startswith("P")]
     adopted=[v for v in early if model.final_exposures.get(v["site"])==v["exposure"]]

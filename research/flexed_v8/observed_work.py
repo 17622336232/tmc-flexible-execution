@@ -170,6 +170,24 @@ class ObservedWork(MaterialWork):
             return False
         return super().check(frame,step)
 
+    def release(self):
+        if self.loop.options.get("mixed_observations"):
+            from .mixed_work import at_receipt
+            if (not self.priced and not self.book.facts and self.plan
+                    and isinstance(self.book,PairLedger) and self.loop.options.get("initial_pair")):
+                # Let the ordinary first-batch quote run exactly once. In
+                # the singleton case no camera, move or dispatch has taken
+                # place. Recheck before changing its outstanding group.
+                views=super().release()
+                if (views or not self.plan or len(self.group)!=1 or self.prior or not self.priced
+                        or self.loop.releases or self.robot.active()!=self.group[0]):
+                    return views
+                incumbent=self.plan
+                at_receipt(self)
+                return views if self.plan==incumbent else super().release()
+            at_receipt(self)
+        return super().release()
+
     def reprice_released(self,early,task):
         self.second_receipt=None
         if (not self.saved or not self.loop.options.get("second_visit") or not self.plan

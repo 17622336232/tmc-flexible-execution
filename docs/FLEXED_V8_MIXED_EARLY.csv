@@ -1,0 +1,7 @@
+task,arm,call,kinds,photos,accepted,kept,strict,seconds
+row-dev04,original,11,D1 S6,4,2,2,True,7.466984
+row-dev05,flexed,5,D2 S4,3,2,0,False,6.802112
+row-dev05,prefetch,5,D2 S4,3,2,2,True,7.002054
+row-dev09,flexed,4,D2 S4,3,2,2,True,6.427712
+row-dev12,flexed,5,D2 S4,3,2,2,True,6.491633
+row-dev17,prefetch,6,D3 S5,3,2,2,True,6.2439
