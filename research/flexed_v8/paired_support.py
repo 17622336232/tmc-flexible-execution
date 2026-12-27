@@ -77,3 +77,53 @@ def diagnostics(bank,minimum,limit=45.):
 
 def supported(bank,minimum,limit=45.):
     return tuple(v["shape"] for v in diagnostics(bank,minimum,limit) if v["eligible"])
+
+
+def align_primary(prior,field,options):
+    """Bind first, pending and grouped prices to the actual reader.
+
+    A projected role no longer sends previous task records. Continuous
+    legacy streams and their opening offsets therefore cannot price it.
+    Without an attested visit order, keep the action and decline repricing.
+    """
+    shape=prior.get("camera_shapes",{}).get(field)
+    if not shape or "first_streams" not in prior:
+        return prior
+    selected=prior.get("stage_series",())
+    minimum=max(4,options.get("min_rows",4))
+    samples=[]
+    order=()
+    ok=False
+    if selected and all(v.get("field")==field and v.get("shape")==shape for v in selected):
+        try:
+            declared={tuple(z["order"]) for z in selected}
+            if len(declared)==1:
+                order,=declared
+                # The controller reserves 48 s per service including
+                # dispatch. The calibrated reader itself is capped at 45.
+                price_limit=min(options["service_bound"],45.)
+                ok=(len(order)==4 and set(order)=={"S1","S2","S3","S4"} and
+                    supported(dict(series=selected,detail=[]),minimum,price_limit)==(shape,))
+        except (KeyError,TypeError,ValueError,IndexError):
+            ok=False
+    if ok:
+        for panel in selected:
+            for k,width in (("each",1),("together",4)):
+                row,=panel[k]
+                # Reconstruct the individual clock list from this very
+                # same, complete and uniformly checked instrument panel.
+                for t,w,q in zip(row["duration"],row["write_s"],row["observations"]):
+                    samples.append(dict(shape=shape,field=field,block=panel["block"],
+                            duration=t,write_s=w,n=width,status=q["status"],
+                            outcome=q["outcome"],rank=0))
+    active=selected if ok else ()
+    shapes=[v for v in prior.get("observed_shapes",()) if v[0]!=field]
+    if ok:
+        shapes.extend((field,k) for k in (1,4))
+    other=[v for v in prior["two_views"] if v["field"]!=field]
+    result=dict(prior,stage_series=active,two_views=other+samples,observed_shapes=shapes,
+                first_streams=dict(order=order if ok else (),series=active,network=None))
+    # This predictor was trained on another receiver. A later observation
+    # may still update the ordinary evidence ledger.
+    result.pop("last_reading",None)
+    return result

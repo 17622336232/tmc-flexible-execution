@@ -88,8 +88,10 @@ def boundaries():
 
 
 @lru_cache(None)
-def parameters():
+def parameters(cut=80):
     registered()
+    if cut not in (80,87):
+        raise ValueError("Only a historical prefix or a future-use sensitivity")
     boundary=min(first_send(n) for n in GROUPS)
     for n in FULL:
         if n>80:
@@ -97,14 +99,14 @@ def parameters():
         if max(clocks(root(n)/m)[2] for m in ARM)>=boundary:
             raise ValueError("Overlapping target")
     params=filled()
-    params[0]=trained(80)[0]
+    params[0]=trained(cut)[0]
     source={}
     for n in GROUPS:
         (cfg,h,offer,scale),stops,opts,papers=installed(n,params)
         features={k:opts[k] for k in ("scalar_camera","scalar_shapes","measured_details",
                   "required_transit","stall_reserve_s")}
         setting=controls(cfg)
-        records=observations(setting["inspection"],80)
+        records=observations(setting["inspection"],cut)
         methods={}
         for name in (*REMOVAL,"original","srdrone","typefly"):
             prepared=bind(cfg["instruction"],setting,h,method=name,

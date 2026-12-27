@@ -1,0 +1,9 @@
+panel,arm,supported,why,elapsed_s,wait_s,travel_s,calls,shots,fields,adopted,compute_ms,clipped,received,asks,physical,early,unsupported,actual_calls,checked,correct,source_delivery
+76,flexed,False,changed-packet,,,,,,,,,,1,S1,S1 S2 S3,S2 S3,False,0,1,1,False
+76,fixed-four,False,changed-packet,,,,,,,,,,0,,S1 S2 S3 S4 D2,D2,False,0,0,0,False
+68,flexed,True,,58.926802,24.823975,31.65091,7,7,6,0,33.726472,0,6,S1 S2 S3 S4 D2 D1,S1 S2 S3 S4 D2 D1 H,S2 S3 S4 D2 D1,False,0,6,6,True
+68,fixed-four,False,changed-packet,,,,,,,,,,0,,S1 S2 S3 S4 D2,D2,False,0,0,0,False
+62,flexed,False,no-measured-request-D4,,,,,,,,,,4,S1 S2 S3 S4,S1 S2 S3 S4 D2 D4,S2 S3 S4 D2,False,0,4,4,False
+62,fixed-four,False,changed-packet,,,,,,,,,,0,,S1 S2 S3 S4 D2,D2,False,0,0,0,False
+59,flexed,True,,46.59846,15.942669,28.87021,5,5,4,0,24.126784,0,4,S1 S2 S3 S4,S1 S2 S3 S4 H,S2 S3 S4,False,0,4,4,True
+59,fixed-four,False,unobserved-camera-position-D2,,,,,,,,,,0,,S1 S2 S3 S4 D2,D2,False,0,0,0,False

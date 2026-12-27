@@ -91,7 +91,11 @@ class RowRobot:
             from .scalar_history import calibration
             if "scalar_bank" not in history:
                 raise ValueError("A different instrument requires a separate history")
-            history=calibration(history,history["scalar_bank"],self.inspection,settings["policy"])
+            if self.typed_camera and self.dual_reader and not getattr(self.inspection,"pair_sources",False):
+                history=calibration(history,history["scalar_bank"],self.inspection,settings["policy"])
+                if getattr(self.inspection,"first",None):
+                    from .paired_support import align_primary
+                    history=align_primary(history,self.inspection.first,settings["policy"])
         if settings["policy"].get("strict_search_history"):
             from .finite_search import calibrated
             history=calibrated(history,self.inspection,history["identity_bank"])

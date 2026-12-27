@@ -1,0 +1,25 @@
+panel,arm,supported,why,elapsed_s,wait_s,travel_s,calls,shots,fields,adopted,compute_ms,clipped,received,asks,physical,early,unsupported,actual_calls,used_preceding,identifiers_changed,checked,correct,source_delivery,required,complete_report
+76,flexed,False,no-measured-request-D3,,,,,,,,,,4,S1 S2 S3 S4,S1 S2 S3 S4 D3,S2 S3 S4 D3,False,0,False,3,4,4,False,5,False
+76,fixed-four,False,no-measured-request-D3,,,,,,,,,,1,S1-S2-S3-S4,S1 S2 S3 S4 D2 D3,D2,False,0,False,4,4,4,False,5,False
+76,srdrone,False,unobserved-camera-position-D1,,,,,,,,,,0,,S1 D1,,False,0,False,0,0,0,False,5,False
+76,typefly,False,no-measured-request-D3,,,,,,,,,,3,S1 S2 S3,S1 S2 S3 D3,,False,0,False,2,3,3,False,5,False
+76,each-without-P,False,no-measured-request-D3,,,,,,,,,,4,S1 S2 S3 S4,S1 S2 S3 S4 D3,S2 S3 S4 D3,False,0,False,3,4,4,False,5,False
+76,four-without-P,False,no-measured-request-D3,,,,,,,,,,1,S1-S2-S3-S4,S1 S2 S3 S4 D3,,False,0,False,4,4,4,False,5,False
+68,fixed-four,True,,51.601839,17.519853,31.65091,4,7,6,1,12.886018,0,3,S1-S2-S3-S4 D2 D1,S1 S2 S3 S4 D2 D1 H,D2 D1,False,0,False,6,6,6,True,6,True
+68,srdrone,True,,61.277489,27.20839,31.65091,4,7,6,0,,,3,S1-S2-S3-S4 D2 D1,S1 S2 S3 S4 D2 D1 H,,False,0,False,0,6,6,True,6,True
+68,typefly,True,,82.003424,44.000792,35.584443,7,7,6,0,,,6,S1 D1 S2 D2 S3 S4,S1 D1 S2 D2 S3 S4 H,,False,0,False,5,6,6,True,6,True
+68,each-without-P,True,,58.926952,24.830908,31.65091,7,7,6,0,26.944467,0,6,S1 S2 S3 S4 D2 D1,S1 S2 S3 S4 D2 D1 H,S2 S3 S4 D2 D1,False,0,False,0,6,6,True,6,True
+68,four-without-P,True,,57.357178,23.282259,31.65091,4,7,6,0,5.819974,0,3,S1-S2-S3-S4 D2 D1,S1 S2 S3 S4 D2 D1 H,D1,False,0,False,6,6,6,True,6,True
+68,flexed,True,,58.926802,24.823975,31.65091,7,7,6,0,33.726472,0,6,S1 S2 S3 S4 D2 D1,S1 S2 S3 S4 D2 D1 H,S2 S3 S4 D2 D1,False,0,True,0,6,6,True,6,True
+62,srdrone,False,no-measured-request-D2,,,,,,,,,,1,S1-S2-S3-S4,S1 S2 S3 S4 D2,,False,0,False,0,4,4,False,6,False
+62,typefly,False,no-measured-request-D2,,,,,,,,,,2,S1 S2,S1 S2 D2,,False,0,False,0,2,2,False,6,False
+62,each-without-P,False,no-measured-request-D4,,,,,,,,,,4,S1 S2 S3 S4,S1 S2 S3 S4 D2 D4,S2 S3 S4 D2,False,0,False,0,4,4,False,6,False
+62,four-without-P,False,no-measured-request-D4,,,,,,,,,,1,S1-S2-S3-S4,S1 S2 S3 S4 D4,,False,0,False,4,4,4,False,6,False
+62,flexed,False,no-measured-request-D4,,,,,,,,,,4,S1 S2 S3 S4,S1 S2 S3 S4 D2 D4,S2 S3 S4 D2,False,0,True,0,4,4,False,6,False
+62,fixed-four,False,no-measured-request-D2,,,,,,,,,,1,S1-S2-S3-S4,S1 S2 S3 S4 D2,D2,False,0,False,4,4,4,False,6,False
+59,typefly,True,,56.575621,25.943956,28.87021,5,5,4,0,,,4,S1 S2 S3 S4,S1 S2 S3 S4 H,,False,0,False,0,4,4,True,4,True
+59,each-without-P,True,,46.59862,15.948726,28.87021,5,5,4,0,18.229147,0,4,S1 S2 S3 S4,S1 S2 S3 S4 H,S2 S3 S4,False,0,False,0,4,4,True,4,True
+59,four-without-P,True,,58.137596,27.503721,28.87021,2,5,4,0,2.210039,0,1,S1-S2-S3-S4,S1 S2 S3 S4 H,,False,0,False,4,4,4,True,4,True
+59,flexed,True,,46.59846,15.942669,28.87021,5,5,4,0,24.126784,0,4,S1 S2 S3 S4,S1 S2 S3 S4 H,S2 S3 S4,False,0,True,0,4,4,True,4,True
+59,fixed-four,False,unobserved-camera-position-D2,,,,,,,,,,0,,S1 S2 S3 S4 D2,D2,False,0,True,0,0,0,False,4,False
+59,srdrone,True,,58.837411,28.205747,28.87021,2,5,4,0,,,1,S1-S2-S3-S4,S1 S2 S3 S4 H,,False,0,False,0,4,4,True,4,True

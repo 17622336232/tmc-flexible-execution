@@ -1,0 +1,4 @@
+panel,probe,site,written,depart,arrival,shutter_begin,photograph,eligible,released,send,delivered,early,held,elapsed_s,fields,questions,reviewed
+59,movement,D2,-18.20532,-18.197206,-12.584472,,,0.0,False,,False,False,True,53.175633,4,2,True
+68,movement,D2,-5.762937,-5.754891,-0.142158,0.000673,0.302028,0.0,True,0.302131,True,False,True,51.743105,6,4,True
+68,clock-only,D2,-5.762937,-5.755109,-0.142375,-0.142375,0.15898,0.15898,True,0.159822,True,False,False,51.600525,6,4,True
