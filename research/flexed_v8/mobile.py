@@ -294,6 +294,7 @@ class Costs:
         self.role_minimum=history.get("role_minimum",4)
         self.previous_legs=[]
         self.role_centers={}
+        self.nearest_history={}
 
     def update(self,a,b,seconds,photo=None):
         if a!=b and seconds>0:
@@ -332,6 +333,27 @@ class Costs:
         feedback=[t+span-l for p,l,t in self.previous_legs if p==pair and abs(span-l)<=.03]
         return max(0.,(3*base+sum(feedback))/(3+len(feedback)))
 
+    def nearest_measured(self,home,span):
+        """Stable nearest three for append-only flight measurements.
+
+        A record outside the first three of the old prefix cannot enter
+        the first three when we append more observations. Keep old ties
+        in original order, ahead of any new measurements at equal range.
+        Never share the price across skills or hot and cold home legs.
+        """
+        data=self.home if home else self.legs
+        if not self.prior.get("rolling_neighbors"):
+            return sorted(data,key=lambda pair:abs(span-pair[0]))[:3]
+        key=home,span
+        identity,prior,near=self.nearest_history.get(key,(None,0,()))
+        if identity is not data or prior>len(data):
+            prior=0
+            near=()
+        if prior!=len(data):
+            near=tuple(sorted((*near,*data[prior:]),key=lambda pair:abs(span-pair[0]))[:3])
+            self.nearest_history[key]=(data,len(data),near)
+        return near
+
     def travel(self,a,b):
         if a==b:
             return 0.
@@ -342,9 +364,8 @@ class Costs:
                     self.cache[a,b]=predicted
                     return predicted
             meters=distance(self.goals[a],self.goals[b])
-            support=self.home if b=="H" else self.legs
             # Median intercept after a unit-slope local distance correction.
-            near=sorted(support,key=lambda pair:abs(meters-pair[0]))[:3]
+            near=self.nearest_measured(b=="H",meters)
             price=max(0.,median(t+meters-d for d,t in near))
             if self.prior.get("leg_span") and "H" not in (a,b):
                 # A distant recheck can require several stops. Price the
@@ -353,7 +374,7 @@ class Costs:
                 steps=max(1,ceil(meters/self.prior["leg_span"]))
                 if steps>1:
                     piece=meters/steps
-                    local=sorted(self.legs,key=lambda v:abs(v[0]-piece))[:3]
+                    local=self.nearest_measured(False,piece)
                     price=max(price,steps*median(t+piece-d for d,t in local))
             self.cache[a,b]=price
         return self.cache[a,b]

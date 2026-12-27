@@ -206,14 +206,25 @@ def support(plan,facts,group,field,history,age,opt):
     # from a different record or discard a post-submission timeout.
     written=opt.get("require_write",False) and not reservation_basis(history,field,len(group),opt)
     samples=[]
+    compact=opt.get("compact_balance") and opt.get("balance_layouts")
+    if compact:
+        from collections import Counter
+        blocks=Counter()
     for i,v in enumerate(history):
         if v["n"]!=len(group) or v["field"]!=field or rank and v.get("rank")!=rank:
             continue
         seconds=post_write(v) if written else v["duration"]
         if seconds is not None:
-            samples.append(Sample(str(i),v["block"],seconds,tuple(v["outcome"]),
-                           "censored" if v["status"]=="timeout" else v["status"]))
-    if opt.get("balance_layouts"):
+            args=(str(i),v["block"],seconds,tuple(v["outcome"]),
+                           "censored" if v["status"]=="timeout" else v["status"])
+            if compact:
+                blocks[v["block"]]+=1
+                samples.append(args)
+            else:
+                samples.append(Sample(*args))
+    if compact:
+        samples=[Sample(*v,weight=1./blocks[v[1]]) for v in samples]
+    elif opt.get("balance_layouts"):
         samples=balance_layouts(samples)
     active,unknown=survival(samples,age)
     count=len({v.block for v in active})

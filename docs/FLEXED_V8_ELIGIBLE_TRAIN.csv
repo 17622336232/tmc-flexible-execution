@@ -1,0 +1,8 @@
+task,layouts,active,method,original,use,ms,all_pooled,all_positive,all_position,all_total,final_pooled,final_positive,final_position,final_total,can_apply
+81,0,0,insufficient,,False,0.007924,,,,,,,,,False
+82,9,2,insufficient,position,False,0.019506,0.127387,0.129481,0.1238,0.135934,,,,,True
+83,27,21,pooled,total,False,2.524583,0.252548,0.251006,0.258916,0.246596,0.262231,0.27548,0.282007,0.27303,True
+84,0,0,insufficient,,False,0.006432,,,,,,,,,False
+85,6,5,total,total,True,0.272108,0.1875,0.1875,0.173611,0.128413,0.0625,0.0625,0.0625,0.000639,True
+86,9,2,insufficient,total,False,0.018578,0.131076,0.124036,0.138889,0.112725,,,,,False
+87,0,0,insufficient,,False,0.003668,,,,,,,,,False

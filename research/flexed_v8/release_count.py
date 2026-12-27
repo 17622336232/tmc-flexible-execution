@@ -126,6 +126,39 @@ def fit(clusters,minimum=5):
     return estimate(rows,best),scores
 
 
+def competing(prefix):
+    """An accepted positive can already be serviced while one result is pending."""
+    return (bool(prefix) and all(type(z) is bool for z in prefix) and any(prefix))
+
+
+def fit_competing(clusters,minimum=5):
+    """Price the final single inquiry only if a released alternative is visible.
+
+    The fit uses every completed panel. The comparison evaluates held-out
+    layouts at the same decision point, using a filter measurable before
+    the final answer. A pooled winner adds no identified dependence, so
+    keep the registered paired service estimate in that case.
+    """
+    rows=tuple(tuple(r) for _,r in clusters)
+    if len({k for k,_ in clusters})!=len(rows):
+        raise ValueError("A layout cannot vote twice")
+    if rows:
+        validate(len(rows[0]),rows)
+    active=tuple(i for i,v in enumerate(rows) if competing(v[:-1]))
+    meta=dict(layouts=len(rows),active=len(active),method="insufficient",errors={})
+    if len(active)<max(5,minimum):
+        return None,meta
+    for mode in FAMILIES:
+        losses=[]
+        for i in active:
+            model=estimate(rows[:i]+rows[i+1:],mode)
+            losses.append((model.probability(rows[i][:-1])-rows[i][-1])**2)
+        meta["errors"][mode]=fsum(losses)/len(active)
+    best=min(FAMILIES,key=meta["errors"].get)
+    meta.update(method=best)
+    return (None if best=="pooled" else estimate(rows,best)),meta
+
+
 @dataclass(frozen=True)
 class LastReading:
     schema: object
@@ -151,13 +184,16 @@ def condition_services(groups,rows,plan,schema,group,facts,field,model,options):
             or plan.named or plan.batch or plan.collective or plan.combine_follow
             or plan.priority or plan.split_at or plan.immediate_follow
             or set(facts)!=set(plan.order[:-1]) or tuple(group)!=plan.order[-1:]
-            or any(type(v) is not bool for v in facts.values()) or not any(facts.values())
+            or not competing(tuple(facts.values()))
             or (not plan.gated and dict(plan.filters).get("blocked") is not False)):
         return groups,{}
     prior,info=support(plan,facts,group,field,rows,0.,options)
     if not prior or info.get("censored"):
         return groups,{"count_update":"no-attempt-basis"}
     known=tuple(facts[k] for k in plan.order[:-1])
+    if (options.get("require_count_witness") and model.forecast.method=="total"
+            and not represented(model.forecast,known)):
+        return groups,dict(count_update="no-compatible-count")
     rate=model.forecast.probability(known)
     if not 0.<rate<1.:
         return groups,{"count_update":"invalid-rate"}
@@ -191,3 +227,41 @@ def condition_services(groups,rows,plan,schema,group,facts,field,model,options):
                            if v.key in weight else v for v in batch]
     report["surviving"]=share(streams["empirical"])
     return streams,dict(count_update="reweighted",next_read=report)
+
+
+def represented(forecast,known):
+    """Support for a total-count model, never permission to skip a reading.
+
+    A population of size n with k released items can explain a prefix of
+    length m with r releases iff r <= k <= r + n - m. Smoothing by itself
+    does not establish observations of that regime.
+    """
+    n=len(forecast.coordinates)
+    if len(known)>=n or any(type(z) is not bool for z in known):
+        raise ValueError("Require a verified, incomplete prefix")
+    r=sum(known)
+    return any(r<=k<=r+n-len(known) for k in forecast.counts)
+
+
+def prepare_policy(schema,sites,receipts,history,options):
+    """Prepare controller inputs before a new issue, without changing a delegation.
+
+    receipts carries (layout, releases) for closed, comparable full panels.
+    The observation reader, not this model, verifies time, camera and keys.
+    Return new dictionaries so the reference and funding records are unchanged.
+    """
+    order=tuple(sites)
+    logged=tuple(receipts)
+    if (not 2<=len(order)<=8 or len(set(order))!=len(order) or
+            any(len(r)!=len(order) for _,r in logged)):
+        raise ValueError("Incompatible camera sequence")
+    if (getattr(schema,"collective",False) or getattr(schema,"single_target",False)) and logged:
+        raise ValueError("Conditional local observations required")
+    trained,report=fit_competing(logged)
+    costs=dict(history,rolling_neighbors=True)
+    costs.pop("last_reading",None)
+    if trained:
+        costs["last_reading"]=LastReading(schema,order,trained)
+    flags=dict(options,compact_balance=True,local_reduction=True,require_count_witness=True,
+               last_reading=trained is not None)
+    return costs,flags,report
