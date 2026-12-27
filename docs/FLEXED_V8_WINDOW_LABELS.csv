@@ -1,0 +1,8 @@
+camera,task,tape,cases,quotes,changed,unequal_weight,changed_quotes,layouts_min,layouts_max,ms_mean,ms_max,max_supported_spread_s
+ordinary,82,0,32,288,0,0,0,8,8,3.348273,18.682388,0.0
+ordinary,83,0,56,392,40,0,88,6,6,3.274896,20.362294,5.114097
+ordinary,85,0,12,108,0,0,0,22,22,9.267879,24.633467,0.0
+projected,83,0,56,280,24,0,64,4,4,2.683039,3.123377,15.682873
+projected,83,76,1,5,0,0,0,4,4,2.639518,2.77645,0.0
+projected,83,68,1,5,1,0,2,4,4,2.552422,2.707625,5.714079
+projected,83,62,1,5,1,0,2,4,4,2.397502,2.451278,7.249999

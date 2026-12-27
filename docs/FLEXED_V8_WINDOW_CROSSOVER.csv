@@ -1,0 +1,55 @@
+camera,task,prefix,arm,trials,auto,executed,local_cost_if_no,local_cost_if_yes,crossover
+ordinary,82,001,stay,32,G-defer-known,0,-0.558131,-3.234618,
+ordinary,82,001,arrive,32,G-defer-known,32,3.055106,-4.130565,0.425166
+ordinary,82,001,commit,32,G-defer-known,32,3.054976,-3.030088,0.502045
+ordinary,83,001,stay,8,G-defer-known,0,-0.058953,-3.082996,
+ordinary,83,001,arrive,8,G-defer-known,8,3.278059,-3.579908,0.477993
+ordinary,83,001,commit,8,G-defer-known,8,3.278107,-2.579443,0.559638
+ordinary,83,010,stay,8,P-defer,0,-0.058554,-3.083369,
+ordinary,83,010,arrive,8,P-defer,8,3.67965,-8.856227,0.29353
+ordinary,83,010,commit,8,P-defer,8,3.679651,-7.617173,0.325724
+ordinary,83,011,stay,8,G-defer-known,0,-0.060102,-3.08352,
+ordinary,83,011,arrive,8,G-defer-known,8,3.277929,-4.534405,0.419584
+ordinary,83,011,commit,8,G-defer-known,8,3.277625,-1.880615,0.635415
+ordinary,83,100,stay,8,P-defer,0,0.34558,-3.083585,0.100777
+ordinary,83,100,arrive,8,P-defer,0,0.345614,-3.08331,
+ordinary,83,100,commit,8,P-defer,0,0.34566,-3.082732,
+ordinary,83,101,stay,8,P-defer,0,-0.055453,-3.083614,
+ordinary,83,101,arrive,8,P-defer,8,3.282149,-7.028559,0.318324
+ordinary,83,101,commit,8,P-defer,8,3.282518,-4.925843,0.399899
+ordinary,83,110,stay,8,P-defer,0,-0.059052,-3.083526,
+ordinary,83,110,arrive,8,P-defer,8,3.68007,-9.934873,0.270296
+ordinary,83,110,commit,8,P-defer,8,3.680049,-7.539714,0.327997
+ordinary,83,111,stay,8,G-defer-known,0,-0.060636,-3.084643,
+ordinary,83,111,arrive,8,G-defer-known,8,3.277212,-4.534608,0.41952
+ordinary,83,111,commit,8,G-defer-known,8,3.277292,-1.87965,0.635511
+ordinary,85,001,stay,4,G-defer-known,0,-0.008728,,
+ordinary,85,001,arrive,4,G-defer-known,4,3.307469,,
+ordinary,85,001,commit,4,G-defer-known,4,3.308119,,
+ordinary,85,010,stay,4,P-defer W,0,-0.102359,,
+ordinary,85,010,arrive,4,P-defer W,4,3.638812,,
+ordinary,85,010,commit,4,P-defer W,4,3.639924,,
+ordinary,85,100,stay,4,P-defer W,0,0.240021,,
+ordinary,85,100,arrive,4,P-defer W,0,0.239121,,
+ordinary,85,100,commit,4,P-defer W,0,0.239364,,
+projected,83,001,stay,8,G-defer-known,0,-0.06465,-3.083601,
+projected,83,001,arrive,8,G-defer-known,8,3.278149,-3.579977,0.477995
+projected,83,001,commit,8,G-defer-known,8,3.27822,-2.579402,0.55965
+projected,83,010,stay,8,G-defer,0,-0.058548,-3.084139,
+projected,83,010,arrive,8,G-defer,8,3.680468,-8.855892,0.293583
+projected,83,010,commit,8,G-defer,8,3.681406,-7.616795,0.32584
+projected,83,011,stay,8,G-defer-known,0,-0.05961,-3.085207,
+projected,83,011,arrive,8,G-defer-known,8,3.277466,-4.533868,0.419578
+projected,83,011,commit,8,G-defer-known,8,3.277419,-1.880737,0.635386
+projected,83,100,stay,8,W,0,0.340021,-3.08395,0.099306
+projected,83,100,arrive,8,W,0,0.345897,-3.084817,
+projected,83,100,commit,8,W,0,0.346068,-3.084932,
+projected,83,101,stay,8,G-defer-known,0,-0.059732,-3.076975,
+projected,83,101,arrive,8,G-defer-known,8,3.277689,-7.021736,0.31824
+projected,83,101,commit,8,G-defer-known,8,3.278041,-4.918909,0.39991
+projected,83,110,stay,8,G-defer,0,-0.05899,-3.083317,
+projected,83,110,arrive,8,G-defer,8,3.680055,-9.935557,0.270282
+projected,83,110,commit,8,G-defer,8,3.680188,-7.539474,0.328012
+projected,83,111,stay,8,G-defer-known,0,-0.060317,-3.084593,
+projected,83,111,arrive,8,G-defer-known,8,3.278311,-4.534805,0.419591
+projected,83,111,commit,8,G-defer-known,8,3.277475,-1.879685,0.635519
