@@ -66,6 +66,9 @@ def paired(n):
 
 
 def config(n):
+    if n in (95,96,97):
+        from scripts.flexed_v8_mission_protocol import study
+        return study(n)
     if n in range(92,95):
         from scripts.flexed_v8_split_protocol import study
         return study(n)

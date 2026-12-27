@@ -53,6 +53,9 @@ def study(n):
 
 
 def controls(cfg):
+    if "mission_clock_sha256" in cfg:
+        from scripts.flexed_v8_mission_protocol import controls as selected
+        return selected(cfg)
     if cfg.get("id") in ("row-cross92","row-cross93","row-cross94"):
         from scripts.flexed_v8_split_protocol import controls as selected
         return selected(cfg)
@@ -83,6 +86,9 @@ def common_controls(cfg,source):
 
 
 def inputs(cfg,registration=None):
+    if "mission_clock_sha256" in cfg:
+        from scripts.flexed_v8_mission_protocol import inputs as selected
+        return selected(cfg,registration)
     if cfg.get("id") in ("row-cross92","row-cross93","row-cross94"):
         from scripts.flexed_v8_split_protocol import inputs as selected
         return selected(cfg,registration)
@@ -102,6 +108,9 @@ def inputs(cfg,registration=None):
 
 
 def calibrate(cfg,history,registration):
+    if "mission_clock_sha256" in cfg:
+        from scripts.flexed_v8_mission_protocol import calibrate as selected
+        return selected(cfg,history,registration)
     if cfg.get("id") in ("row-cross92","row-cross93","row-cross94"):
         from scripts.flexed_v8_split_protocol import calibrate as selected
         return selected(cfg,history,registration)
@@ -206,6 +215,9 @@ def registered():
 
 
 def allow(cfg,method,*,worker=False):
+    if "mission_clock_sha256" in cfg:
+        from scripts.flexed_v8_mission_protocol import allow as selected
+        return selected(cfg,method,worker=worker)
     if cfg.get("id") in ("row-cross92","row-cross93","row-cross94"):
         from scripts.flexed_v8_split_protocol import allow as selected
         return selected(cfg,method,worker=worker)

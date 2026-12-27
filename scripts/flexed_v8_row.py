@@ -450,15 +450,9 @@ def registration(path,cfg):
                 protocol="Launch and takeoff excluded. Start at hover, end at report after mandatory home. On failure charge deadline.")
 
 
-def controller_run(folder,reg,method):
-    from experiments.task_attack_integrity.run import main as simulate
-    from scripts.continuing_navigation_assay import geometry_hash
-    from experiments.flexible_execution.timeline import Timeline
-    from research.flexed_v8.mobile_execution import RowRobot, run
+def controller_inputs(reg,method):
+    """Load and verify static priors before opening a simulator or client."""
     cfg=reg["config"]
-    sim=folder/"simulation"
-    robot=folder/"private/robot"
-    robot.mkdir(parents=True,exist_ok=False)
     history=read(cfg["history"])
     if "cohort" in cfg:
         from scripts.flexed_v8_generalization import PRIOR
@@ -509,6 +503,26 @@ def controller_run(folder,reg,method):
         history=dict(history,whole_surveys=read(support_path))
     if cfg["policy"].get("leg_span"):
         history={**history,"leg_span":cfg["policy"]["leg_span"]}
+    prepared=None
+    if "mission_clock_sha256" in cfg:
+        from scripts.flexed_v8_mission_protocol import bind
+        # Static, pre-task history only. Instructions and runtime remain
+        # the live native control loop. No simulator answers are present.
+        prepared=bind(cfg,method,public_controls(cfg),history)
+        history=prepared.history
+    return history,prepared
+
+
+def controller_run(folder,reg,method):
+    from experiments.task_attack_integrity.run import main as simulate
+    from scripts.continuing_navigation_assay import geometry_hash
+    from experiments.flexible_execution.timeline import Timeline
+    from research.flexed_v8.mobile_execution import RowRobot, run
+    cfg=reg["config"]
+    sim=folder/"simulation"
+    history,prepared=controller_inputs(reg,method)
+    robot=folder/"private/robot"
+    robot.mkdir(parents=True,exist_ok=False)
     outcome=dict(method=method)
     def controller(backend,ignored_task,ignored_directory,event,timeout):
         # The paired world checksum never enters the controller payload.
@@ -518,7 +532,7 @@ def controller_run(folder,reg,method):
         started=monotonic()
         outcome["started"]=started
         flight=Flight(backend,folder/"private/flight",cfg["count"],started+timeout,poses=reg["goals"])
-        controls=public_controls(cfg)
+        controls=prepared.settings if prepared is not None else public_controls(cfg)
         # One-bit ablations. All candidate generation, prompt and actual
         # sensing remain those of the same parent procedure.
         run_method=method

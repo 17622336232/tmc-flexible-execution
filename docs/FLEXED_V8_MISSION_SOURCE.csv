@@ -1,0 +1,9 @@
+arm,task,old,new
+each-moving,83,80,0
+each-still,83,0,80
+batch-moving,83,0,80
+batch-still,83,80,0
+each-moving,86,0,80
+each-still,86,0,80
+batch-moving,86,80,0
+batch-still,86,80,0
