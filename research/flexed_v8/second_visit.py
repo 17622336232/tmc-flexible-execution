@@ -13,6 +13,64 @@ from .dual_sensor import opposite
 from .scalar_read import shape,enabled
 
 
+def ordered_handoff(work,at,task):
+    """Keep a private photo through the next, independently due single read.
+
+    There is NO proposed change of the declared order. Only after the
+    actual receipt, and only if both are authorized, may the later item
+    be carried. It is never attached to the intervening question.
+    """
+    start=perf_counter()
+    robot,book,p=work.robot,work.book,work.plan
+    loop=work.loop
+    opt=loop.options
+    stop=start+opt["compute_ms"]*.001
+    binding=robot.timing_scope
+    if (not work.saved or not at or at!=robot.active() or not binding or
+            binding!=work.bound_scope or not binding.parallel or not binding.defer
+            or not binding.applies(task,robot) or task!=work.bound_task
+            or not work.valid() or loop.method!="flexed" or not p
+            or work.historical or work.attached_group or work.question_order or loop.releases
+            or p.batch or p.named or p.collective or p.combine_follow or p.priority or p.immediate_follow
+            or not p.finish or not p.advance or not p.delay or not work.delayed
+            or work.group!=p.order[-1:] or at not in p.follow
+            or not set(p.order)<=set(book.facts)):
+        return False
+    source,item=work.saved
+    old=source.site
+    if (old!=opposite(work.group[0]) or old==at or old not in p.follow
+            or book.facts.get(opposite(old)) is not True
+            or book.facts.get(opposite(at)) is not True
+            or not source.check(robot,item,for_read=True)):
+        return False
+    known=dict(book.facts)
+    due=tuple(k for k in p.follow if known.get(opposite(k)) is True and k not in known)
+    if (due[:2]!=(at,old) or {v.name for v in book.outstanding}!=set(due)
+            or not all(book.permits(k) and robot.may_capture(k) for k in due)):
+        return False
+    if loop.held and loop.held[0].get("key")!=at:
+        return False
+    paths={p.route(known,w,work.delayed) for w in p.active_bits(known)}
+    if paths!={tuple((k,) for k in due)}:
+        return False
+    frame=work.frame()
+    proofs={name:reserve(paths,frame,robot.flight.goals,opt,stored=available,until=stop)
+            for name,available in (("fallback",()),("use",(old,)))}
+    current=work.frame()
+    if (not all(v.get("ok") and v["seconds"]<=current.seconds for v in proofs.values())
+            or current.motion!=frame.motion or current.at!=at or frame.at!=at
+            or current.sends!=frame.sends or current.repair_available!=frame.repair_available
+            or known!=book.facts or not work.valid() or work.plan!=p or work.saved!=(source,item)
+            or not source.check(robot,item,for_read=True)
+            or not binding.applies(task,robot) or perf_counter()>=stop):
+        return False
+    work.second_receipt=old,at,at,source.token
+    robot.log("selection",stage="resume-photo",step=loop.step,selected="keep",
+           why="released-after-fixed-job",site=old,landing=at,at=at,proofs=proofs,
+           compute_s=perf_counter()-start)
+    return True
+
+
 def opportunity(plan,frame,facts,later,schema,options,allowed,stored):
     if (not all(options.get(k) for k in ("observation_reduction","second_visit",
             "typed_guards","relation_binding","require_write","guarded_departure","typed_camera",

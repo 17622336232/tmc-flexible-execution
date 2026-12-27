@@ -212,6 +212,11 @@ class ObservedWork(MaterialWork):
         if getattr(self.robot,"staged",None):
             from .staged import after_first
             return after_first(self,task)
+        if (self.saved and self.loop.options.get("keep_single") and self.plan
+                and not self.plan.batch and self.group and len(self.group)==1):
+            from .second_visit import ordered_handoff
+            if ordered_handoff(self,early,task):
+                return
         if (not self.saved or not self.loop.options.get("second_visit") or not self.plan
                 or not self.plan.batch or self.group!=self.plan.order):
             return super().reprice_released(early,task)

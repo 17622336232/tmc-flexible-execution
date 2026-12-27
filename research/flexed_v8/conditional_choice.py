@@ -5,6 +5,7 @@ permissions and resource checks do not depend on frequency of a branch.
 No forecast determines whether a condition is actually satisfied.
 """
 from dataclasses import dataclass,replace
+from itertools import combinations
 from statistics import median
 from time import perf_counter
 from math import isfinite
@@ -60,6 +61,8 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
     peak=[0.,0.,0]
     interruptions=0
     rescue=0.
+    branches=0
+    expiry=opt.get("cover_custody_loss") or opt.get("keep_single")
     def charge(body,shots,calls):
         work=body*m+shots*p+s*calls+c*(body+shots+2*calls+1)
         peak[0]=max(peak[0],work)
@@ -93,16 +96,31 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
             availables=set(stored)
             if rest and len(rest[0])==1 and rest[0][0] in prefix[:-1]:
                 availables.add(rest[0][0])
-            body=moved
-            photos=length
-            for group in rest:
-                for k in group:
-                    if k in availables and len(group)==1:
-                        continue
-                    body+=edge(pose,k)
-                    pose=k
-                    photos+=1
-            charge(body,photos+spare,len(route)+spare)
+            # A copy can be invalidated before the authorized question.
+            # Reacquiring one image changes the pose at the next duty.
+            # Neither total loss nor perfect retention necessarily gives
+            # the longest suffix. Cover all distinct remaining subsets.
+            supplies=(availables,)
+            if expiry and availables:
+                used=tuple(sorted({part[0] for part in rest
+                                   if len(part)==1 and part[0] in availables}))
+                supplies=(subset for count in range(len(used)+1)
+                          for subset in combinations(used,count))
+            for stock in supplies:
+                if expiry and availables and perf_counter()>=until:
+                    return dict(ok=False,reason="calculation-limit")
+                body=moved
+                photos=length
+                at=pose
+                for group in rest:
+                    for k in group:
+                        if k in stock and len(group)==1:
+                            continue
+                        body+=edge(at,k)
+                        at=k
+                        photos+=1
+                charge(body,photos+spare,len(route)+spare)
+                branches+=1
             interruptions+=1
     # All dependencies inside the segment use Plan.next on actual facts.
     # Collapse to a componentwise worst case at the common return interface.
@@ -115,9 +133,10 @@ def reserve(tours,frame,goals,opt,program=Prefix("W"),stored=(),*,historical=Fal
                           entry="home-ready",exit="H")),{}, {},
                  Limits(frame.seconds,frame.motion,frame.sends,destination="H"),
                  prefix=committed,until=until)
+    extra={"custody_branches":branches} if expiry else {}
     return dict(ok=safe.admitted,reason=safe.reason,paths=len(tours),interruptions=interruptions,
                 seconds=elapsed+h+c,motion=motion+h,sends=calls,clarification=frame.repair_available,
-                recovery_motion=rescue)
+                recovery_motion=rescue,**extra)
 
 
 def role(plan,schema,group):

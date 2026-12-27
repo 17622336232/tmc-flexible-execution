@@ -1,0 +1,281 @@
+task,clock,arm,matched,same_departure,count,choices,moved,status,ok,clipped
+55,short,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+55,short,wait,True,True,0,W,,controlled-wait,True,0
+55,short,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,short,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,ordinary,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+55,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+55,ordinary,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,ordinary,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,ordinary,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,ordinary,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,ordinary,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,ordinary,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,group-tail,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+55,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+55,group-tail,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,group-tail,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,group-tail,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,group-tail,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,group-tail,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,group-tail,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+55,long,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+55,long,wait,True,True,0,W,,controlled-wait,True,0
+55,long,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,long,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+55,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+55,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+55,long,advance,True,True,2,P-defer G-defer,D4 D3,controlled-confirmed-branch controlled-confirmed-branch,True,0
+55,long,retain,True,True,2,P-defer G-defer,D4 D3,controlled-confirmed-branch controlled-confirmed-branch,True,0
+55,no-window,recorded,True,True,0,,,,True,0
+55,no-window,wait,True,True,0,,,,True,0
+55,no-window,known,True,True,0,,,,True,0
+55,no-window,known-first,True,True,0,,,,True,0
+55,no-window,local,True,True,0,,,,True,0
+55,no-window,ordered,True,True,0,,,,True,0
+55,no-window,advance,True,True,0,,,,True,0
+55,no-window,retain,True,True,0,,,,True,0
+62,short,recorded,True,True,1,P-defer,D4,paired-bound,True,0
+62,short,wait,True,True,0,W,,controlled-wait,True,0
+62,short,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+62,short,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+62,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+62,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+62,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+62,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+62,ordinary,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+62,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+62,ordinary,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+62,ordinary,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+62,ordinary,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+62,ordinary,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+62,ordinary,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+62,ordinary,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+62,group-tail,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+62,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+62,group-tail,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+62,group-tail,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+62,group-tail,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+62,group-tail,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+62,group-tail,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+62,group-tail,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+62,long,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+62,long,wait,True,True,0,W,,controlled-wait,True,0
+62,long,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+62,long,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+62,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+62,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+62,long,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+62,long,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+62,no-window,recorded,True,True,0,,,,True,0
+62,no-window,wait,True,True,0,,,,True,0
+62,no-window,known,True,True,0,,,,True,0
+62,no-window,known-first,True,True,0,,,,True,0
+62,no-window,local,True,True,0,,,,True,0
+62,no-window,ordered,True,True,0,,,,True,0
+62,no-window,advance,True,True,0,,,,True,0
+62,no-window,retain,True,True,0,,,,True,0
+63,short,recorded,True,True,1,P-defer,D4,paired-bound,True,0
+63,short,wait,True,True,0,W,,controlled-wait,True,0
+63,short,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+63,short,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+63,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+63,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+63,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+63,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+63,ordinary,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+63,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+63,ordinary,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+63,ordinary,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+63,ordinary,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+63,ordinary,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+63,ordinary,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+63,ordinary,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+63,group-tail,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+63,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+63,group-tail,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+63,group-tail,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+63,group-tail,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+63,group-tail,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+63,group-tail,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+63,group-tail,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+63,long,recorded,True,True,0,W W,,preserve preserve,True,0
+63,long,wait,True,True,0,W,,controlled-wait,True,0
+63,long,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+63,long,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+63,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+63,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+63,long,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+63,long,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+63,no-window,recorded,True,True,0,,,,True,0
+63,no-window,wait,True,True,0,,,,True,0
+63,no-window,known,True,True,0,,,,True,0
+63,no-window,known-first,True,True,0,,,,True,0
+63,no-window,local,True,True,0,,,,True,0
+63,no-window,ordered,True,True,0,,,,True,0
+63,no-window,advance,True,True,0,,,,True,0
+63,no-window,retain,True,True,0,,,,True,0
+68,short,recorded,True,True,1,P-defer,D4,paired-bound,True,0
+68,short,wait,True,True,0,W,,controlled-wait,True,0
+68,short,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+68,short,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+68,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+68,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+68,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+68,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+68,ordinary,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+68,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+68,ordinary,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+68,ordinary,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+68,ordinary,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+68,ordinary,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+68,ordinary,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+68,ordinary,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+68,group-tail,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+68,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+68,group-tail,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+68,group-tail,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+68,group-tail,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+68,group-tail,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+68,group-tail,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+68,group-tail,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+68,long,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+68,long,wait,True,True,0,W,,controlled-wait,True,0
+68,long,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+68,long,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+68,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+68,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+68,long,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+68,long,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+68,no-window,recorded,True,True,0,,,,True,0
+68,no-window,wait,True,True,0,,,,True,0
+68,no-window,known,True,True,0,,,,True,0
+68,no-window,known-first,True,True,0,,,,True,0
+68,no-window,local,True,True,0,,,,True,0
+68,no-window,ordered,True,True,0,,,,True,0
+68,no-window,advance,True,True,0,,,,True,0
+68,no-window,retain,True,True,0,,,,True,0
+69,short,recorded,True,True,1,P-defer,D4,paired-bound,True,0
+69,short,wait,True,True,0,W,,controlled-wait,True,0
+69,short,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+69,short,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+69,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+69,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+69,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+69,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+69,ordinary,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+69,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+69,ordinary,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+69,ordinary,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+69,ordinary,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+69,ordinary,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+69,ordinary,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+69,ordinary,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+69,group-tail,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+69,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+69,group-tail,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+69,group-tail,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+69,group-tail,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+69,group-tail,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+69,group-tail,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+69,group-tail,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+69,long,recorded,True,True,0,W W,,preserve preserve,True,0
+69,long,wait,True,True,0,W,,controlled-wait,True,0
+69,long,known,True,True,1,G-defer,D2,controlled-confirmed-branch,True,0
+69,long,known-first,True,True,1,G-defer-known,D2,controlled-confirmed-branch,True,0
+69,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+69,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+69,long,advance,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+69,long,retain,True,True,2,P-defer G-defer,D4 D2,controlled-confirmed-branch controlled-confirmed-branch,True,0
+69,no-window,recorded,True,True,0,,,,True,0
+69,no-window,wait,True,True,0,,,,True,0
+69,no-window,known,True,True,0,,,,True,0
+69,no-window,known-first,True,True,0,,,,True,0
+69,no-window,local,True,True,0,,,,True,0
+69,no-window,ordered,True,True,0,,,,True,0
+69,no-window,advance,True,True,0,,,,True,0
+69,no-window,retain,True,True,0,,,,True,0
+79,short,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+79,short,wait,True,True,0,W,,controlled-wait,True,0
+79,short,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,short,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,ordinary,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+79,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+79,ordinary,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,ordinary,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,ordinary,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,ordinary,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,ordinary,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,ordinary,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,group-tail,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+79,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+79,group-tail,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,group-tail,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,group-tail,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,group-tail,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,group-tail,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,group-tail,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+79,long,recorded,True,True,1,G-defer,D3,paired-bound,True,0
+79,long,wait,True,True,0,W,,controlled-wait,True,0
+79,long,known,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,long,known-first,True,True,1,G-defer,D3,controlled-confirmed-branch,True,0
+79,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+79,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+79,long,advance,True,True,2,P-defer G-defer,D4 D3,controlled-confirmed-branch controlled-confirmed-branch,True,0
+79,long,retain,True,True,2,P-defer G-defer,D4 D3,controlled-confirmed-branch controlled-confirmed-branch,True,0
+79,no-window,recorded,True,True,0,,,,True,0
+79,no-window,wait,True,True,0,,,,True,0
+79,no-window,known,True,True,0,,,,True,0
+79,no-window,known-first,True,True,0,,,,True,0
+79,no-window,local,True,True,0,,,,True,0
+79,no-window,ordered,True,True,0,,,,True,0
+79,no-window,advance,True,True,0,,,,True,0
+79,no-window,retain,True,True,0,,,,True,0
+85,short,recorded,True,True,1,P-defer,D4,paired-bound,True,0
+85,short,wait,True,True,0,W,,controlled-wait,True,0
+85,short,known,True,True,0,W,,changed-or-unavailable,True,0
+85,short,known-first,True,True,0,W,,changed-or-unavailable,True,0
+85,short,local,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+85,short,ordered,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+85,short,advance,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+85,short,retain,True,True,1,P-defer,D4,controlled-confirmed-branch,True,0
+85,ordinary,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+85,ordinary,wait,True,True,0,W,,controlled-wait,True,0
+85,ordinary,known,True,True,0,W,,changed-or-unavailable,True,0
+85,ordinary,known-first,True,True,0,W,,changed-or-unavailable,True,0
+85,ordinary,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+85,ordinary,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+85,ordinary,advance,True,True,1,P-defer W,D4,controlled-confirmed-branch changed-or-unavailable,True,0
+85,ordinary,retain,True,True,1,P-defer W,D4,controlled-confirmed-branch changed-or-unavailable,True,0
+85,group-tail,recorded,True,True,1,P-defer W,D4,paired-bound preserve,True,0
+85,group-tail,wait,True,True,0,W,,controlled-wait,True,0
+85,group-tail,known,True,True,0,W,,changed-or-unavailable,True,0
+85,group-tail,known-first,True,True,0,W,,changed-or-unavailable,True,0
+85,group-tail,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+85,group-tail,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+85,group-tail,advance,True,True,1,P-defer W,D4,controlled-confirmed-branch changed-or-unavailable,True,0
+85,group-tail,retain,True,True,1,P-defer W,D4,controlled-confirmed-branch changed-or-unavailable,True,0
+85,long,recorded,True,True,0,W W,,preserve preserve,True,0
+85,long,wait,True,True,0,W,,controlled-wait,True,0
+85,long,known,True,True,0,W,,changed-or-unavailable,True,0
+85,long,known-first,True,True,0,W,,changed-or-unavailable,True,0
+85,long,local,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+85,long,ordered,True,True,1,P-defer W,D4,controlled-confirmed-branch controlled-wait,True,0
+85,long,advance,True,True,1,P-defer W,D4,controlled-confirmed-branch changed-or-unavailable,True,0
+85,long,retain,True,True,1,P-defer W,D4,controlled-confirmed-branch changed-or-unavailable,True,0
+85,no-window,recorded,True,True,0,,,,True,0
+85,no-window,wait,True,True,0,,,,True,0
+85,no-window,known,True,True,0,,,,True,0
+85,no-window,known-first,True,True,0,,,,True,0
+85,no-window,local,True,True,0,,,,True,0
+85,no-window,ordered,True,True,0,,,,True,0
+85,no-window,advance,True,True,0,,,,True,0
+85,no-window,retain,True,True,0,,,,True,0

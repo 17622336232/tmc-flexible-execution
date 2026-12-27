@@ -1,0 +1,9 @@
+group,family,step,class_name,prior,later,passive_s,selected,options,launched,shutter,started_before_write,exposure_before_answer,used_at_this_step,saved,consumed,strict,elapsed,wait,calls
+22,fire_and_access,5,restricted,,True,5.459456,-,-,D3,,1,0,0,0,0,True,69.419692,28.330162,7
+55,fire_and_access,5,paired,D3,False,3.648826,G-defer,G-defer,D3,,0,0,0,0,0,True,49.087301,14.92173,6
+62,shortage,5,paired,D2,True,2.636628,P-defer,P-defer P+G-defer G-defer G-defer-known,D4,,0,0,0,0,0,True,48.248096,13.781189,7
+63,cracks,5,paired,D2,False,3.328082,P-defer,P-defer P+G-defer G-defer G-defer-known,D4,D4,0,1,0,0,0,True,52.772109,18.06447,6
+68,shortage,5,multiple,D1 D2,False,2.745335,P-defer,P-defer P+G-defer G-defer G-defer-known,D4,,0,0,0,0,0,True,51.546422,14.778445,7
+69,cracks,5,paired,D2,False,4.609042,P-defer,P-defer P+G-defer G-defer G-defer-known,D4,D4,0,1,0,0,0,True,49.308352,14.599417,6
+79,fire_and_access,5,paired,D3,True,3.947809,G-defer,P-defer P+G-defer G-defer,D3,,0,0,0,0,0,True,64.013545,22.644223,7
+85,cracks,5,paired,D1,False,6.590066,W,P-defer P+G-defer G-defer G-defer-known,,,0,0,0,0,0,True,83.60992,49.489168,6
