@@ -97,6 +97,34 @@ def role(n):
     return (live.controls if n>=81 else controls)(cfg)["inspection"]
 
 
+def receipt_pattern(sensor,marks):
+    """Observable release tests, as declared by the normal primary sensor."""
+    if sensor.name("S1")=="reading":
+        if sensor.single_target or any(type(x) is not bool for x in marks):
+            raise ValueError("No comparable two-sided readings")
+        return tuple(not x for x in marks)
+    if any(not sensor.valid(sensor.first,x) for x in marks):
+        raise ValueError("Wrong camera return")
+    return tuple(sensor.matches(x) for x in marks)
+
+
+def observations(sensor,cut):
+    """Completed historical rows for a future task. No target index required."""
+    if (getattr(sensor,"single_target",False) or getattr(sensor,"collective",False)
+            or sensor.name("S1")=="reading" and "blocked" not in sensor.properties):
+        return ()
+    field=sensor.name("S1")
+    matcher=instruction(sensor)
+    data=[]
+    for i in FULL:
+        if i>cut:
+            break
+        row=layout(i,matcher,field)
+        if row and row["status"]=="complete":
+            data.append((str(i),receipt_pattern(sensor,row["readings"])))
+    return tuple(data)
+
+
 @lru_cache(None)
 def training(n,future=False):
     sensor=role(n)
@@ -116,14 +144,7 @@ def training(n,future=False):
             raise ValueError("Historical release postdates assignment")
         marks=data["readings"]
         if marks is not None:
-            if field=="reading":
-                if sensor.single_target or any(type(x) is not bool for x in marks):
-                    raise ValueError("No comparable two-sided readings")
-                labels=tuple(not x for x in marks)
-            else:
-                if any(not sensor.valid(sensor.first,x) for x in marks):
-                    raise ValueError("Wrong camera return")
-                labels=tuple(sensor.matches(x) for x in marks)
+            labels=receipt_pattern(sensor,marks)
             positions.append((str(i),labels))
         audit.append(dict(template=n,prospective=future,source=i,kind=field,
                  state=data["status"],returned=data["confirmed"],incomplete=data["partial"],

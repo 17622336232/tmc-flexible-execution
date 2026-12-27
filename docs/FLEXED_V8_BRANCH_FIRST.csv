@@ -1,0 +1,8 @@
+task,eligible,history,model,width,estimated_gain,paired,why,unverified,checks
+81,False,0,none,1,-0.303168,4,preserve,0,True
+82,True,9,position,1,,4,incomplete-transport-support,0,True
+83,True,27,total,1,-0.281605,4,preserve,0,True
+84,False,0,none,1,,,unchanged-primary-order,,False
+85,True,6,total,1,,2,insufficient-matched-layouts,0,False
+86,False,9,total,4,1.031798,6,paired-bound,0,True
+87,False,0,none,1,-0.288793,4,preserve,0,True
