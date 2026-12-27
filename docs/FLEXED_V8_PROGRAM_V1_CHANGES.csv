@@ -1,0 +1,12 @@
+period,task,choice,old,new,reason,changed,count
+old,81,together,4,4,paired-bound,False,74
+old,81,together,1,4,paired-bound,True,1
+old,82,unchanged-screen,1,1,incomplete-transport-support,False,80
+old,83,together,4,4,paired-bound,False,80
+old,84,unchanged-screen,1,1,unchanged-primary-order,False,80
+old,85,unchanged-screen,1,1,insufficient-matched-layouts,False,20
+old,86,together,4,4,paired-bound,False,80
+old,87,together,4,4,paired-bound,False,75
+fresh,83,together,1,4,paired-bound,True,80
+fresh,86,together,4,4,paired-bound,False,79
+fresh,86,unchanged-screen,4,1,calculation-limit,True,1
