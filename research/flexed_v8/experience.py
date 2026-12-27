@@ -87,6 +87,50 @@ def windows(samples, *, n=16, seed=811, minimum=4):
     return groups
 
 
+def layout_stress(groups):
+    """Minimum over all labelings of each sampled multiplicity pattern.
+
+    This is *only* for equal-mass historical blocks with an already
+    evaluated paired gain in outcome[0]. There is no independent reshuffling
+    of actions or responses. Keeping all rows from the same layout intact
+    makes the rearrangement inequality exact. Failure checks and the
+    non-bootstrap windows remain in the caller.
+    """
+    from collections import Counter
+    from math import fsum,isclose
+    blocks=defaultdict(list)
+    identity={}
+    for row in groups["empirical"]:
+        if (row.key in identity or not row.outcome or not isfinite(row.outcome[0])
+                or not isfinite(row.weight) or row.weight<=0):
+            raise ValueError("Invalid paired contribution")
+        identity[row.key]=row
+        blocks[row.block].append(row)
+    masses=[fsum(s.weight for s in block) for block in blocks.values()]
+    if not masses or not all(isclose(m,1.,rel_tol=1.e-12) for m in masses):
+        raise ValueError("Expected equal layout weight")
+    def gain(values):
+        return fsum(s.outcome[0]*s.weight for s in values)
+    ordered=sorted(blocks.values(),key=gain)
+    best=None
+    for key,draw in groups.items():
+        if not key.startswith("blocks-"):
+            continue
+        counts=Counter(s.key for s in draw)
+        sizes=[counts[b[0].key] for b in blocks.values()]
+        if (sum(sizes)!=len(blocks) or any(identity.get(x.key)!=x for x in draw)
+            or any(counts[s.key]!=counts[b[0].key] for b in blocks.values() for s in b)):
+            raise ValueError("A draw separated observations of a layout")
+        expanded=[s for b,c in zip(ordered,sorted(sizes,reverse=True))
+                     for _ in range(c) for s in b]
+        score=gain(expanded)
+        if best is None or score<best[0]:
+            best=(score,expanded)
+    if best is None:
+        raise ValueError("No block pressure to cover")
+    return best[1]
+
+
 def choose(incumbent, candidates, groups, evaluate, *, margin=.05, max_risk=0.,
            quality=None, overhead=0.):
     """Compare complete continuations on paired histories. Equal gains keep incumbent.

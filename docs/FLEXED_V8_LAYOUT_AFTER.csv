@@ -1,0 +1,15 @@
+cutoff,template,first,decision,paid_ms,base,labels,adopt,minimum,maximum,extra_ms
+80,81,1,insufficient-matched-layouts,0.124075,,0,0,,,0.0
+80,82,1,insufficient-matched-layouts,0.05945,,0,0,,,0.0
+80,83,1,insufficient-matched-layouts,0.111228,,0,0,,,0.0
+80,84,1,unchanged-primary-order,0.003593,,0,0,,,0.0
+80,85,1,insufficient-matched-layouts,0.047853,,0,0,,,0.0
+80,86,4,paired-bound,11.141276,1.044377,120,120,1.044377,1.044377,0.173553
+80,87,1,insufficient-matched-layouts,0.109504,,0,0,,,0.0
+87,81,1,preserve,8.50368,-0.303168,120,0,-0.303168,-0.303168,0.127294
+87,82,1,incomplete-transport-support,11.312075,,0,0,,,0.0
+87,83,1,preserve,15.964981,-0.281605,120,0,-0.281605,-0.281605,0.131838
+87,84,1,unchanged-primary-order,0.003247,,0,0,,,0.0
+87,85,1,insufficient-matched-layouts,0.067156,,0,0,,,0.0
+87,86,4,paired-bound,10.921361,1.031798,720,720,1.031798,1.031798,0.136261
+87,87,1,preserve,8.414822,-0.288793,120,0,-0.288793,-0.288793,0.131169

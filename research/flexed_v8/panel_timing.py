@@ -608,6 +608,11 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
         values.append(Sample(str(i),block,max(sum(x["duration"]),sum(y["duration"])),(gain,bound),
                              weight=weight))
     groups=windows(values,n=opt["resamples"],minimum=opt["min_rows"])
+    if opt.get("order_safe"):
+        from .experience import layout_stress
+        check=perf_counter()
+        groups["orbit"]=layout_stress(groups)
+        verdict["layout_stress_s"]=perf_counter()-check
     if wider:
         groups["all-layouts"]=wider
         verdict["transport_s"]=sum(v.outcome[0]*v.weight for v in wider)/sum(v.weight for v in wider)
