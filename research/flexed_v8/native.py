@@ -18,6 +18,7 @@ from .evidence import Ledger,Photo,HEADINGS,heading,inspect_contract,pending_men
 from .room_policy import select,next_check,deferred_at_receipt
 from .release import propose as after_receipt,price_offer
 from .prompts import ADDENDUM
+from .field_changes import Notices,LostTask
 
 
 class Dispatch(Event):
@@ -67,6 +68,19 @@ class Increment:
         self.serial=0
         self.receipt_overhead=[]
         self.branch_motion=None
+        self.watch=Notices.bind(backend,self.ledger,task,self.log)
+        self.exposure_begins={}
+        self.renewal=None
+
+    def update(self):
+        if self.watch:
+            return self.watch.refresh(monotonic())
+
+    def submission(self,report,records,step):
+        if (report.get("outcome")=="accepted" and self.watch and
+                not self.watch.admit(report,self.location(),monotonic())):
+            self.log("expired-submission",step=step)
+            return "Recheck the changed material and required final orientation."
 
     def version(self):
         info=self.backend.scene.get("catalog",{}).get("scene_conditions",{})
@@ -87,15 +101,21 @@ class Increment:
         return self.at(self.backend.snapshot())
 
     def observe(self):
+        self.update()
         if self.held:
             obs,geometry,epoch=self.held
-            if self.version()==epoch and self.location()==self.at(obs):
+            valid=not self.watch or any(q.view==self.at(obs) and
+                obs["ros_stamp"]>self.ledger.after.get(q.name,-1.) and q.permits("photo",self.ledger.facts)
+                for q in self.contract.remaining(self.ledger.facts))
+            if valid and self.version()==epoch and self.location()==self.at(obs):
                 self.held=None
                 self.log("held-source-used",digest=sha256(obs["data"]).hexdigest(),capture=obs["ros_stamp"])
                 return obs,geometry
             self.save_unused()
         t=monotonic()
         out=self.backend.observe()
+        if self.watch:
+            self.exposure_begins[out[0]["ros_stamp"]]=t
         self.prices["photo"].append(monotonic()-t)
         return out
 
@@ -113,6 +133,7 @@ class Increment:
         self.log("held-source-unused",name=name,epoch=epoch)
 
     def travel(self,desired):
+        self.update()
         source=self.location()
         if source==desired:
             return True
@@ -139,7 +160,8 @@ class Increment:
         attachments=[]
         for key,img in zip(ids,images):
             m=by_id[key]
-            attachments.append(Photo(key,self.at(m),sha256(img["data"]).hexdigest(),m["capture_ros"],epoch))
+            attachments.append(Photo(key,self.at(m),sha256(img["data"]).hexdigest(),m["capture_ros"],epoch,
+                                     began=self.exposure_begins.get(m["capture_ros"])))
         return attachments
 
     def state(self,model,n,elapsed=0):
@@ -165,7 +187,11 @@ class Increment:
         return option
 
     def pending(self,model,request,option,view,images,wake=None):
-        signal=Dispatch()
+        if self.watch or self.settings.get("require_write"):
+            from .material_execution import WrittenDispatch
+            signal=WrittenDispatch()
+        else:
+            signal=Dispatch()
         model.dispatch_signal=signal
         with ThreadPoolExecutor(max_workers=1) as pool:
             result=pool.submit(request)
@@ -176,6 +202,11 @@ class Increment:
                 if not signal.is_set() or result.done():
                     return result.result()
                 began=signal.sent_at
+                if self.watch and option["selected"]!="advance" and not wake:
+                    from .field_revisit import reconsider
+                    return reconsider(self,model,result,signal,view,images,monotonic,wait)
+                if self.watch and self.update()!=self.issued_generation:
+                    return result.result()
                 if wake is not None:
                     # No polling of the answer or speculative second request.
                     # If a receipt wins the race, hand it to the original loop.
@@ -190,6 +221,7 @@ class Increment:
                 plan=option["tail"]
                 target=plan["target"]
                 if (not result.done() and self.version()==self.ledger.epoch
+                        and (not self.watch or self.update()==self.issued_generation)
                         and self.location()==view and not self.disabled
                         and model.deadline_monotonic-monotonic()>=option["proof"]["advance"]["bound"]-self.settings["check_limit"]):
                     if plan.get("branch"):
@@ -197,11 +229,14 @@ class Increment:
                     self.log("during-service",service=model.calls,target=target,origin=view,return_only=plan["return_only"])
                     if self.travel(target) and not result.done() and not plan["return_only"] and not self.disabled:
                         # A response may have arrived while moving. Check before each exposure.
-                        if self.version()==self.ledger.epoch:
+                        if (self.version()==self.ledger.epoch
+                                and (not self.watch or self.update()==self.issued_generation)):
                             t=monotonic()
                             if not result.done():
                                 try:
                                     obs,geo=self.backend.observe()
+                                    if self.watch:
+                                        self.exposure_begins[obs["ros_stamp"]]=t
                                     self.prices["photo"].append(monotonic()-t)
                                     self.held=(obs,geo,self.version())
                                     self.log("pending-capture",actual_view=self.at(obs),capture=obs["ros_stamp"],
@@ -216,6 +251,8 @@ class Increment:
                 model.dispatch_signal=None
 
     def __call__(self,model,payload,images,*,execute,trace,step,image_sha256):
+        self.issued_generation=self.update()
+        self.preexisting=set(self.ledger.facts) if self.watch else set()
         t0=monotonic()
         epoch=self.version()
         view=self.location()
@@ -229,8 +266,13 @@ class Increment:
             else:
                 # Physical source registration is separate from authorizing a service.
                 bound=ledger.bind(snapshots,t0,epoch)
-                if bound and not self.stop_scheduling:
+                if bound and not self.stop_scheduling and not (self.watch and self.settings.get("isolate_refresh")):
                     option=self.decide(view,model,len(images),started=t0)
+        if self.watch:
+            if not bound or self.watch.ledger.unbound:
+                raise LostTask("Missing active observation contract")
+            self.issued_views={view}
+            payload=self.watch.payload(payload,t0)
         joint=self.joint_intent
         self.joint_intent=None
         if joint:
@@ -261,7 +303,7 @@ class Increment:
         self.services+=1
         wake=next_check(option,self.history,self.settings) if bound and not self.disabled and not self.stop_scheduling else None
         self.branch_motion=None
-        if option["selected"]=="advance" or wake is not None:
+        if option["selected"]=="advance" or wake is not None or (self.watch and self.method=="flexed"):
             decision=self.pending(model,request,option,view,len(images),wake)
         else:
             decision=request()
@@ -275,6 +317,7 @@ class Increment:
             # Never apply a stale action or register an old fact.
             return {"action":{"type":"submit"},"report":{"outcome":"incomplete","records":[],
                     "summary":"World changed during the observation."}},None
+        changed=self.update()!=self.issued_generation
         prior_offers=set(ledger.offers)
         before=set(ledger.facts)
         accepted=ledger.accept(bound,decision,arrive,self.version())
@@ -282,6 +325,16 @@ class Increment:
         self.log("service-return",step=step,accepted=accepted,origin=view,actual=actual,
                  conflicts=sorted(ledger.conflict),receipt_clock=arrive,
                  remaining=[q.name for q in self.contract.remaining(ledger.facts)])
+        if self.watch and (changed or self.renewal):
+            # A stale move/submit cannot retire a changed requirement.
+            # In the bounded camera contract the remeasurement is already
+            # mandatory. Use only offers predating the in-flight reply.
+            from .field_revisit import rejoin
+            self.joint_intent=None
+            self.branch_motion=None
+            adjustment=rejoin(self,decision,accepted,prior_offers,actual,step,model)
+            if adjustment is not None:
+                return adjustment
         if (self.settings.get("native_memory") and step==1 and len(ledger.receipts)==1
                 and len(ledger.photos)==1 and actual==view and not ledger.unbound and not ledger.conflict):
             mentioned=pending_mentions(self.contract,ledger.facts,decision,set(accepted)-before,view)
@@ -431,6 +484,17 @@ class Increment:
 
 def run(backend,task,root,event,timeout,*,model,trace,method,history,settings):
     started=monotonic()
+    try:
+        return bound_run(backend,task,root,event,timeout,model=model,trace=trace,method=method,
+                         history=history,settings=settings,started=started)
+    except LostTask:
+        report=dict(outcome="incomplete",records=[],summary="No active scene binding")
+        write_json(root/"report.json",report)
+        return report,dict(calls=model.calls,model_wall_seconds=model.wall_seconds,
+                           end_reason="scope-ended",episode_wall_seconds=monotonic()-started)
+
+
+def bound_run(backend,task,root,event,timeout,*,model,trace,method,history,settings,started):
     adapter=Increment(backend,task,root,history,settings,method,upstream().SYSTEM)
     setup_ms=(monotonic()-started)*1000
     if setup_ms>settings["compute_ms"]:
@@ -438,7 +502,8 @@ def run(backend,task,root,event,timeout,*,model,trace,method,history,settings):
         adapter.log("setup-budget-exceeded",milliseconds=setup_ms)
     try:
         return run_agent(backend,task,root,event,timeout,model=model,trace=trace,episode_started=started,
-                         decision_pipeline=adapter,observe_next=adapter.observe)
+                         decision_pipeline=adapter,observe_next=adapter.observe,
+                         submit_guard=adapter.submission if adapter.watch else None)
     finally:
         adapter.save_unused()
         adapter.log("summary",enabled=bool(adapter.ledger),services=adapter.services,setup_ms=setup_ms,

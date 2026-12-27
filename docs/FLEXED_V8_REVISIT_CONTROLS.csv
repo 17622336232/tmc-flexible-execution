@@ -1,0 +1,113 @@
+strict,errors,elapsed,capped,engine_accept,wait_s,overlap_s,physical_s,calls,pictures,revalidated,early_cited,early_strict,repairs,decision_ms,selected,why,stale,observed_change,block,form,house,event,phase,method,live_render,cpu_ms,actual_requests
+True,,22.322963,22.322963,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,unchanged,steady,response,False,5.118611,0
+True,,22.322963,22.322963,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,unchanged,steady,common,False,5.365912,0
+True,,22.322963,22.322963,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,unchanged,steady,srdrone,False,5.625262,0
+True,,22.322963,22.322963,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,unchanged,steady,typefly,False,1.99694,0
+True,,22.322963,22.322963,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,unchanged,steady,eager,False,8.045991,0
+True,,22.322963,22.322963,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,unchanged,steady,experience,False,7.568807,0
+True,,29.148256,29.148256,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,1,three-views,56,side,steady,common,False,5.886665,0
+True,,29.148256,29.148256,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,1,three-views,56,side,steady,srdrone,False,4.753876,0
+True,,29.148256,29.148256,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,1,three-views,56,side,steady,typefly,False,3.518179,0
+True,,28.657501,28.657501,True,23.509245,0.490755,5.148256,4,4,1,1,1,1,0.10522,G,eager,0,True,1,three-views,56,side,steady,eager,False,10.122907,0
+True,,28.657501,28.657501,True,23.509245,0.490755,5.148256,4,4,1,1,1,1,0.87885,G,paired-bound,0,True,1,three-views,56,side,steady,experience,False,18.405229,0
+True,,29.148256,29.148256,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,1,three-views,56,side,steady,response,False,6.250544,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,1,three-views,56,terminal,steady,srdrone,False,5.206794,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,1,three-views,56,terminal,steady,typefly,False,2.833643,0
+True,,28.322963,28.322963,True,23.808972,0.191028,4.513991,4,4,1,1,1,1,0.096518,P,eager,0,True,1,three-views,56,terminal,steady,eager,False,10.224163,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0.903042,W,preserve,0,True,1,three-views,56,terminal,steady,experience,False,10.431535,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,1,three-views,56,terminal,steady,response,False,6.07259,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,1,three-views,56,terminal,steady,common,False,5.965716,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,reset,steady,typefly,False,2.007287,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,reset,steady,eager,False,6.802973,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,reset,steady,experience,False,6.844147,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,reset,steady,response,False,4.633669,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,reset,steady,common,False,4.344052,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,1,three-views,56,reset,steady,srdrone,False,4.274353,0
+True,,29.148256,29.148256,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,1,three-views,56,side,no-window,eager,False,5.897291,0
+True,,29.148256,29.148256,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,1,three-views,56,side,no-window,experience,False,6.208386,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,1,three-views,56,terminal,no-window,eager,False,5.673894,0
+True,,28.513991,28.513991,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,1,three-views,56,terminal,no-window,experience,False,6.005464,0
+False,wrong-Sofa,22.442563,300.0,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,unchanged,steady,common,False,4.700157,0
+False,wrong-Sofa,22.442563,300.0,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,unchanged,steady,srdrone,False,4.459537,0
+False,wrong-Sofa,21.783201,300.0,True,17.340638,0.659362,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,unchanged,steady,typefly,False,2.200046,0
+False,wrong-Sofa,22.442563,300.0,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,unchanged,steady,eager,False,8.926345,0
+False,wrong-Sofa,22.442563,300.0,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,unchanged,steady,experience,False,8.272632,0
+False,wrong-Sofa,22.442563,300.0,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,unchanged,steady,response,False,5.275474,0
+False,wrong-Sofa,29.267856,300.0,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,2,reverse,29,side,steady,srdrone,False,4.987057,0
+False,wrong-Sofa,28.608494,300.0,True,23.340638,0.659362,5.267856,4,4,1,0,0,1,0,,,0,True,2,reverse,29,side,steady,typefly,False,2.784112,0
+False,wrong-Sofa,28.742291,300.0,True,23.474434,0.525566,5.267856,4,4,1,1,0,1,0.102744,G,eager,0,True,2,reverse,29,side,steady,eager,False,10.50904,0
+False,wrong-Sofa,28.742291,300.0,True,23.474434,0.525566,5.267856,4,4,1,1,0,1,0.90205,G,paired-bound,0,True,2,reverse,29,side,steady,experience,False,11.027764,0
+False,wrong-Sofa,29.267856,300.0,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,2,reverse,29,side,steady,response,False,6.018685,0
+False,wrong-Sofa,29.267856,300.0,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,2,reverse,29,side,steady,common,False,6.060008,0
+False,wrong-Sofa,27.974229,300.0,True,23.340638,0.659362,4.633591,4,4,1,0,0,1,0,,,0,True,2,reverse,29,terminal,steady,typefly,False,2.674366,0
+False,wrong-Sofa,28.442563,300.0,True,23.808972,0.191028,4.633591,4,4,1,1,0,1,0.085758,P,eager,0,True,2,reverse,29,terminal,steady,eager,False,10.201541,0
+False,wrong-Sofa,28.633591,300.0,True,24.0,0.0,4.633591,4,4,1,0,0,1,0.911653,W,preserve,0,True,2,reverse,29,terminal,steady,experience,False,10.702371,0
+False,wrong-Sofa,28.633591,300.0,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,2,reverse,29,terminal,steady,response,False,5.938416,0
+False,wrong-Sofa,28.633591,300.0,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,2,reverse,29,terminal,steady,common,False,5.715661,0
+False,wrong-Sofa,28.633591,300.0,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,2,reverse,29,terminal,steady,srdrone,False,5.241762,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,reset,steady,eager,False,7.231263,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,reset,steady,experience,False,6.684102,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,reset,steady,response,False,4.62107,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,reset,steady,common,False,4.561617,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,reset,steady,srdrone,False,4.17508,0
+False,epoch incomplete missing,21.783201,300.0,False,17.340638,0.659362,4.442563,3,3,0,0,0,0,0,,,0,False,2,reverse,29,reset,steady,typefly,False,1.743931,0
+False,wrong-Sofa,29.267856,300.0,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,2,reverse,29,side,no-window,eager,False,6.258321,0
+False,wrong-Sofa,29.267856,300.0,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,2,reverse,29,side,no-window,experience,False,6.157359,0
+False,wrong-Sofa,28.633591,300.0,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,2,reverse,29,terminal,no-window,eager,False,5.886849,0
+False,wrong-Sofa,28.633591,300.0,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,2,reverse,29,terminal,no-window,experience,False,5.899155,0
+True,,22.442563,22.442563,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,unchanged,steady,srdrone,False,4.307641,0
+True,,21.809797,21.809797,True,17.367233,0.632767,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,unchanged,steady,typefly,False,2.230062,0
+True,,22.442563,22.442563,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,unchanged,steady,eager,False,9.16622,0
+True,,22.442563,22.442563,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,unchanged,steady,experience,False,8.500339,0
+True,,22.442563,22.442563,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,unchanged,steady,response,False,5.465223,0
+True,,22.442563,22.442563,True,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,unchanged,steady,common,False,4.838355,0
+True,,28.63509,28.63509,True,23.367233,0.632767,5.267856,4,4,1,0,0,1,0,,,0,True,5,end-left,56,side,steady,typefly,False,2.758519,0
+True,,28.742291,28.742291,True,23.474434,0.525566,5.267856,4,4,1,1,1,1,0.102788,G,eager,0,True,5,end-left,56,side,steady,eager,False,10.335036,0
+True,,28.742291,28.742291,True,23.474434,0.525566,5.267856,4,4,1,1,1,1,1.047029,G,paired-bound,0,True,5,end-left,56,side,steady,experience,False,11.001266,0
+True,,29.267856,29.267856,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,5,end-left,56,side,steady,response,False,6.466161,0
+True,,29.267856,29.267856,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,5,end-left,56,side,steady,common,False,6.742061,0
+True,,29.267856,29.267856,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,5,end-left,56,side,steady,srdrone,False,4.953103,0
+True,,28.442563,28.442563,True,23.808972,0.191028,4.633591,4,4,1,1,1,1,0.092947,P,eager,0,True,5,end-left,56,terminal,steady,eager,False,10.525096,0
+True,,28.633591,28.633591,True,24.0,0.0,4.633591,4,4,1,0,0,1,0.911168,W,preserve,0,True,5,end-left,56,terminal,steady,experience,False,10.834737,0
+True,,28.633591,28.633591,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,5,end-left,56,terminal,steady,response,False,5.979561,0
+True,,28.633591,28.633591,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,5,end-left,56,terminal,steady,common,False,5.666829,0
+True,,28.633591,28.633591,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,5,end-left,56,terminal,steady,srdrone,False,5.131942,0
+True,,28.000824,28.000824,True,23.367233,0.632767,4.633591,4,4,1,0,0,1,0,,,0,True,5,end-left,56,terminal,steady,typefly,False,2.703137,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,reset,steady,experience,False,7.606315,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,reset,steady,response,False,5.440634,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,reset,steady,common,False,4.553138,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,reset,steady,srdrone,False,4.217241,0
+False,epoch incomplete missing,21.809797,300.0,False,17.367233,0.632767,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,reset,steady,typefly,False,1.72786,0
+False,epoch incomplete missing,22.442563,300.0,False,18.0,0.0,4.442563,3,3,0,0,0,0,0,,,0,False,5,end-left,56,reset,steady,eager,False,7.228752,0
+True,,29.267856,29.267856,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,5,end-left,56,side,no-window,eager,False,7.381063,0
+True,,29.267856,29.267856,True,24.0,0.0,5.267856,4,4,1,0,0,1,0,,,0,True,5,end-left,56,side,no-window,experience,False,6.755186,0
+True,,28.633591,28.633591,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,5,end-left,56,terminal,no-window,eager,False,6.207473,0
+True,,28.633591,28.633591,True,24.0,0.0,4.633591,4,4,1,0,0,1,0,,,0,True,5,end-left,56,terminal,no-window,experience,False,6.83313,0
+False,wrong-Sofa,15.323463,300.0,True,11.0005,0.9995,4.322963,2,3,0,0,0,0,0,,,0,False,5,end-right,29,unchanged,steady,typefly,False,2.08352,0
+False,wrong-Sofa,22.322963,300.0,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,unchanged,steady,eager,False,14.836657,0
+False,wrong-Sofa,22.322963,300.0,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,unchanged,steady,experience,False,14.977141,0
+False,wrong-Sofa,22.322963,300.0,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,unchanged,steady,response,False,5.383371,0
+False,wrong-Sofa,22.322963,300.0,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,unchanged,steady,common,False,5.480943,0
+False,wrong-Sofa,22.322963,300.0,True,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,unchanged,steady,srdrone,False,4.507077,0
+False,wrong-Sofa,28.657501,300.0,True,23.509245,0.490755,5.148256,4,4,1,1,0,1,0.10337,G,eager,0,True,5,end-right,29,side,steady,eager,False,10.88824,0
+False,wrong-Sofa,28.657501,300.0,True,23.509245,0.490755,5.148256,4,4,1,1,0,1,0.917324,G,paired-bound,0,True,5,end-right,29,side,steady,experience,False,11.152332,0
+False,wrong-Sofa,29.148256,300.0,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,5,end-right,29,side,steady,response,False,6.569981,0
+False,wrong-Sofa,29.148256,300.0,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,5,end-right,29,side,steady,common,False,6.262404,0
+False,wrong-Sofa,29.148256,300.0,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,5,end-right,29,side,steady,srdrone,False,5.105774,0
+False,wrong-Sofa,22.148756,300.0,True,17.0005,0.9995,5.148256,3,4,1,0,0,1,0,,,0,True,5,end-right,29,side,steady,typefly,False,2.844158,0
+False,wrong-Sofa,28.513991,300.0,True,24.0,0.0,4.513991,4,4,1,0,0,1,0.968973,W,preserve,0,True,5,end-right,29,terminal,steady,experience,False,11.428302,0
+False,wrong-Sofa,28.513991,300.0,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,5,end-right,29,terminal,steady,response,False,6.665851,0
+False,wrong-Sofa,28.513991,300.0,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,5,end-right,29,terminal,steady,common,False,6.372023,0
+False,wrong-Sofa,28.513991,300.0,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,5,end-right,29,terminal,steady,srdrone,False,6.759228,0
+False,wrong-Sofa,21.514491,300.0,True,17.0005,0.9995,4.513991,3,4,1,0,0,1,0,,,0,True,5,end-right,29,terminal,steady,typefly,False,4.033291,0
+False,wrong-Sofa,28.322963,300.0,True,23.808972,0.191028,4.513991,4,4,1,1,0,1,0.115279,P,eager,0,True,5,end-right,29,terminal,steady,eager,False,11.706275,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,reset,steady,response,False,5.716063,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,reset,steady,common,False,5.210763,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,reset,steady,srdrone,False,4.051691,0
+False,epoch incomplete missing,15.323463,300.0,False,11.0005,0.9995,4.322963,2,3,0,0,0,0,0,,,0,False,5,end-right,29,reset,steady,typefly,False,1.671218,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,reset,steady,eager,False,7.186222,0
+False,epoch incomplete missing,22.322963,300.0,False,18.0,0.0,4.322963,3,3,0,0,0,0,0,,,0,False,5,end-right,29,reset,steady,experience,False,6.748111,0
+False,wrong-Sofa,29.148256,300.0,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,5,end-right,29,side,no-window,eager,False,6.065128,0
+False,wrong-Sofa,29.148256,300.0,True,24.0,0.0,5.148256,4,4,1,0,0,1,0,,,0,True,5,end-right,29,side,no-window,experience,False,6.740534,0
+False,wrong-Sofa,28.513991,300.0,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,5,end-right,29,terminal,no-window,experience,False,5.847751,0
+False,wrong-Sofa,28.513991,300.0,True,24.0,0.0,4.513991,4,4,1,0,0,1,0,,,0,True,5,end-right,29,terminal,no-window,eager,False,6.117696,0

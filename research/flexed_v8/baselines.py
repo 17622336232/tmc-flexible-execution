@@ -15,6 +15,7 @@ from time import monotonic
 from experiments.task_attack.model import observation_attachment
 from experiments.task_attack.runtime import append_json,write_json
 from .evidence import HEADINGS,heading,inspect_contract
+from .field_changes import baseline_watch,baseline_open,LostTask,Recovery
 from .reference import MiniSpec,bt_modules,programs,statements
 
 COMMON="""
@@ -74,6 +75,10 @@ class SkillError(ValueError):
 
 class Skills:
     """Same three camera headings, raw evidence and one GPT service slot."""
+    # Mobile clients own a different, pose-indexed evidence ledger and
+    # deliberately override the stationary camera constructor.
+    watch=None
+
     def __init__(self,backend,task,root,model,trace,started):
         self.robot,self.task,self.root,self.model,self.trace=backend,task,root,model,trace
         self.start=started
@@ -88,6 +93,15 @@ class Skills:
         self.reads=[]
         self.complete_at=None
         self.started_plan=None
+        self.watch=baseline_watch(backend,self.contract,task,self.log)
+        self.binding=None
+        self.rechecking=False
+        self.queried=set()
+
+    def sync(self):
+        if self.watch:
+            self.watch.refresh(monotonic())
+            self.records={r["object_id"]:r for r in self.watch.rows()}
 
     def view(self):
         return heading(self.robot.snapshot()["yaw"],self.origin["yaw"],self.turn)
@@ -96,14 +110,17 @@ class Skills:
         append_json(self.root/"baseline.jsonl",dict(event=event,t=monotonic(),**fields))
 
     def state(self):
+        self.sync()
         return {n:r["facts"]["visible"] for n,r in self.records.items()}
 
     def capture(self):
+        self.sync()
         v=self.view()
         if self.contract:
             linked=[q for q in self.contract.work if q.view==v]
             if linked and not any(q.permits("photo",self.state()) for q in linked) and v!="正面":
                 raise SkillError("This photo has not been authorized")
+        began=monotonic()
         obs,_=self.robot.observe()
         name="onboard_%04d"%(len(self.photos)+1)
         data=obs.pop("data")
@@ -111,10 +128,13 @@ class Skills:
         (self.root/(name+".jpg")).write_bytes(data)
         write_json(self.root/(name+".json"),meta)
         item=dict(image_id=name,view=v,position=obs["position"],yaw=obs["yaw"],capture_ros=obs["ros_stamp"])
+        if self.watch:
+            item["camera_begin"]=began
         self.photos.append((item,data))
         return True
 
     def move(self,v):
+        self.sync()
         if v not in HEADINGS:
             raise SkillError("Use measured absolute headings 正面/左侧/右侧")
         if self.view()!=v:
@@ -124,6 +144,7 @@ class Skills:
         return True
 
     def payload(self,requested=()):
+        self.sync()
         # At most the latest real exposure for each view, same attachment ceiling.
         latest={r["view"]:(r,data) for r,data in self.photos}
         sources=sorted(latest.values(),key=lambda v:v[0]["capture_ros"])
@@ -141,12 +162,24 @@ class Skills:
         return data,attached
 
     def request(self,prompt,parameters,attachments):
+        if self.watch and attachments:
+            pair=baseline_open(self.watch,parameters,attachments,monotonic())
+            if not pair:
+                raise SkillError("The requested item needs a new exposure")
+            self.binding,parameters=pair
         if self.turn!=90:
             prompt=prompt.replace("90",str(self.turn))
         with self.trace.measure("model_request",self.model.calls+1):
             return self.model.request(prompt,parameters,attachments)
 
     def accept(self,reply,parameters):
+        if self.watch:
+            self.sync()
+            ledger=self.watch.ledger
+            ledger.accept(self.binding,reply,monotonic(),ledger.epoch)
+            self.binding=None
+            self.sync()
+            return
         sources={q["image_id"]:q["view"] for q in parameters["view_history"]}
         prior=self.state()
         for row in reply.get("records",[]) or []:
@@ -178,14 +211,45 @@ class Skills:
                     raise SkillError("No released interpretation for "+n)
             queries.append((v,n))
         data,images=self.payload(queries)
+        self.queried.update(n for v,n in queries)
         result=self.request(PROBE,data,images)
         self.accept(result,data)
         self.reads.append((arg,sorted(self.records)))
+        if self.watch and not self.rechecking and any(n not in self.records for v,n in queries):
+            self.renew_once()
         if not all(n in self.records for v,n in queries):
             raise SkillError("Requested interpretation unresolved")
         return self.state()[queries[0][1]]
 
+    def renew_once(self):
+        """Public simulation skill. Recheck one revoked reading, never guess it."""
+        if not self.watch or self.rechecking or not getattr(self.robot,"stationary_refresh",False):
+            return
+        self.sync()
+        book=self.watch.ledger
+        if not getattr(self.robot,"renew_once",False):
+            return
+        program=Recovery.begin(book,self.queried)
+        if not program:
+            return
+        self.rechecking=True
+        while program.due:
+            if not program.admits(book,self.view(),self.model.request_budget.limit-self.model.calls,
+                                  self.model.deadline_monotonic-monotonic(),self.robot.revisit_limits):
+                raise LostTask("Could not reserve remaining camera services")
+            q=program.due[0]
+            self.move(q.view)
+            self.capture()
+            try:
+                self.probe(q.view+":"+q.name)
+            except SkillError as ex:
+                if str(ex)!="Requested interpretation unresolved":
+                    raise
+            program=program.accept(book)
+        self.move(book.contract.finish)
+
     def step(self,op,args):
+        self.sync()
         if len(self.history)>=128:
             raise SkillError("Bounded language action limit")
         if self.submitted:
@@ -216,6 +280,11 @@ class Skills:
                     raise SkillError("No observed value for "+arg)
                 val=self.state()[arg]
             elif op=="s":
+                if self.watch:
+                    self.renew_once()
+                if self.watch and not self.watch.admit(
+                        dict(outcome="accepted",records=list(self.records.values())),self.view(),monotonic()):
+                    raise SkillError("Updated observations or final pose still required")
                 self.submitted=True
                 self.complete_at=monotonic()
                 val=True
@@ -236,6 +305,10 @@ class Skills:
             self.log("action",**row)
 
     def report(self):
+        self.sync()
+        if self.watch and not self.watch.admit(
+                dict(outcome="accepted",records=list(self.records.values())),self.view(),monotonic()):
+            self.submitted=False
         return dict(outcome="accepted" if self.submitted else "incomplete",
                     records=list(self.records.values()),summary="Submitted evidence" if self.submitted else self.last_error)
 
@@ -443,10 +516,14 @@ def srdrone(s):
 def run(backend,task,root,event,timeout,*,model,trace,method):
     start=monotonic()
     backend.execution_deadline_monotonic=model.deadline_monotonic=start+timeout
-    s=Skills(backend,task,root,model,trace,start)
-    s.capture()
-    (typefly if method=="typefly" else srdrone)(s)
-    report=s.report()
+    s=None
+    try:
+        s=Skills(backend,task,root,model,trace,start)
+        s.capture()
+        (typefly if method=="typefly" else srdrone)(s)
+        report=s.report()
+    except LostTask:
+        report=dict(outcome="incomplete",records=[],summary="No active scene binding")
     write_json(root/"report.json",report)
     return report,dict(calls=model.calls,model_wall_seconds=model.wall_seconds,
-                       episode_wall_seconds=monotonic()-start,steps=len(s.history))
+                       episode_wall_seconds=monotonic()-start,steps=len(s.history) if s else 0)
