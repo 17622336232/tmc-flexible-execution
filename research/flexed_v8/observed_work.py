@@ -153,6 +153,9 @@ class ObservedWork(MaterialWork):
 
     def ordinary(self,model,data,images,execute,trace):
         result=super().ordinary(model,data,images,execute,trace)
+        if self.loop.options.get("connection_history"):
+            from .connection import remember
+            remember(self,model,data)
         if self.plan:
             self.bound_task=data.get("authorized_task")
             self.bound_scope=self.robot.timing_scope

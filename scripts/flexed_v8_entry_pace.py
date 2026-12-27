@@ -89,11 +89,13 @@ def prefix(valid,series):
     return tuple(result)
 
 
-def collect():
+def collect(layouts=FULL):
+    if not layouts or tuple(layouts)!=FULL[:len(layouts)]:
+        raise ValueError("Only a registered history prefix")
     sig=signatures()
     audit=[]
     data=[]
-    for n in FULL:
+    for n in layouts:
         directory=root(n)
         cfg=read(directory/"registration.json")["config"]
         layout_checks(directory,cfg)

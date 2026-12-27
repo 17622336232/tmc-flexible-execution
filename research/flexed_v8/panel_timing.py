@@ -152,6 +152,10 @@ def separate(plan,frame,schema,costs,opt,scope):
         return done("unchanged-primary-order")
     field=group_kind(plan,schema)
     series=comparison_series(plan,costs.prior)
+    if opt.get("connection_history"):
+        from .connection import condition
+        series,signal=condition(series,field,costs,opt)
+        result.update(signal)
     pairs,detail=historical_pairs(series,field,opt["min_rows"],uniform=True)
     result.update(detail)
     if not pairs:
@@ -642,6 +646,10 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     uniform=opt.get("program_calendar",False)
     series=comparison_series(plan,costs.prior)
     field=group_kind(plan,schema)
+    if opt.get("connection_history"):
+        from .connection import condition
+        series,signal=condition(series,field,costs,opt)
+        verdict.update(signal)
     forward,photo=first_resources(plan,schema,scope,opt)
     backup=photo and not forward
     verdict.update(forward_possible=forward,backup_stress=backup)
