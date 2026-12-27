@@ -242,6 +242,108 @@ def pipeline_lower_bound(single,parallel):
     return sum(up)+min(t-u for t,u in zip(times,up))
 
 
+def first_resources(plan,schema,scope,options):
+    """An approval is an upper bound, not the set of active skills.
+
+    Neither a later route choice nor the reply may enter this test. Keep
+    optimistic movement credit when a future dispatch is still uncertain.
+    """
+    move=bool(scope.parallel and plan.advance)
+    forward=move and not options.get("disable_forward",False)
+    photo=(move and not options.get("disable_material") and not plan.collective and
+            (not plan.gated or getattr(schema,"precollect",False)))
+    return forward,bool(photo)
+
+
+def direct_floor(sample):
+    """A bound for an immediate inspection, not a claim of actual adoption.
+
+    This is added to the estimated movement difference, so any change
+    in the launch position of an unrelated trip also has to be priced.
+    """
+    if "direct_cap" in sample:
+        return sample["direct_cap"]
+    if "backup_credit" in sample:
+        return sum(sample["duration"])-sample["backup_credit"]
+    return sum(sample["write_s"] if sample.get("backup_only") else sample["duration"])
+
+
+def photo_limits(plan,cal):
+    """For each site give the incumbent its most favorable possible lead.
+
+    Restrict to a single, atomic move from each survey. The immediate
+    program either serves the corresponding detail then and there, or
+    continues to the next survey (home after the very last survey).
+    """
+    poses=plan.order
+    travel=[cal.move(s,opposite(s))+cal.shot for s in poses]
+    unused=[max(0.,cal.move(s,nxt)-cal.move(opposite(s),nxt))
+            for s,nxt in zip(poses,poses[1:]+("H",))]
+    return tuple(travel),tuple(unused)
+
+
+def upper_photo_credit(sample,count,limits):
+    """Maximize credit over all placements of a historical release count.
+
+    Starting with all unused views, each release contributes its extra
+    credit. Taking the largest k differences equals exhaustive enumeration.
+    A negative difference can be necessary if k sites must release.
+    """
+    yes,no=limits
+    if (len(sample["duration"])!=len(yes) or len(sample["write_s"])!=len(yes)
+            or len(no)!=len(yes) or type(count) is not int or not 0<=count<=len(yes)):
+        raise ValueError("Missing placement or service history")
+    delta=[]
+    for t,u,c,n in zip(sample["duration"],sample["write_s"],yes,no):
+        if not (0<=u<=t and 0<=n and 0<=c):
+            raise ValueError("Negative leg or residual")
+        delta.append(min(t-u,c)-n)
+    return sum(no)+sum(sorted(delta,reverse=True)[:count])
+
+
+def photo_sample(sample,plan,schema,opt,limits):
+    if limits is None or not valid_shape(sample,len(plan.order),opt["service_bound"]):
+        return dict(sample,backup_only=True)
+    if not typed(sample):
+        return dict(sample,backup_only=True)
+    k=releases(plan,schema,sample["values"])
+    return dict(sample,backup_credit=upper_photo_credit(sample,k,limits))
+
+
+def direct_sample(sample,plan,schema,opt,limits=None):
+    """Do not transfer primary-service time across an intervening decision.
+
+    A complete continuous trace does not supply clocks for the missing
+    calls of an interleaved program. Give those calls zero latency *and*
+    zero usable wait in the reference lower bound, without deleting the
+    original trace from the continuous comparator or the risk ledger.
+    """
+    if (plan.collective or not valid_shape(sample,len(plan.order),opt["service_bound"])
+            or not typed(sample)):
+        return sample
+    xs=sample["values"]
+    if plan.gated:
+        if not all(schema.valid(schema.first,v) for v in xs):
+            raise ValueError("Unknown primary measurement")
+        hits=[schema.matches(v) for v in xs]
+    else:
+        test=dict(plan.filters).get("blocked")
+        if type(test) is not bool or any(type(v) is not bool for v in xs):
+            raise ValueError("Unsupported Boolean dependency")
+        hits=[v is test for v in xs]
+    if not any(hits[:-1]):
+        return sample
+    n=hits.index(True)+1
+    def retained(times):
+        return tuple(t if j<n else 0. for j,t in enumerate(times))
+    small=dict(sample,duration=retained(sample["duration"]),write_s=retained(sample["write_s"]))
+    if "backup_credit" in small:
+        if limits is None:
+            raise ValueError("Missing travel bounds")
+        small["backup_credit"]=upper_photo_credit(small,sum(hits),limits)
+    return dict(sample,direct_cap=direct_floor(small),direct_prefix=n)
+
+
 def releases(plan,schema,values):
     if plan.gated:
         if not all(schema.valid(schema.first,v) for v in values):
@@ -300,7 +402,7 @@ def difference(x,y,legs,extra,loss):
     sensitivity estimate, not a claim of identical future replies.
     """
     group=sum(y["duration"])
-    direct=sum(x["duration"])+extra-group
+    direct=direct_floor(x)+extra-group
     stream=service_span(x,legs)-group
     delta=min(direct,stream)
     if x.get("status")=="reference-bound":
@@ -540,6 +642,9 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     uniform=opt.get("program_calendar",False)
     series=comparison_series(plan,costs.prior)
     field=group_kind(plan,schema)
+    forward,photo=first_resources(plan,schema,scope,opt)
+    backup=photo and not forward
+    verdict.update(forward_possible=forward,backup_stress=backup)
     rows,info=historical_pairs(series,field,opt["min_rows"],uniform=uniform)
     if uniform:
         verdict.update(estimator="fixed-continuations")
@@ -552,6 +657,24 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     pricing=(dict(opt,strict_tail_support=True,support_groups=True)
              if opt.get("count_matched_tail") else opt)
     cal=Calendar(plan,schema,frame,costs,pricing,0.)
+    shift=(uniform and not delayed and not plan.collective and opt.get("matched_direct_prefix"))
+    if backup or shift:
+        # Unknown movements retain the earlier full-wait comparator.
+        # Neither candidate borrows this hypothetical overlap as an action.
+        available=(uniform and not delayed and not opt.get("all_backup_time") and
+                   not plan.combine_follow and not plan.priority and not plan.immediate_follow)
+        limits=photo_limits(plan,cal) if backup and available else None
+        verdict["backup_limits"]=limits
+        def update(x):
+            if backup:
+                x=photo_sample(x,plan,schema,opt,limits)
+            return direct_sample(x,plan,schema,opt,limits) if shift else x
+        series=[dict(v,each=[update(x) for x in v["each"]]) if v["field"]==field
+                else v for v in series]
+        rows=[(block,update(x),y,weight) for block,x,y,weight in rows]
+        if shift:
+            verdict["direct_prefixes"]=[x.get("direct_prefix",len(plan.order)) for _,x,_,_ in rows
+                                         if x["status"]=="complete"]
     sweep,change=order_for_both(plan,cal,worlds,work,edges,limit)
     alt=replace(sweep,batch=True)
     if change:
@@ -571,11 +694,12 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
             return finish("calculation-limit")
         n=sum(world[k] for k in plan.order)
         delta,loss=(policies(plan,sweep,alt,cal,world,delayed=delayed) if uniform else
-                    direct_effect(sweep,alt,cal,world,scope.parallel))
+                    direct_effect(sweep,alt,cal,world,forward))
         old=costs_by_count.get(n,(delta,0.))
         costs_by_count[n]=min(delta,old[0]),max(loss,old[1])
-    legs=tuple(cal.move(a,b)+cal.shot if scope.parallel and plan.advance else 0.
+    legs=tuple(cal.move(a,b)+cal.shot if forward else 0.
                for a,b in zip(plan.order,plan.order[1:]))
+    verdict["front_legs"]=legs
     wider=[]
     if uniform:
         wider,extra=transport_window(series,field,plan,schema,legs,costs_by_count,opt)
@@ -602,7 +726,7 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
             if uniform:
                 gain,bound=difference(x,y,legs,adj,loss)
             else:
-                bound=pipeline_lower_bound(x,scope.parallel)-y["duration"][0]
+                bound=min(pipeline_lower_bound(x,forward),direct_floor(x))-y["duration"][0]
                 gain=bound+adj
                 gain=min(gain,gain*(1.-loss))
         values.append(Sample(str(i),block,max(sum(x["duration"]),sum(y["duration"])),(gain,bound),

@@ -1,0 +1,29 @@
+task,option,width,estimated_gain,paired,why,unverified,checks,first,primary,advance,photo,estimated_s,stream,immediate,minimum,fixed,gap,interruptions,available,local_stress,ms
+81,full,1,-0.303168,4,preserve,0,True,G,True,True,False,3.25365,1.152315,14.516749,1.152315,1.152315,0.0,0,,,8.437438
+81,forward,1,-0.303168,4,preserve,0,True,G,True,True,False,3.25365,1.152315,14.516749,1.152315,1.152315,0.0,0,,,8.362494
+81,local,1,-0.303168,4,preserve,0,True,,True,False,False,3.25365,1.152315,14.516749,1.152315,1.152315,0.0,0,,,8.341662
+81,stopped,1,-0.303168,4,preserve,0,True,,True,False,False,3.25365,1.152315,14.516749,1.152315,1.152315,0.0,0,,,8.331217
+82,full,1,,4,incomplete-transport-support,0,True,P P+G G G-defer G-defer-return,True,True,True,,,,,,,,,,10.421774
+82,forward,1,,4,incomplete-transport-support,0,True,G G-defer G-defer-return,True,True,False,,,,,,,,,,10.257579
+82,local,1,,4,incomplete-transport-support,0,True,P,True,False,True,,,,,,,,,,10.917748
+82,stopped,1,,4,incomplete-transport-support,0,True,,True,False,False,,,,,,,,,,10.818121
+83,full,1,-0.281605,4,preserve,0,True,P P+G G G-defer G-defer-return,True,True,True,3.61988,1.207478,10.035428,1.207478,1.207478,0.0,1,,,8.377549
+83,forward,1,-0.281605,4,preserve,0,True,G G-defer G-defer-return,True,True,False,3.61988,1.207478,10.035428,1.207478,1.207478,0.0,1,,,8.33855
+83,local,1,-0.281605,4,preserve,0,True,P,True,False,True,3.61988,1.207478,10.035428,1.207478,1.207478,0.0,1,,,8.176898
+83,stopped,1,-0.281605,4,preserve,0,True,,True,False,False,3.61988,1.207478,10.035428,1.207478,1.207478,0.0,1,,,8.505687
+84,full,1,,,unchanged-primary-order,,False,,False,False,False,,,,,,,,,,0.002829
+84,forward,1,,,unchanged-primary-order,,False,,False,False,False,,,,,,,,,,0.0032
+84,local,1,,,unchanged-primary-order,,False,,False,False,False,,,,,,,,,,0.002706
+84,stopped,1,,,unchanged-primary-order,,False,,False,False,False,,,,,,,,,,0.002784
+85,full,1,,2,insufficient-matched-layouts,0,False,P P+G G G-defer G-defer-return,True,True,True,,,,,,,,,,0.049538
+85,forward,1,,2,insufficient-matched-layouts,0,False,G G-defer G-defer-return,True,True,False,,,,,,,,,,0.053047
+85,local,1,,2,insufficient-matched-layouts,0,False,P,True,False,True,,,,,,,,,,0.052652
+85,stopped,1,,2,insufficient-matched-layouts,0,False,,True,False,False,,,,,,,,,,0.048876
+86,full,4,1.031798,6,paired-bound,0,True,P P+G G G-defer G-defer-return,True,True,True,10.225068,1.686697,13.005901,1.686697,1.686697,0.0,2,,,10.809474
+86,forward,4,1.031798,6,paired-bound,0,True,G G-defer G-defer-return,True,True,False,10.225068,1.686697,13.005901,1.686697,1.686697,0.0,2,,,10.755248
+86,local,4,1.031798,6,paired-bound,0,True,P,True,False,True,10.225068,1.686697,13.005901,1.686697,1.686697,0.0,2,,,10.82601
+86,stopped,4,1.031798,6,paired-bound,0,True,,True,False,False,10.225068,1.686697,13.005901,1.686697,1.686697,0.0,2,,,10.87413
+87,full,1,-0.288793,4,preserve,0,True,G,True,True,False,3.357735,1.206963,11.809648,1.206963,1.206963,0.0,0,,,8.211694
+87,forward,1,-0.288793,4,preserve,0,True,G,True,True,False,3.357735,1.206963,11.809648,1.206963,1.206963,0.0,0,,,8.304766
+87,local,1,-0.288793,4,preserve,0,True,,True,False,False,3.357735,1.206963,11.809648,1.206963,1.206963,0.0,0,,,8.286088
+87,stopped,1,-0.288793,4,preserve,0,True,,True,False,False,3.357735,1.206963,11.809648,1.206963,1.206963,0.0,0,,,8.44086
