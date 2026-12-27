@@ -62,21 +62,27 @@ def normal_form(reply):
 def witness(reply,questions,book,shown,now):
     """Accept no question that could have licensed its own input material."""
     form=normal_form(reply)
-    if (form is None or not isinstance(book.schema,Inspection)
+    if form is None:
+        return None
+    return checked_notice(reply,questions,book,shown,now,lambda _:form)
+
+
+def checked_notice(reply,questions,book,shown,now,resolve):
+    """Project only newly verified records, then check the entire residual."""
+    if (type(reply) is not dict or not isinstance(book.schema,Inspection)
             or isinstance(book,PairLedger) or book.finish!="H" or book.violations or book.conflict
             or type(now) not in (int,float) or not isfinite(now)
             or not isinstance(questions,(tuple,list)) or not 1<=len(questions)<=4
             or type(shown) is not dict or not all(isinstance(v,dict) for v in shown.values())
-            or type(reply["records"]) is not list):
+            or type(reply.get("records")) is not list):
         return None
-    sites,finish,kind=form
     prior={q.name for q in book.outstanding}
     if any(type(v) is not dict or set(v)!={"object_id","view","image_id","field"}
            or any(type(x) is not str or not x for x in v.values()) for v in questions):
         return None
     asked=tuple(q["view"] for q in questions)
     if (len(set(asked))!=len(asked) or not set(asked)<=prior or set(asked)&set(book.rows)
-            or set(asked)&set(sites) or any(k not in book.sites for k in asked)
+            or any(k not in book.sites for k in asked)
             or any(q["view"]!=q["object_id"] or q["field"]!=book.schema.name(q["view"])
                    or not book.permits(q["view"]) for q in questions)):
         return None
@@ -97,8 +103,13 @@ def witness(reply,questions,book,shown,now):
     if (shadow.conflict or shadow.violations or sorted(accepted)!=sorted(asked)
             or set(shadow.rows)!=set(book.rows)|set(asked)):
         return None
+    result=resolve(shadow)
+    if result is None:
+        return None
+    sites,finish,kind=result
     left={q.name for q in shadow.outstanding}
-    if (set(sites)!=left or "H" in sites or (not left and not finish)
+    if (set(asked)&set(sites) or len(set(sites))!=len(sites)
+            or set(sites)!=left or "H" in sites or (not left and not finish)
             or bool(shadow.permits("H"))!=bool(not left)):
         return None
     # The real controller will still need to accept the records, execute

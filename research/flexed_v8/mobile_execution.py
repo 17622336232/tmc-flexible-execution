@@ -56,6 +56,7 @@ class RowRobot:
         self.typed_camera=settings["policy"].get("typed_camera",False)
         self.confirm_status=settings["policy"].get("confirm_status",False)
         self.verify_remaining=settings["policy"].get("verify_remaining") is True
+        self.prove_duties=settings["policy"].get("prove_duties") is True
         self.single_measurement=settings["policy"].get("single_measurement") is True
         self.original_measurement_scope=self.timing_scope
         self.owed_rechecks={}
@@ -193,6 +194,7 @@ class RowRobot:
                                       for q in issued)):
                     raise RuntimeError("Independent check has not finished")
             shown={}
+            exposures={}
             ids=shown_ids(data)
             if len(ids)==len(images):
                 for key,item in zip(ids,images):
@@ -208,6 +210,7 @@ class RowRobot:
                     if (source and source["sha256"]==meta["sha256"]==sha256(item["data"]).hexdigest()
                             and source["key"]==meta["key"] and source["received"]==meta["received"]):
                         shown[key]=source
+                        exposures[key]=meta["exposure"]
             if getattr(self.inspection,"precollect",False):
                 from .conditional_material import limit_payload
                 data,images=limit_payload(self,data,images,shown)
@@ -226,6 +229,20 @@ class RowRobot:
                     self.pending_confirmation!=token or not exact(token,data.get("question_photos",()),shown,model.calls+1)):
                 raise ValueError("Confirmation is not bound to the original question")
             narrow=token is not None or applies(self,data)
+            binding=None
+            guarded=bool(self.typed_camera and self.dual_reader and self.original_measurement_scope
+                         and data.get("question_photos"))
+            if guarded:
+                from .measurement import receipt_state
+                original=receipt_state(self,data,shown,exposures,t)
+                if not original:
+                    raise ValueError("Inactive task or withdrawn camera source before read")
+            if (self.prove_duties and self.verify_remaining and not narrow
+                    and self.typed_camera and self.separate_outstanding
+                    and self.confirm_status and data.get("question_photos")):
+                from .duty_proof import issued
+                digest=sha256(instructions.encode()).hexdigest()
+                binding=issued(self,digest,data,shown,t)
             self.pending_confirmation=None
             if narrow:
                 prompt,wire,photos,proof=envelope(self,data,shown,images)
@@ -241,6 +258,15 @@ class RowRobot:
             clock=getattr(model,"last_experiment_clock",None)
             finished=(clock[2] if clock and clock[0]==model.calls and t<=clock[1]<clock[2]<=now else now)
             self.return_boundary=(model.calls,finished)
+            if guarded and (getattr(model,"external_error",None) or now<t or
+                    original!=receipt_state(self,data,shown,exposures,t)):
+                self.packet_ok=(model.calls,False)
+                self.pending_confirmation=None
+                self.log("withdrawn-camera-receipt",call=model.calls)
+                self.log("receipt",call=model.calls,source_ids=list(shown),accepted=[],feedback_s=None,
+                         offer=self.ledger.offer,remaining=[v.name for v in self.ledger.outstanding],
+                         violations=self.ledger.violations,conflict=sorted(self.ledger.conflict))
+                return {"records":[],"invalid_camera_contract":True}
             if token is not None:
                 mismatch=differences(token,data["question_photos"],
                                      validated(self.inspection,data["question_photos"],result))
@@ -261,6 +287,9 @@ class RowRobot:
                         and self.timing_scope.applies(data.get("authorized_task"),self)):
                     from .remaining_notice import witness
                     notice=witness(result,data["question_photos"],self.ledger,shown,now)
+                    if not notice and binding:
+                        from .duty_proof import confirm
+                        notice=confirm(self,binding,digest,data,shown,result,now)
                     if notice is not None:
                         self.log("verified-remaining-notice",call=model.calls,asked=notice.asked,
                                  remaining=notice.left,form=notice.origin,home_pending=notice.finish)
