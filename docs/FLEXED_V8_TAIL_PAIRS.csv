@@ -1,0 +1,9 @@
+task,single,group,matched,joint_details,records,history,actions,clock,image,full,subtotal_s,detail_s,net_s,terminal_s
+79,flexed,srdrone,True,2,2,0,0,0,0,0,-3.470242,0.707127,-4.506562,-2.423121
+79,flexed,typefly,True,2,2,0,0,0,0,0,-9.343744,-3.349897,-10.51644,-8.231132
+83,typefly,flexed,True,0,0,0,0,0,0,0,13.700559,0.0,17.502794,9.809421
+83,typefly,srdrone,True,0,0,0,0,0,0,0,17.195121,0.0,16.705414,15.083535
+85,flexed,srdrone,True,1,1,0,0,0,0,0,17.422014,9.56003,17.518698,13.307124
+85,typefly,srdrone,True,1,0,0,0,0,0,0,37.105958,6.679318,35.893992,39.076179
+86,flexed,srdrone,True,0,0,0,0,0,0,0,0.73121,0.0,-2.609042,1.289398
+86,flexed,typefly,True,0,0,0,0,0,0,0,0.666674,0.0,-0.59974,2.456757

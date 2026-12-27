@@ -16,7 +16,7 @@ FEATURES=dict(observation_reduction=True,initial_pair=True,mixed_observations=Tr
               reference_stress=True,matched_direct_prefix=True,connection_history=True,
               check_pair_window=True,row_material=True,paired_follow_window=True,
               second_visit=True,keep_single=True,cover_custody_loss=True,
-              roster_tail=True,staged_quotes=True,retain_explicit=True)
+              roster_tail=True,staged_quotes=True,retain_explicit=True,last_primary_visit=True)
 REMOVAL={
     "flexed":{},
     "no-backup":dict(disable_material=True),

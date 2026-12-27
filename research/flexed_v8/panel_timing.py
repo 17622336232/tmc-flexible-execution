@@ -385,8 +385,8 @@ def policies(original,sweep,other,cal,world,*,delayed=False):
 
     The former waits at each point before relying on the new answer. The
     latter goes to each remaining mandatory front during its predecessor's
-    request, stops on the last response and does the same checks as the
-    group. No policy inherits overlap from another policy. Actual subsequent
+    request. A separately reserved last visit may also strengthen this
+    reference. No policy inherits overlap from another policy. Actual subsequent
     intervention on the last reply needs a separate, live certificate.
     """
     proposed,stream=common_phase(sweep,other,world,cal)
@@ -407,7 +407,11 @@ def difference(x,y,legs,extra,loss):
     """
     group=sum(y["duration"])
     direct=direct_floor(x)+extra-group
-    stream=service_span(x,legs)-group
+    span=service_span(x,legs)
+    credit=x.get("last_forward_s",0.)
+    if credit and not 0<=credit<=x["duration"][-1]-x["write_s"][-1]:
+        raise ValueError("Last-visit credit exceeds the written service")
+    stream=span-credit-group
     delta=min(direct,stream)
     if x.get("status")=="reference-bound":
         # The intervention cannot claim that the broken comparator
@@ -693,6 +697,22 @@ def assess(plan,frame,schema,costs,opt,scope,*,delayed=False):
     verdict.update(reference=guards[0],stream=guards[1],proof=guards[2])
     if not all(g["ok"] for g in guards):
         return finish("joint-limit")
+    if (uniform and forward and opt.get("last_primary_visit")
+            and not costs.prior.get("camera_shapes",{}).get(field)):
+        from .last_primary import programs,priced
+        try:
+            look,audit=programs(plan,sweep,work,cal,scope,limit)
+        except TimeoutError:
+            return finish("calculation-limit")
+        verdict["last_primary"]=audit
+        if look:
+            def extra_leg(x):
+                return priced(x,look,plan,schema,opt)
+            series=[dict(v,each=[extra_leg(x) for x in v["each"]])
+                     if v["field"]==field else v for v in series]
+            rows=[(block,extra_leg(x),y,w) for block,x,y,w in rows]
+            credit=[x.get("last_forward_s",0.) for _,x,y,w in rows]
+            audit.update(priced=sum(value>0 for value in credit),peak_s=max(credit,default=0.))
     # Exact same reference order and a second, immediate check program.
     # Count (not identity) is observed in a past layout. Use the least
     # favorable comparison over all placements of that count.
