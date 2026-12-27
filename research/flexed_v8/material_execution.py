@@ -331,6 +331,9 @@ class MaterialWork(PairedWork):
         start=perf_counter()
         now=monotonic()
         r,loop=self.robot,self.loop
+        if getattr(r,"staged",None):
+            from .stage_pricing import pending
+            return pending(self,known,frame,signal,stored,start,now)
         current=replace(self.frame(pending=True),sends=frame.sends)
         origin=getattr(signal,"written_at",signal.sent_at)
         if loop.options.get("use_older_clocks"):

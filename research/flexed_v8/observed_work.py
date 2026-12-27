@@ -156,6 +156,18 @@ class ObservedWork(MaterialWork):
         if self.plan:
             self.bound_task=data.get("authorized_task")
             self.bound_scope=self.robot.timing_scope
+            if getattr(self.robot,"staged",None):
+                from time import perf_counter
+                from .staged import commission
+                start=perf_counter()
+                staged=commission(self.robot,self.plan,result[0],self.robot.staged)
+                if staged is None or not self.bound_scope.applies(self.bound_task,self.robot):
+                    self.stop("unconfirmed-capacity-contract")
+                else:
+                    self.plan=staged
+                    self.priced=self.delayed=True
+                    self.robot.log("selection",step=self.loop.step,stage="capacity",
+                           selected=staged.cut,cap=staged.width,compute_s=perf_counter()-start)
         return result
 
     def valid(self):
@@ -197,6 +209,9 @@ class ObservedWork(MaterialWork):
 
     def reprice_released(self,early,task):
         self.second_receipt=None
+        if getattr(self.robot,"staged",None):
+            from .staged import after_first
+            return after_first(self,task)
         if (not self.saved or not self.loop.options.get("second_visit") or not self.plan
                 or not self.plan.batch or self.group!=self.plan.order):
             return super().reprice_released(early,task)

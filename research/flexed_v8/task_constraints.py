@@ -101,7 +101,16 @@ def compile_plan(robot,reply,task,*,continuation=False,anchor=None):
     if not dual and work.get("detail_if")!=book.schema.rule:
         return None
     a,b=work.get("sweep"),work.get("after_survey")
-    if any(type(v) is not list or len(v)!=4 or any(type(k) is not str for k in v)
+    size=len(book.sites)
+    if size!=4:
+        # Only the explicitly registered capacity-aware executor can
+        # handle a delegation spanning several bounded camera packets.
+        staged=getattr(robot,"staged",None)
+        if (not staged or continuation or dual or staged.scope!=scope
+                or not 2<=staged.width<=4 or not staged.width<size<=2*staged.width
+                or set(staged.sites)!=set(book.sites)):
+            return None
+    if any(type(v) is not list or len(v)!=size or any(type(k) is not str for k in v)
            or len(set(v))!=len(v) for v in (a,b)):
         return None
     start=set(book.sites)

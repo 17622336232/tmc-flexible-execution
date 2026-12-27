@@ -47,6 +47,11 @@ class RowRobot:
         self.separate_grants=False
         self.probe_basis=None
         self.timing_scope=settings.get("timing_scope")
+        self.staged=settings.get("staged")
+        if self.staged and not all(settings["policy"].get(k) for k in
+                 ("observation_reduction","typed_guards","relation_binding","guarded_departure",
+                  "require_write","typed_camera","material_schedule","separate_outstanding")):
+            raise ValueError("Capacity program requires a bound camera and visible duties")
         self.observation_reduction=False
         self.control_group_width=False
         if self.timing_scope:

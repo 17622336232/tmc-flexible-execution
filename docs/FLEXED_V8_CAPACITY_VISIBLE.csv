@@ -1,0 +1,7 @@
+task,elapsed,first,first_overlap,second,second_overlap,submitted,due,defer,reorder,mode,why,next_leg,next_detail,known,conditional_upper,ideal_pct
+15,64.458916,8.405867,8.402565,5.927694,0.465226,False,D2,True,False,wait,scheduled-sweep,D6,D6,False,0.0,9.196081
+16,64.772211,7.365281,7.362179,6.538785,0.273347,False,D1 D3,True,True,wait,scheduled-sweep,via-S4,D3,True,5.412182,10.095047
+17,63.665505,6.425891,6.421762,6.003188,0.462406,False,D3,True,True,wait,scheduled-sweep,D6,D6,False,0.0,9.429262
+18,63.250421,6.956925,6.954102,6.718757,0.298799,False,D2,True,True,wait,scheduled-sweep,D5,D5,False,0.0,10.62247
+19,63.439701,7.465782,7.462514,5.018963,0.461717,False,D1,True,True,wait,scheduled-sweep,D4,D4,False,0.0,7.911391
+20,63.137102,6.000452,5.997151,5.653356,0.460267,False,D2,True,True,wait,scheduled-sweep,D5,D5,False,0.0,8.954094
