@@ -223,6 +223,19 @@ class ObservedWork(MaterialWork):
         from .second_visit import handoff
         handoff(self,early,task)
 
+    def on_receipt(self,origin,early,destination):
+        """An on-site-only instrument cannot read a retained view remotely.
+
+        A photograph made at the current site can still be used there.
+        Only release custody after the ordinary controller has committed
+        to a different visit and retained the early exposure for later.
+        """
+        action=super().on_receipt(origin,early,destination)
+        if (self.loop.options.get("onsite_only") and action=="direct" and self.saved
+                and self.saved[0].site==early and destination!=early):
+            self.discard("onsite-required-after-intervening-visit")
+        return action
+
     def settle(self,early,destination):
         if getattr(self,"second_receipt",None):
             old,at,first,token=self.second_receipt
