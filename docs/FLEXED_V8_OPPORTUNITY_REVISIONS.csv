@@ -1,0 +1,9 @@
+treatment,observed,join,positions
+conditional,formerly-faster,False,83
+conditional,formerly-faster,True,120
+conditional,formerly-kept,False,767
+conditional,formerly-slower,False,12
+maximum,formerly-faster,False,83
+maximum,formerly-faster,True,120
+maximum,formerly-kept,False,767
+maximum,formerly-slower,False,12

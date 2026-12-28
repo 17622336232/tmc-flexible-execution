@@ -1,0 +1,11 @@
+cut,task,source,role,complete_layouts,incomplete,outages,adverse,status,selected,gain,risk
+80,81,74,box_count,3,1,1,0.0,insufficient-matched-layouts,stream,,
+80,82,75,blocked,3,0,0,0.111111,insufficient-matched-layouts,stream,,
+80,83,76,box_count,3,1,1,0.0,insufficient-matched-layouts,stream,,
+80,85,78,cracked,1,1,0,0.5,insufficient-matched-layouts,stream,,
+80,86,79,reading,5,0,0,0.0,accepted,survey,1.540947,0.0
+80,87,80,box_count,3,1,1,0.0,insufficient-matched-layouts,stream,,
+80,85,69,cracked,1,1,0,0.5,insufficient-matched-layouts,stream,,
+80,86,60,reading,5,0,0,0.0,accepted,survey,1.845566,0.0
+87,83,83,box_count,4,1,1,0.0,accepted,stream,-0.238068,0.0
+87,86,86,reading,6,0,0,0.0,accepted,survey,2.072746,0.0

@@ -1,5 +1,11 @@
 # 当前断点
 
+## 2026-12-28 · 当前只做离线
+
+先运行 `python3 -m scripts.flexed_v8_offline` 核对[七类整趟比较](docs/FLEXED_V8_OFFLINE_RESULTS.md)。已确认固定判读序列下的结构限制。后续重点是能真正减少串行等待、仍能证明完整交付的执行方式，不按每类结果分别挑最有利的开关。复核基线获得的同等能力、既有证据和风险条件。没有安排新的在线或实体机器人实验。
+
+以下为历史断点。
+
 ## 当前执行项：设备巡检的共享材料与整排覆盖
 
 使用普通设备指令及封存原版答复，验证自动发现哪些设备字段已共享同一照片，哪些仍需补证，哪些现场范围还没有得到可靠覆盖。三类开发条件为明确全范围均已证实、只确认了整排一部分、同图中只有部分设备的现场证据可靠。运行端只用实际附图、正常回复以及可查的传感器与任务状态。开放整排必须单独证明两端和中间无缺口，不采用模型一句「已完成」作覆盖证据。以自动发现开关、同信息通用规划、未改动原版分开归因。先复核真实候选与实际后续动作，保留所有缺证和无可省工作的位置，按证明的结果选择后续完整开发任务。
@@ -160,8 +166,8 @@ python scripts/continuing_camera_figure.py
 运行位置为本仓库根目录。以下第一行只查看状态。第二行在总控已退出时恢复，已有结果由收据校验。强对照使用同一入口追加 `--block comparators`，按登记条件另启。已有账户可用次数没有读数。
 
 ```bash
-env PYTHONPATH=bridge:research/attack_learning:. /home/tdszy/uav/Embodied-intelligent-behavior/.venv/bin/python -m experiments.flexible_execution.continuing_jobs
-env PYTHONPATH=bridge:research/attack_learning:. /home/tdszy/uav/Embodied-intelligent-behavior/.venv/bin/python -m experiments.flexible_execution.continuing_jobs --run
+env PYTHONPATH=bridge:research/attack_learning:. python -m experiments.flexible_execution.continuing_jobs
+env PYTHONPATH=bridge:research/attack_learning:. python -m experiments.flexible_execution.continuing_jobs --run
 ```
 
 下一项本地工作是从实际轨迹计算有来源的取证交接、真实传输与动作交叠、额外返程、错误/无用拍摄，把整项结果与同优化串行基线和原版配对。随后检验多判断场景下联合安排现场采集和语义请求能否改变关键路径。同信息规划基线也可选择所有合并与取证动作。

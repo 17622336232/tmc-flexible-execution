@@ -1,0 +1,7 @@
+task,source,history,rows,failures,off,proposal,gain,risk
+86,60,base,112,0,0,survey,1.434855,0.0
+85,69,base,56,0,0,survey,2.041338,0.0
+86,60,single-slow,112,0,0,survey,16.858994,0.0
+85,69,single-slow,56,0,0,survey,19.050801,0.0
+86,60,group-slow,112,0,0,stream,-3.315242,0.0
+85,69,group-slow,56,0,0,stream,-2.244489,0.0

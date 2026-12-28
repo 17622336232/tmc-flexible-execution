@@ -1,0 +1,7 @@
+task,reason,changed,hold,gain,risk,pending_action,versus_reverse,accepted,cases
+81,increased-occupancy-or-failure-risk,False,,-0.966977,0.0,W,same,True,75
+83,increased-occupancy-or-failure-risk,False,,-1.01516,0.0,P-D2,same,True,23
+83,increased-occupancy-or-failure-risk,False,,-1.01516,0.0,W,same,True,16
+83,calculation-limit,False,Joint budget or return proof failed,,,P-D2,same,True,1
+83,increased-occupancy-or-failure-risk,False,,-1.01516,0.0,P-D2,reordered,True,40
+87,increased-occupancy-or-failure-risk,False,,-1.009413,0.0,W,same,True,75

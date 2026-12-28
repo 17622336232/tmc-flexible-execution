@@ -1,0 +1,17 @@
+task,arm,states,decisions,repeated,vary,deadline,applicable
+0,necessary,157,2340,157,0,0,1745
+0,forward-first,162,2471,162,0,0,1745
+81,necessary,36,460,36,0,0,310
+81,forward-first,36,460,36,0,0,310
+82,necessary,10,400,10,0,0,340
+82,forward-first,11,424,11,0,0,340
+83,necessary,47,480,47,0,0,405
+83,forward-first,48,490,48,0,0,405
+84,necessary,8,280,8,0,0,200
+84,forward-first,9,292,9,0,0,200
+85,necessary,14,100,14,0,0,80
+85,forward-first,15,105,15,0,0,80
+86,necessary,6,160,6,0,0,100
+86,forward-first,7,240,7,0,0,100
+87,necessary,36,460,36,0,0,310
+87,forward-first,36,460,36,0,0,310

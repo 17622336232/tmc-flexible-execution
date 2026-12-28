@@ -1,0 +1,6 @@
+task,mode,phase,cases,actions,nonlimit,nonlimit_different,max_ms
+83,always,short,16,"{'G-defer-return': 15, 'W': 1}",{'G-defer-return': 15},False,148.534719
+83,frozen,repeated,16,"{'G-defer-return': 15, 'W': 1}",{'G-defer-return': 15},False,96.0705
+85,always,first,4,"{'G-defer-return': 3, 'W': 1}",{'G-defer-return': 3},False,41.045327
+85,frozen,long,4,"{'W': 1, 'G-defer-return': 3}","{'W': 1, 'G-defer-return': 3}",True,39.665959
+85,responsive,repeated,4,"{'G-defer-return': 3, 'G': 1}","{'G-defer-return': 3, 'G': 1}",True,38.22969

@@ -1,0 +1,4 @@
+task,layouts,valid,mean_gain_s,minimum_gain_s,risk_delta,program,reason
+81,4,4,0.72199,-11.605246,0.0,stream,preserve
+83,4,4,-0.792763,-11.607049,0.0,stream,preserve
+87,4,4,0.719805,-11.605362,0.0,stream,preserve

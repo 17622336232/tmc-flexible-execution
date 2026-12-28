@@ -1,0 +1,8 @@
+position,task,clock,earlier,same_images,each_s,four_s,last_s,min_question_gap_s,all_slow
+79,86,timed-79-flexed-srdrone,True,False,22.983175,7.766948,5.17205,1.051623,False
+79,86,timed-79-flexed-typefly,True,False,22.983175,9.721301,5.17205,-0.90273,False
+83,83,timed-83-typefly-srdrone,False,False,24.07989,7.397718,5.963245,3.427825,False
+83,83,timed-83-typefly-flexed,False,False,24.07989,10.008884,5.963245,0.816659,False
+85,85,timed-85-flexed-srdrone,False,False,33.714622,14.002057,8.124102,1.261937,False
+86,86,timed-86-flexed-srdrone,False,False,23.277337,9.834402,5.491342,-0.11733,False
+86,86,timed-86-flexed-typefly,False,False,23.277337,7.825037,5.491342,1.892035,False

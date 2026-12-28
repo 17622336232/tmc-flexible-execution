@@ -1,0 +1,16 @@
+cutoff,task,variant,clock,rows,distinct,supported,limited
+80,81,return,group-tail,15,1,1,0
+80,81,return,long,15,1,1,0
+80,81,return,no-window,15,1,1,0
+80,81,return,ordinary,15,1,1,0
+80,81,return,short,15,1,1,0
+80,83,return,group-tail,16,1,1,0
+80,83,return,long,16,1,1,0
+80,83,return,no-window,16,1,1,0
+80,83,return,ordinary,16,1,1,0
+80,83,return,short,16,1,1,1
+80,87,return,group-tail,15,1,1,0
+80,87,return,long,15,1,1,0
+80,87,return,no-window,15,1,1,0
+80,87,return,ordinary,15,1,1,0
+80,87,return,short,15,1,1,0

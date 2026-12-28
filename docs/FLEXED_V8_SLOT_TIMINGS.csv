@@ -1,0 +1,4 @@
+role,width,attempts,errors,no_write,observed,slow,no_window,min_window_s,median_window_s
+D,1,40,1,0,39,3,0,2.798143,4.520524
+S,1,89,1,1,88,6,0,2.928562,4.123755
+S,4,29,1,1,28,9,0,5.368122,6.748601

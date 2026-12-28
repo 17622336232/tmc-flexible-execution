@@ -1,0 +1,16 @@
+cutoff,task,variant,clock,rows,distinct,supported,limited
+80,81,reverse-plus,group-tail,15,1,1,0
+80,81,reverse-plus,long,15,1,1,0
+80,81,reverse-plus,no-window,15,1,1,0
+80,81,reverse-plus,ordinary,15,1,1,0
+80,81,reverse-plus,short,15,1,1,0
+80,83,reverse-plus,group-tail,16,1,1,0
+80,83,reverse-plus,long,16,1,1,0
+80,83,reverse-plus,no-window,16,1,1,0
+80,83,reverse-plus,ordinary,16,1,1,0
+80,83,reverse-plus,short,16,1,1,0
+80,87,reverse-plus,group-tail,15,1,1,0
+80,87,reverse-plus,long,15,1,1,0
+80,87,reverse-plus,no-window,15,1,1,0
+80,87,reverse-plus,ordinary,15,1,1,0
+80,87,reverse-plus,short,15,1,1,0

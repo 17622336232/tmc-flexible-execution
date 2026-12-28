@@ -1,0 +1,4 @@
+last_in_prior,lost,pairs,incomplete,changed_prefix,equivalent,still_slower,first_gap,held_gap
+False,False,133,0,1,132,0,-6.735543,-6.840856
+True,False,70,1,2,67,0,-5.727536,-8.117465
+True,True,12,0,0,12,0,2.029413,-0.69567

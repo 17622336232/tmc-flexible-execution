@@ -1,0 +1,13 @@
+version,arm,positions,passed,attempts,mean_cap,mean_wait,shared,win_real,win_all_clocks,loss_all_clocks,slower_even_free_excess_body
+joint-01,original,7,5,47,276.465725,59.971508,5,3,3,2,1
+joint-01,srdrone,7,6,43,185.547392,55.342913,6,5,3,1,1
+joint-01,typefly,7,7,35,69.709605,32.574196,7,5,3,2,2
+joint-01,flexed,7,7,44,91.614877,36.172032,,,,,
+field-02,original,7,6,42,184.615157,62.013834,6,6,6,0,0
+field-02,srdrone,7,7,26,64.307235,33.532004,7,2,3,4,4
+field-02,typefly,7,5,31,251.651417,44.006287,5,3,3,2,2
+field-02,flexed,7,7,27,58.659516,25.926757,,,,,
+mission-03,original,3,2,15,298.652661,52.804594,2,2,2,0,0
+mission-03,srdrone,3,2,8,281.841581,34.197947,2,2,1,0,0
+mission-03,typefly,3,3,14,59.22537,25.473702,2,1,1,1,0
+mission-03,flexed,3,2,9,272.805058,24.775012,,,,,
